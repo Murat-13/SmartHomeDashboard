@@ -522,6 +522,15 @@ internal class ShortFifo(capacity: Int) {
         }
     }
 
+    /** Громкость (RMS) ближайших [count] отсчётов, не забирая их. */
+    @Synchronized fun peekRms(count: Int): Double {
+        val n = minOf(count, size)
+        if (n == 0) return 0.0
+        var sum = 0.0
+        for (i in 0 until n) { val v = buf[(head + i) % buf.size].toDouble(); sum += v * v }
+        return kotlin.math.sqrt(sum / n)
+    }
+
     /** Взять до [count] отсчётов; сколько взяли. */
     @Synchronized fun pop(out: ShortArray, count: Int): Int {
         val n = minOf(count, size)

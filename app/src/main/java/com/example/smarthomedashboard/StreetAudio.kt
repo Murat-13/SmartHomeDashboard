@@ -267,11 +267,14 @@ internal class StreetAudio : StreetSource {
         val scratch = ShortArray(rate)
         var buffering = true
         var refused = 0
+        val trim = Playout.Trim(rate, chunk)
         try {
             while (alive(run)) {
                 val excess = Playout.excess(fifo.size, rate)
                 if (excess > 0) { fifo.pop(scratch, excess); trimmedMs += excess * 1000L / rate }
                 buffering = Playout.buffering(fifo.size, rate, buffering, chunk)
+                // Запас держится выше нужного (звук отстаёт от картинки): лишнее убирается по одной тихой порции.
+                if (!buffering && trim.drop(fifo.size) { fifo.peekRms(chunk) }) { fifo.pop(scratch, chunk); trimmedMs += chunk * 1000L / rate }
                 if (buffering) {
                     buf.fill(0)
                     playingRms *= 0.85
@@ -343,6 +346,40 @@ internal class StreetAudio : StreetSource {
         /** Копим запас: начать играть, когда набралось [TARGET_MS]; кончилось (меньше порции) — снова копить. */
         fun buffering(size: Int, rate: Int, was: Boolean, chunk: Int): Boolean =
             if (was) size < rate * TARGET_MS / 1000 else size < chunk
+
+        /**
+         * Плавный возврат запаса к [TARGET_MS]. Раньше запас сбрасывался, только перевалив за [MAX_MS], и мог минутами держаться
+         * на 300–400 мс: видео домофона с 0.9.67 приходит быстрее, и голос гостя отставал от картинки на 0,3–0,4 с (разговор
+         * 26.11.2026). Если за последнюю секунду запас ни разу не опустился до нужного, лишнее убирается порциями по 20 мс —
+         * тихими (паузы речи), а без пауз — не чаще раза в [FORCE_EVERY] порций.
+         */
+        class Trim(private val rate: Int, private val chunk: Int) {
+            private var low = Int.MAX_VALUE
+            private var seen = 0
+            private var pending = 0
+            private var sinceDrop = 0
+
+            /** true — сейчас выбросить одну порцию. [rms] — громкость следующей порции (считается только при необходимости). */
+            fun drop(size: Int, rms: () -> Double): Boolean {
+                if (size < low) low = size
+                sinceDrop++
+                if (++seen >= WINDOW) {
+                    val spare = low - rate * TARGET_MS / 1000
+                    pending = if (spare >= chunk) spare else 0
+                    seen = 0; low = Int.MAX_VALUE
+                }
+                if (pending < chunk || size < 2 * chunk) return false
+                if (rms() >= QUIET_RMS && sinceDrop < FORCE_EVERY) return false
+                pending -= chunk; sinceDrop = 0
+                return true
+            }
+
+            private companion object {
+                const val WINDOW = 50
+                const val QUIET_RMS = 250.0
+                const val FORCE_EVERY = 10
+            }
+        }
     }
 
     companion object {

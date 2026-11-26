@@ -575,7 +575,14 @@ internal class LinearStage(val n: Int, val parts: Int, rate: Int) {
  * изменений. Пока модель не сошлась, остатком считается вся опора с запасом [preset] — в эти секунды разговор похож
  * на «говорит кто-то один». На месте убранного эха — шум той же громкости, что фон: тишина не «проваливается».
  */
-internal class Suppressor(private val n: Int, rate: Int, private val preset: Double) {
+internal class Suppressor(
+    private val n: Int, rate: Int, private val preset: Double,
+    /**
+     * Насколько «общий замок» может приглушить всё целиком, когда слышимое похоже на остаток эха (1 — замка нет). У звука с улицы
+     * замка нет: при одновременной речи он закрывался и на словах гостя (разговор 26.11.2026, [DuplexEcho.FAR_GATE_FLOOR]).
+     */
+    private val gateFloor: Double = GATE_FLOOR
+) {
     private val f = 2 * n
     private val k = n + 1
     private val fft = Fft(f)
@@ -626,6 +633,9 @@ internal class Suppressor(private val n: Int, rate: Int, private val preset: Dou
     private val noisePeriod = max(1, (2.5 * rate / n).toInt())
     var echoDominant = false
         private set
+    /** Модель хоть раз сошлась за этот разговор. */
+    private var proven = false
+    private var settled = 0
     /** Комфортный шум (в тестах выключается, чтобы мерить остаток эха точно). */
     var comfort = true
 
@@ -728,10 +738,14 @@ internal class Suppressor(private val n: Int, rate: Int, private val preset: Dou
         // Общий замок: если всё слышимое объясняется остатком эха (собеседник молчит), приглушить целиком; голос
         // собеседника открывает сразу, закрывается плавно.
         val ratio = total / (echoAll + 1e-9)
-        val wanted = ((ratio - GATE_SHUT) / (GATE_OPEN - GATE_SHUT)).coerceIn(GATE_FLOOR, 1.0)
+        // До первой настройки модели (начало разговора) замок полный: вычитание ещё ничего не убирает, и без замка первые
+        // секунды эхо слышно почти целиком. Дальше — по [gateFloor].
+        if (!proven) { settled = if (trust >= 0.99) settled + 1 else 0; if (settled >= PROVEN_BLOCKS) proven = true }
+        val floor = if (proven) gateFloor else GATE_FLOOR
+        val wanted = ((ratio - GATE_SHUT) / (GATE_OPEN - GATE_SHUT)).coerceIn(floor, 1.0)
         broad = if (wanted > broad) wanted else broad + (wanted - broad) * 0.3
         // Запас оценки: собеседник молчит — больше (эхо не проскочит), говорит — меньше (его голос целее).
-        val over = OVER_OPEN + (OVER_SHUT - OVER_OPEN) * (1 - broad) / (1 - GATE_FLOOR)
+        val over = if (floor >= 1.0) OVER_OPEN else OVER_OPEN + (OVER_SHUT - OVER_OPEN) * (1 - broad) / (1 - floor)
         for (i in 0 until k) {
             val rEff = over * rS[i] + 1e-9
             val post = peS[i] / rEff
@@ -824,14 +838,17 @@ internal class Suppressor(private val n: Int, rate: Int, private val preset: Dou
         /** Общий замок: слышимое не больше 0,75 оценки остатка — закрыт (до −20 дБ), больше 1,5 — открыт. */
         private const val GATE_SHUT = 0.75
         private const val GATE_OPEN = 1.5
-        private const val GATE_FLOOR = 0.1
+        const val GATE_FLOOR = 0.1
+        /** Модель считается настроенной после стольких блоков подряд с полным доверием (≈ 3 с). */
+        private const val PROVEN_BLOCKS = 190
     }
 }
 
 /** Свой движок: [LinearStage] + [Suppressor]. */
-internal class KotlinEcho(override val block: Int, private val parts: Int, private val rate: Int, preset: Double) : EchoEngine {
+internal class KotlinEcho(override val block: Int, private val parts: Int, private val rate: Int, preset: Double,
+                          gateFloor: Double = Suppressor.GATE_FLOOR) : EchoEngine {
     private val linear = LinearStage(block, parts, rate)
-    internal val suppressor = Suppressor(block, rate, preset)
+    internal val suppressor = Suppressor(block, rate, preset, gateFloor)
     private val error = DoubleArray(block)
     private val capPre = DoubleArray(block)
     private val refPre = DoubleArray(block)
@@ -1093,7 +1110,19 @@ internal class EchoLoop(
      * первые две секунды голоса хозяина, хотя его эхо в микрофоне было на 15 дБ тише голоса.
      */
     loudRms: Double = 150.0,
-    private val engine: EchoEngine = KotlinEcho(BLOCK, parts, rate, preset)
+    /** Глубина «общего замка» подавителя ([Suppressor]); 1 — без замка. */
+    gateFloor: Double = Suppressor.GATE_FLOOR,
+    /**
+     * Усиление, пока модель потеряна после захвата (сдвиг перепроверяется). У звука с улицы — 1: вход не глушится, остаток эха
+     * убирает подавитель по запасу [preset]; иначе при каждой потере модели пропадали слова гостя.
+     */
+    private val unsureGain: Double = SEARCH_GAIN,
+    /**
+     * Пока модель потеряна, вход всё равно пропускается, если он громче этой доли (по мощности) недавней опоры: эхо такой
+     * громкости не бывает — это собеседник. 0 — не пропускать.
+     */
+    private val unsureOpen: Double = 0.0,
+    private val engine: EchoEngine = KotlinEcho(BLOCK, parts, rate, preset, gateFloor)
 ) {
     private val n = engine.block
     private val finder = DelayFinder(n, rate, ref, minDelayMs, maxDelayMs, loudRms)
@@ -1115,6 +1144,7 @@ internal class EchoLoop(
     private var candidate = 0L
     private var sinceCheck = 0
     private var gate = 1.0
+    private var refRecent = 0.0
     private var doubt = false
     private var lostSeen = false
     private var confirmed = false
@@ -1179,7 +1209,12 @@ internal class EchoLoop(
             measure()
             // Модель потеряна или поиск показывает другое место: пока не разобрались, возможное эхо не выпускать.
             val unsure = ((engine.lost && !confirmed) || doubt) && finder.echoPossible
-            gate += ((if (unsure) SEARCH_GAIN else 1.0) - gate) * 0.5
+            // Громкость недавней опоры (держится ≈ 2 с: сдвиг сейчас под вопросом) и входа — для [unsureOpen].
+            var refNow = 0.0; var inNow = 0.0
+            for (j in 0 until n) { refNow += refBlock[j] * refBlock[j]; inNow += pending[j] * pending[j] }
+            refRecent = max(refNow, refRecent * REF_HOLD)
+            val louder = unsureOpen > 0 && inNow > unsureOpen * refRecent
+            gate += ((if (unsure && !louder) unsureGain else 1.0) - gate) * 0.5
             if (before < 0.999 || gate < 0.999) {
                 for (j in 0 until n) outBlock[j] *= before + (gate - before) * j / n
                 if (unsure) echoDominant = true
@@ -1337,6 +1372,8 @@ internal class EchoLoop(
         private const val CHECK_BLOCKS = 32
         /** Пока сдвиг ищется, вход при звуке в опоре тише в 30 раз (−30 дБ). */
         private const val SEARCH_GAIN = 0.03
+        /** Громкость опоры держится ≈ 2 с (−3 дБ за 0,35 с). */
+        private const val REF_HOLD = 0.985
         private const val ACTIVE_POWER = 150.0 * 150.0
         /** Главный отклик — не меньше двадцатой доли всей энергии модели. */
         private const val PEAK_PART = 0.05
@@ -1361,10 +1398,11 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
     /** Что записано в динамик планшета — опора ближнего контура. */
     val played = RefTap(rate)
     /** Дальний контур: наш голос, вернувшийся в звуке улицы (через 0,3–3 с). */
-    val far = EchoLoop("свой голос с улицы", sent, rate, FAR_MIN_MS, FAR_MAX_MS, FAR_PARTS, FAR_PRESET)
+    val far = EchoLoop("свой голос с улицы", sent, rate, FAR_MIN_MS, FAR_MAX_MS, FAR_PARTS, FAR_PRESET,
+        gateFloor = FAR_GATE_FLOOR, unsureOpen = FAR_UNSURE_OPEN)
     /** Ближний контур: звук улицы из динамика планшета в его микрофоне (до 0,7 с — запас динамика и микрофона). */
     val near = EchoLoop("улица в микрофоне", played, rate, 0, NEAR_MAX_MS, NEAR_PARTS, NEAR_PRESET, followClock = false,
-        loudRms = NEAR_LOUD_RMS)
+        loudRms = NEAR_LOUD_RMS, gateFloor = NEAR_GATE_FLOOR, unsureGain = NEAR_UNSURE_GAIN)
     /** Звук улицы пошёл с нужной частотой — контуры работают. */
     @Volatile var active = false
 
@@ -1389,6 +1427,25 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
         const val NEAR_PARTS = 8
         /** Пока модель не сошлась: эхо не громче опоры (домофон возвращает на 12 дБ тише, с запасом на пики 2–3 кГц). */
         const val FAR_PRESET = 1.0
+        /**
+         * Звук с улицы не глушится целиком ни «общим замком», ни при потере модели. Разговор 26.11.2026 (у планшета говорили почти
+         * всё время, модель сбивалась): из четвертей секунды речи гостя почти пропадало 9–22 %, при одновременной речи — 16–36 %;
+         * так — 1–4 % и 2–8 %. Цена — своё эхо без гостя тише на 16 дБ вместо 18 на той же записи и на 17–19 дБ вместо 25 и больше
+         * на модели ([EchoReplayTest], [EchoCancelTest]). Слышать гостя важнее: решение по жалобе владельца «пропадают слова».
+         */
+        const val FAR_GATE_FLOOR = 1.0
+        /**
+         * При потере модели звук с улицы глушится, только если он не громче −6 дБ от недавно отправленного: домофон возвращает наш
+         * голос на 11–12 дБ тише, так что громче — это гость. Без глушения вовсе эхо после скачка задержки 2 с шло целиком.
+         */
+        const val FAR_UNSURE_OPEN = 0.25
+        /**
+         * То же у микрофона планшета: голос хозяина не глушится целиком. Разговор 26.11.2026, 16:02 (гость: «слышно тихо и с
+         * пропаданиями»): из четвертей секунды речи хозяина почти пропадало 10–22 %, а пока говорит гость — 35–72 %; так — 2–7 % и
+         * 9–34 %. Цена — эхо улицы, уходящее обратно в домофон, тише на 20 дБ вместо 21 (прогон той же записи).
+         */
+        const val NEAR_GATE_FLOOR = 1.0
+        const val NEAR_UNSURE_GAIN = 1.0
         /** Динамик планшета рядом с микрофоном: эхо может быть громче записанного в динамик. */
         const val NEAR_PRESET = 4.0
         /** Звук улицы тише этого (−33 дБ от шкалы) — фон, а не речь: до захвата сдвига микрофон из-за него не глушится. */

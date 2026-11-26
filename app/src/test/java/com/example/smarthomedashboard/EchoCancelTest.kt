@@ -16,6 +16,17 @@ import kotlin.math.sin
  * что получается на модели; настоящий тракт меряется стендом TalkProbe.
  */
 class EchoCancelTest {
+    /**
+     * Насколько тише становится чистое эхо на модели. До 26.11.2026 порог был 25 дБ: его давали «общий замок» подавителя и
+     * глушение при потере модели — они же в настоящем разговоре с одновременной речью съедали слова (у гостя почти пропадало
+     * 9–22 % речи, у хозяина 10–22 %; замечание владельца «пропадают слова», [DuplexEcho.FAR_GATE_FLOOR]). Без них на модели
+     * выходит 17–19 дБ у звука с улицы и 24–25 дБ у микрофона планшета; пороги — с небольшим запасом ниже измеренного.
+     */
+    private companion object {
+        const val FAR_ECHO_DB = 15.0
+        const val NEAR_ECHO_DB = 22.0
+    }
+
     private val r = EchoSim.RATE
 
     /** Подавление эха на отрезке [from]…[to] секунд, дБ: громкость эха на входе к громкости выхода. */
@@ -79,11 +90,11 @@ class EchoCancelTest {
         var t = 2.0
         while (t < 16.0) {
             val db = quieter(echo, out, t, t + 2)
-            assertTrue("эхо на $t–${t + 2} с тише на $db дБ", db > 25)
+            assertTrue("эхо на $t–${t + 2} с тише на $db дБ", db > FAR_ECHO_DB - 3)
             t += 2
         }
         assertEquals("без перезахватов", 0, duplex.far.relocks)
-        assertTrue("сводка: ${duplex.far.summary()}", duplex.far.suppressionDb > 25)
+        assertTrue("сводка: ${duplex.far.summary()}", duplex.far.suppressionDb > FAR_ECHO_DB)
     }
 
     /** Одновременная речь: голос человека у домофона проходит, пока мы говорим; до и после — эхо подавлено. */
@@ -93,7 +104,7 @@ class EchoCancelTest {
         val guest = only(EchoSim.voice(24.0, 2, 200.0, 1_500.0), 10, 18)
         val duplex = DuplexEcho()
         val out = EchoSim.run(duplex.far, duplex.sent, own, EchoSim.mix(echo, guest, EchoSim.noise(own.size, 15.0, 3)))
-        assertTrue("до гостя: ${quieter(echo, out, 4.0, 10.0)} дБ", quieter(echo, out, 4.0, 10.0) > 25)
+        assertTrue("до гостя: ${quieter(echo, out, 4.0, 10.0)} дБ", quieter(echo, out, 4.0, 10.0) > FAR_ECHO_DB)
         val whole = kept(out, guest, 10.0, 18.0)
         assertTrue("голос гостя прошёл на ${whole * 100} %", whole > 0.75)
         var t = 10.0
@@ -107,7 +118,7 @@ class EchoCancelTest {
         val rest = DoubleArray(out.size) { if (it in from until to) out[it] - whole * guest[it] else 0.0 }
         val leaked = EchoSim.share(rest, echo, from, to)
         assertTrue("доля эха под голосом гостя $leaked", abs(leaked) < 0.25)
-        assertTrue("после гостя: ${quieter(echo, out, 19.0, 24.0)} дБ", quieter(echo, out, 19.0, 24.0) > 25)
+        assertTrue("после гостя: ${quieter(echo, out, 19.0, 24.0)} дБ", quieter(echo, out, 19.0, 24.0) > FAR_ECHO_DB)
         assertEquals(0, duplex.far.relocks)
     }
 
@@ -119,7 +130,7 @@ class EchoCancelTest {
         val duplex = DuplexEcho()
         val out = EchoSim.run(duplex.near, duplex.played, street, EchoSim.mix(echo, own, EchoSim.noise(street.size, 20.0, 8)), refChunk = 320)
         assertTrue(duplex.near.locked)
-        assertTrue("улица в микрофоне тише на ${quieter(echo, out, 4.0, 10.0)} дБ", quieter(echo, out, 4.0, 10.0) > 25)
+        assertTrue("улица в микрофоне тише на ${quieter(echo, out, 4.0, 10.0)} дБ", quieter(echo, out, 4.0, 10.0) > NEAR_ECHO_DB)
         // Трудный случай: наш голос на 11 дБ тише эха (динамик рядом с микрофоном). Он проходит, но приглушённым —
         // подавитель выбирает «лучше тише, чем с эхом».
         assertTrue("наш голос прошёл на ${kept(out, own, 10.0, 18.0) * 100} %", kept(out, own, 10.0, 18.0) > 0.45)
@@ -134,7 +145,7 @@ class EchoCancelTest {
         val duplex = DuplexEcho()
         val out = EchoSim.run(duplex.far, duplex.sent, own, EchoSim.mix(echo, EchoSim.noise(own.size, 15.0, 3)))
         assertEquals("уход часов, млн⁻¹", 60.0, duplex.far.drift * 1e6, 12.0)
-        assertTrue("эхо тише на ${quieter(echo, out, 4.0, 30.0)} дБ", quieter(echo, out, 4.0, 30.0) > 25)
+        assertTrue("эхо тише на ${quieter(echo, out, 4.0, 30.0)} дБ", quieter(echo, out, 4.0, 30.0) > FAR_ECHO_DB)
         assertTrue("вычитание работает: ${duplex.far.linearDb} дБ", duplex.far.linearDb > 4)
         assertEquals(0, duplex.far.relocks)
         // Уход запоминается для этой камеры: следующий разговор начинается уже с подстройкой.
@@ -155,9 +166,9 @@ class EchoCancelTest {
         val duplex = DuplexEcho()
         val out = EchoSim.run(duplex.far, duplex.sent, own, EchoSim.mix(echo, guest, EchoSim.noise(own.size, 15.0, 3)))
         assertEquals("один перезахват", 1, duplex.far.relocks)
-        assertTrue("до скачка: ${quieter(echo, out, 4.0, 10.0)} дБ", quieter(echo, out, 4.0, 10.0) > 25)
+        assertTrue("до скачка: ${quieter(echo, out, 4.0, 10.0)} дБ", quieter(echo, out, 4.0, 10.0) > FAR_ECHO_DB)
         assertTrue("пока сдвиг ищется заново, эхо приглушено: ${quieter(echo, out, 10.0, 12.0)} дБ", quieter(echo, out, 10.0, 12.0) > 6)
-        assertTrue("после перезахвата: ${quieter(echo, out, 12.5, 16.0)} дБ", quieter(echo, out, 12.5, 16.0) > 25)
+        assertTrue("после перезахвата: ${quieter(echo, out, 12.5, 16.0)} дБ", quieter(echo, out, 12.5, 16.0) > FAR_ECHO_DB)
         assertTrue("гость после перезахвата: ${kept(out, guest, 16.0, 22.0) * 100} %", kept(out, guest, 16.0, 22.0) > 0.75)
     }
 

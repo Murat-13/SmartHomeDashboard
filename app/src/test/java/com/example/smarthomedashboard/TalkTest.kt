@@ -472,6 +472,27 @@ class TalkTest {
         assertTrue("кончилось — снова копим", StreetAudio.Playout.buffering(chunk - 1, r, false, chunk))
     }
 
+    /**
+     * Запас звука с улицы держится выше нужного (разговор 26.11.2026: голос гостя на 0,3 с позже картинки) — лишнее убирается
+     * порциями по 20 мс: в паузах речи сразу, без пауз — изредка; запас у цели не трогается.
+     */
+    @Test fun streetPlayoutReturnsToTargetWithoutJump() {
+        val r = 16_000; val chunk = r / 50
+        fun run(startMs: Int, rms: Double, chunks: Int): Pair<Int, Int> {
+            val trim = StreetAudio.Playout.Trim(r, chunk)
+            var size = r * startMs / 1000; var dropped = 0
+            repeat(chunks) { if (trim.drop(size) { rms }) { size -= chunk; dropped++ } }
+            return size * 1000 / r to dropped
+        }
+        val (quiet, _) = run(350, 50.0, 200)
+        assertTrue("в паузах запас вернулся к цели за 4 с: $quiet мс", quiet in StreetAudio.TARGET_MS..StreetAudio.TARGET_MS + 20)
+        val (loud, loudDrops) = run(350, 2_000.0, 200)
+        assertTrue("без пауз — тоже вернулся, но реже: $loud мс за $loudDrops порций", loud < 350 && loudDrops in 5..20)
+        val (calm, calmDrops) = run(StreetAudio.TARGET_MS, 50.0, 200)
+        assertEquals("запас у цели не трогается", 0, calmDrops)
+        assertEquals(StreetAudio.TARGET_MS, calm)
+    }
+
     /** Защита от эха: 350 мс после громкого звука с улицы микрофон молчит; улица не звучала — открыт. */
     @Test fun echoGateClosesShortlyAfterLoudStreet() {
         val loud = 1_000_000_000L
