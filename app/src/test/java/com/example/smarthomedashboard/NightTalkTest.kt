@@ -140,6 +140,8 @@ class NightTalkTest {
         // Пересчёт нынешним кодом: те же дорожки с планшета через контуры на этом компьютере (петля не замкнута — вход прежний).
         hostLibrary()
         val duplex = DuplexEcho()
+        var roomLost = 0
+        duplex.room.log = { if (it.contains("потеряна")) roomLost++ }
         val playedTrack = played
         if (playedTrack != null) {
             val input = mic.copyOf().also { SpeechFilter(r).apply(it, it.size) }
@@ -157,6 +159,7 @@ class NightTalkTest {
                 at += 320
             }
             println("NIGHT пересчёт: " + duplex.near.summary().substringBefore(", возвращалось") + "; " + duplex.room.summary().substringBefore(", возвращалось"))
+            println("NIGHT пересчёт хозяин → гость: потерь модели петли $roomLost")
             if (owner != null) {
                 val l = exact(owner, out, 500, 1_100, a, b)
                 println("NIGHT пересчёт хозяин → гость: " + words(owner, out, l, null, a, b))
