@@ -556,14 +556,17 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                     // Голос — разборчивым для маленького динамика домофона: без гула и басов (на них он хрипит), с
                     // подъёмом 1,5–4 кГц. Без обработки Android микрофон этого планшета пишет речь очень глухо: 1–4 кГц
                     // на 25–30 дБ ниже басов (запись разговора 20.11.2026).
-                    shape.apply(out, count)
+                    val full = echo?.takeIf { it.active && rate == DuplexEcho.RATE }?.webrtcFull == true
+                    // При WebRTC гул срезает он сам, а срез басов под динамик домофона идёт после него — как выходная коррекция.
+                    if (!full) shape.apply(out, count)
                     // Эхоподавление — до усиления: из микрофона убирается то, что играет динамик планшета.
                     val duplex = echo?.takeIf { it.active && rate == DuplexEcho.RATE }
                     monitor?.invoke(false, out, count)
                     if (duplex != null) {
                         // Улица из динамика планшета и (домофон в одной комнате) наш же голос из его динамика — из микрофона:
                         // второй контур встроен в первый ([DuplexEcho.room]).
-                        duplex.near.process(out, count)
+                        duplex.mic.process(out, count)
+                        if (full) shape.apply(out, count)
                         TalkDebug.write("mic_room", out, count, rate)
                     }
                     monitor?.invoke(true, out, count)
@@ -574,10 +577,10 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                     // громче того, что сейчас звучит из динамика планшета: иначе уличный фон из динамика принимался за
                     // голос, уходил в домофон и снова глушил улицу («пинг-понг» каждые 2,5 с, запись разговора 20.11.2026).
                     speaking = floor.speech(rms) &&
-                        if (duplex != null) !duplex.near.echoDominant else rms > EchoGate.OVER_SPEAKER * speaker()
+                        if (duplex != null) full || !duplex.near.echoDominant else rms > EchoGate.OVER_SPEAKER * speaker()
                     // Шум комнаты и микрофона — до усиления: оно поднимает тихую речь до ×40 и шум вместе с ней. Признак речи и
                     // громкость посчитаны до него: его задержка (8 мс) меньше кадра.
-                    if (denoise) reducer.process(out, count)
+                    if (denoise && !full) reducer.process(out, count)
                     TalkDebug.write("mic_clean", out, count, rate)
                     voiceGain.apply(out, count, rms, speaking)
                     // Страховка от завязки (домофон в одной комнате с планшетом): устойчивый одиночный тон — под узкий фильтр.
@@ -891,7 +894,7 @@ internal class DoorbellTalk(
         TalkDebug.guest = TalkDebug.injected(context, "inject_guest", "guest.pcm", TalkDebug.GUEST_RMS)
         if (TalkDebug.guest != null) Log.i(TAG, "Звук с улицы: проверочный режим — подмешивается речь из файла")
         val d = DuplexEcho(key = host)
-        Log.i(TAG, "Эхоподавление: движок " + if (EchoCore.webrtc && WebRtcApm.available) "WebRTC" else "свой")
+        Log.i(TAG, "Эхоподавление: движок " + if (d.webrtcFull) "WebRTC (срез гула, эхо, шум, автоусиление)" else "свой")
         queueTrim = QueueTrim() // счёт убранного — у каждого канала свой
         d.far.log = { Log.i(TAG, it) }
         d.near.log = { Log.i(TAG, it) }

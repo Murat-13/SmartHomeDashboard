@@ -15,7 +15,8 @@ internal object WebRtcApm {
     /** Библиотека загрузилась (её нет для 32-разрядных x86 — там работает свой движок). */
     val available: Boolean by lazy { try { load(); true } catch (_: UnsatisfiedLinkError) { false } }
 
-    @JvmStatic external fun create(echo: Boolean, noise: Boolean, highPass: Boolean): Long
+    /** [noise]: 0 — без шумоподавления, 1…4 — от слабого до очень сильного; [gain] — автоусиление по речи с ограничителем. */
+    @JvmStatic external fun create(echo: Boolean, noise: Int, highPass: Boolean, gain: Boolean): Long
     @JvmStatic external fun reverse(handle: Long, frame: ShortArray): Int
     @JvmStatic external fun process(handle: Long, frame: ShortArray): Int
     @JvmStatic external fun stats(handle: Long, out: DoubleArray)
@@ -29,8 +30,27 @@ internal object WebRtcApm {
  *
  * Блоки контура — [block] отсчётов, кадры WebRTC — 160: между ними очереди; задержка та же, что у своего движка, — блок.
  */
-internal class WebRtcEcho(override val block: Int) : EchoEngine {
-    private var handle = WebRtcApm.create(true, false, false)
+internal class WebRtcEcho(override val block: Int, private val profile: Profile = Profile.ECHO) : EchoEngine {
+    /**
+     * Что модуль делает кроме эхоподавления. При выборе WebRTC (решение владельца 27.11.2026: «максимально профессиональный
+     * вариант») микрофон идёт через него целиком: срез гула, эхо, шум, автоусиление по речи; звук улицы — эхо.
+     */
+    class Profile(val noise: Int, val highPass: Boolean, val gain: Boolean) {
+        companion object {
+            val ECHO = Profile(0, false, false)
+            /** Микрофон планшета: всё. */
+            val MICROPHONE = Profile(3, true, true)
+            /**
+             * Звук с улицы: только эхо. Шум на приёме не чистится — это дело передающей стороны (домофона), а на ночной записи
+             * 27.11.2026 шумоподавление здесь съедало слова гостя: почти пропадало 18–20 % четвертей секунды вместо 13 %.
+             * Громкость гостя тоже не трогаем — её задаёт громкость планшета.
+             */
+            val STREET = Profile(0, false, false)
+        }
+    }
+
+    private fun create() = WebRtcApm.create(true, profile.noise, profile.highPass, profile.gain)
+    private var handle = create()
     private val refQueue = ShortFifo(4 * block)
     private val capQueue = ShortFifo(4 * block)
     private val outQueue = ShortFifo(8 * block)
@@ -82,7 +102,8 @@ internal class WebRtcEcho(override val block: Int) : EchoEngine {
         }
         // «Только эхо»: опора звучит, а от входа после очистки осталось меньше десятой доли мощности.
         val active = refPower > WebRtcApm.FRAME * ACTIVE_POWER
-        echoOnly = active && outPower < ECHO_ONLY * inPower
+        // С автоусилением громкость выхода с входом не сравнить: «только эхо» этим способом не видно.
+        echoOnly = !profile.gain && active && outPower < ECHO_ONLY * inPower
         echoDominant = echoOnly
         if (++blocks % STATS_BLOCKS == 0) {
             WebRtcApm.stats(handle, numbers)
@@ -103,7 +124,7 @@ internal class WebRtcEcho(override val block: Int) : EchoEngine {
     @Synchronized override fun reset() {
         if (handle == 0L) return
         WebRtcApm.destroy(handle)
-        handle = WebRtcApm.create(true, false, false)
+        handle = create()
         erle = 0.0; seen = 0
     }
 

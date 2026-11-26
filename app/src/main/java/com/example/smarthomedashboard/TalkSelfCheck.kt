@@ -291,8 +291,9 @@ internal object TalkSelfCheck {
         if (busy) return false
         stopped = false
         val app = context.applicationContext
-        // Проверяется тот движок, с которым пойдёт разговор.
-        EchoCore.webrtc = TalkTablet.webrtc(app)
+        // Проверка меряет сам планшет (динамик, микрофон, эхо между ними) своим движком: с автоусилением WebRTC
+        // «насколько стало тише» не сравнить. Движок разговора выбирается заново при его начале.
+        EchoCore.webrtc = false
         running = Thread({
             val result = try { check(TabletRig(app), System.currentTimeMillis(), progress) { stopped } }
                 catch (e: RuntimeException) { Log.w(TAG, "Проверка: ${e.javaClass.simpleName}"); Result(Verdict.NO_MIC, null, "Проверить не получилось") }

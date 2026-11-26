@@ -137,8 +137,8 @@ class TabletActivity : PinProtectedActivity() {
                 if (requireAdmin()) TalkTablet.setWebrtc(this, i == 1)
                 render()
             })
-            engines.addView(ModernUi.caption(this, "Свой — бережнее к одновременной речи. WebRTC (как в браузерах и мессенджерах) — сильнее убирает эхо, " +
-                "но чаще приглушает второго говорящего. Действует со следующего разговора."))
+            engines.addView(ModernUi.caption(this, "Свой — бережнее к одновременной речи. WebRTC (как в браузерах и мессенджерах) — весь тракт его: срез гула, " +
+                "эхо, шум и автоусиление; эхо убирает сильнее, но чаще приглушает второго говорящего. Действует со следующего разговора."))
         } else {
             engines.addView(ModernUi.caption(this, "Свой. Движок WebRTC на этом планшете не загрузился."))
         }

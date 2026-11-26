@@ -56,7 +56,7 @@ class EchoReplayTest {
             loop.process(buf, chunk)
             System.arraycopy(buf, 0, out, at, chunk)
             at += chunk
-            if (System.getenv("TALK_TRACE") != null && at % (4 * rate) == 0) println("REPLAY     ${at / rate} с: ${loop.debug()}")
+            if (System.getenv("TALK_TRACE") != null && at % (System.getenv("TALK_TRACE")!!.toInt() * rate) == 0) println("REPLAY     ${at / rate} с: ${loop.debug()}")
         }
         // Выход совмещается со входом: задержка контура — 2 блока.
         val latency = loop.delay

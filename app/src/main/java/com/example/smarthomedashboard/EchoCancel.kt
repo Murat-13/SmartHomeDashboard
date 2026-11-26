@@ -1304,7 +1304,9 @@ internal class EchoLoop(
     private val softRelock: Boolean = false,
     /** Предел ослабления подавителем остатка ([KotlinEcho]). */
     minGain: Double = Suppressor.FLOOR,
-    private val engine: EchoEngine = EchoCore.engine(BLOCK, parts, rate, preset, gateFloor, minGain)
+    /** Что делает движок WebRTC в этом контуре, если выбран он. */
+    profile: WebRtcEcho.Profile = WebRtcEcho.Profile.ECHO,
+    private val engine: EchoEngine = EchoCore.engine(BLOCK, parts, rate, preset, gateFloor, minGain, profile)
 ) {
     private val n = engine.block
     private val finder = DelayFinder(n, rate, ref, minDelayMs, maxDelayMs, loudRms, wave)
@@ -1662,10 +1664,11 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
     val played = RefTap(rate)
     /** Дальний контур: наш голос, вернувшийся в звуке улицы (через 0,3–3 с). */
     val far = EchoLoop("свой голос с улицы", sent, rate, FAR_MIN_MS, FAR_MAX_MS, FAR_PARTS, FAR_PRESET,
-        gateFloor = FAR_GATE_FLOOR, unsureOpen = FAR_UNSURE_OPEN, spectralCaution = true, softRelock = true)
+        gateFloor = FAR_GATE_FLOOR, unsureOpen = FAR_UNSURE_OPEN, spectralCaution = true, softRelock = true,
+        profile = WebRtcEcho.Profile.STREET)
     /** Ближний контур: звук улицы из динамика планшета в его микрофоне (до 0,7 с — запас динамика и микрофона). */
     val near = EchoLoop("улица в микрофоне", played, rate, 0, NEAR_MAX_MS, NEAR_PARTS, NEAR_PRESET, followClock = false,
-        loudRms = NEAR_LOUD_RMS, gateFloor = NEAR_GATE_FLOOR, unsureGain = NEAR_UNSURE_GAIN)
+        loudRms = NEAR_LOUD_RMS, gateFloor = NEAR_GATE_FLOOR, unsureGain = NEAR_UNSURE_GAIN, profile = WebRtcEcho.Profile.MICROPHONE)
     /**
      * Петля одной комнаты: наш голос из динамика домофона по воздуху возвращается в микрофон планшета и снова уходит в домофон
      * («вот-вот начнётся завязка, звон» — показ 26.11.2026, домофон и планшет в одной комнате; на записи — через 0,44 с). Опора —
@@ -1677,13 +1680,20 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
         gateFloor = 1.0, unsureGain = 1.0, searchGain = 1.0, wave = true, minGain = ROOM_MIN_GAIN, engine = KotlinEcho(EchoLoop.BLOCK, NEAR_PARTS, rate, ROOM_PRESET, 1.0, ROOM_MIN_GAIN))
     /** Звук улицы пошёл с нужной частотой — контуры работают. */
     @Volatile var active = false
-    /** Блок микрофона между ближним контуром и петлёй комнаты — для проверочной записи. */
+    /** Блок микрофона между двумя его контурами — для проверочной записи. */
     @Volatile var afterNear: ((DoubleArray) -> Unit)? = null
+
+    /**
+     * Микрофон идёт через WebRTC целиком (срез гула, эхо, шум, автоусиление): выбран он. Тогда петля комнаты стоит первой —
+     * после автоусиления путь эха для неё «дышал» бы вместе с усилением.
+     */
+    val webrtcFull = EchoCore.webrtcActive(rate)
+    /** Контур, через который идёт микрофон: он отдаёт звук, очищенный обоими (второй встроен в первый). */
+    val mic: EchoLoop = if (webrtcFull) room else near
 
     init {
         far.drift = drifts[key] ?: 0.0
-        // Петля комнаты — внутри ближнего контура: [near] отдаёт микрофон, очищенный обоими.
-        near.then(room) { afterNear?.invoke(it) }
+        if (webrtcFull) room.then(near) { afterNear?.invoke(it) } else near.then(room) { afterNear?.invoke(it) }
     }
 
     /**

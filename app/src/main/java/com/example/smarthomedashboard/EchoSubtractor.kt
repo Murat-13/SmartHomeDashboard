@@ -359,8 +359,12 @@ internal object EchoCore {
      */
     @Volatile var webrtc: Boolean = System.getenv("ECHO_ENGINE") == "webrtc"
 
-    fun engine(block: Int, parts: Int, rate: Int, preset: Double, gateFloor: Double, minGain: Double = Suppressor.FLOOR): EchoEngine =
-        if (webrtc && rate == 16_000 && WebRtcApm.available) WebRtcEcho(block) else KotlinEcho(block, parts, rate, preset, gateFloor, minGain)
+    /** WebRTC выбран и доступен (библиотека загрузилась, частота его). */
+    fun webrtcActive(rate: Int) = webrtc && rate == 16_000 && WebRtcApm.available
+
+    fun engine(block: Int, parts: Int, rate: Int, preset: Double, gateFloor: Double, minGain: Double = Suppressor.FLOOR,
+               profile: WebRtcEcho.Profile = WebRtcEcho.Profile.ECHO): EchoEngine =
+        if (webrtcActive(rate)) WebRtcEcho(block, profile) else KotlinEcho(block, parts, rate, preset, gateFloor, minGain)
 
     /** Настройки нового вычитания (для доводки на проверках). */
     @Volatile var tuning: DualSubtractor.Tuning = DualSubtractor.Tuning()

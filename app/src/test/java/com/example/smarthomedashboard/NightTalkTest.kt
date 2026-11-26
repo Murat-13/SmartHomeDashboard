@@ -62,11 +62,24 @@ class NightTalkTest {
         val w = r / 4
         var all = 0; var lost = 0; var both = 0; var bothLost = 0
         var dotAll = 0.0; var energyAll = 0.0
+        // С автоусилением (WebRTC) речь на выходе громче, чем на входе: «полностью прошла» — как в лучшей десятой доле четвертей.
+        val level = rms(added, a, b)
+        val ratios = ArrayList<Double>()
+        var k = a
+        while (k + w <= b && k + w + lag <= out.size) {
+            var energy = 0.0; var dot = 0.0
+            for (j in k until k + w) { energy += added[j].toDouble() * added[j]; dot += out[j + lag].toDouble() * added[j] }
+            if (energy / w >= 0.04 * level * level) ratios.add(dot / energy)
+            k += w
+        }
+        ratios.sort()
+        val best = if (ratios.isEmpty()) 1.0 else ratios[(ratios.size * 9) / 10]
+        val scale = if (best > 1.2) best else 1.0
         var i = a
         while (i + w <= b && i + w + lag <= out.size) {
             var energy = 0.0; var dot = 0.0
-            for (j in i until i + w) { energy += added[j].toDouble() * added[j]; dot += out[j + lag].toDouble() * added[j] }
-            if (energy / w >= 0.04 * rms(added, a, b) * rms(added, a, b)) {
+            for (j in i until i + w) { energy += added[j].toDouble() * added[j]; dot += out[j + lag].toDouble() * added[j] / scale }
+            if (energy / w >= 0.04 * level * level) {
                 all++; dotAll += dot; energyAll += energy
                 val gone = dot / energy < 0.3
                 if (gone) lost++
@@ -76,7 +89,7 @@ class NightTalkTest {
         }
         fun pct(x: Int, y: Int) = if (y == 0) 0 else 100 * x / y
         return "проходит на %.0f %%; почти пропало %d %% четвертей секунды, при одновременной речи — %d %% из %d".format(
-            100 * dotAll / energyAll, pct(lost, all), pct(bothLost, both), both)
+            100 * dotAll / energyAll, pct(lost, all), pct(bothLost, both), both) + (if (scale > 1.0) "; усилена в %.1f раза".format(scale) else "")
     }
 
     @Test fun analyse() {
@@ -144,7 +157,7 @@ class NightTalkTest {
         duplex.room.log = { if (it.contains("потеряна")) roomLost++ }
         val playedTrack = played
         if (playedTrack != null) {
-            val input = mic.copyOf().also { SpeechFilter(r).apply(it, it.size) }
+            val input = mic.copyOf().also { if (!duplex.webrtcFull) SpeechFilter(r).apply(it, it.size) }
             val out = ShortArray(input.size)
             val leadPlayed = ((t0("mic") - t0("street")) * r / 1_000_000_000L).toInt()
             val leadSent = ((t0("mic") - t0("sent_ref")) * r / 1_000_000_000L).toInt()
@@ -155,14 +168,16 @@ class NightTalkTest {
                 while (wroteP + 1_024 <= untilP) { duplex.played.write(playedTrack.copyOfRange(wroteP, wroteP + 1_024), 1_024); wroteP += 1_024 }
                 val untilS = minOf(sentRef.size, at + 320 + leadSent)
                 while (wroteS + 1_024 <= untilS) { duplex.sent.write(sentRef.copyOfRange(wroteS, wroteS + 1_024), 1_024); wroteS += 1_024 }
-                System.arraycopy(input, at, buf, 0, 320); duplex.near.process(buf, 320); System.arraycopy(buf, 0, out, at, 320)
+                System.arraycopy(input, at, buf, 0, 320); duplex.mic.process(buf, 320); System.arraycopy(buf, 0, out, at, 320)
                 at += 320
             }
             println("NIGHT пересчёт: " + duplex.near.summary().substringBefore(", возвращалось") + "; " + duplex.room.summary().substringBefore(", возвращалось"))
             println("NIGHT пересчёт хозяин → гость: потерь модели петли $roomLost")
-            if (owner != null) {
-                val l = exact(owner, out, 500, 1_100, a, b)
-                println("NIGHT пересчёт хозяин → гость: " + words(owner, out, l, null, a, b))
+            // При полном тракте WebRTC срез басов идёт после него: сравнивать нужно с речью без нашего среза.
+            val said = if (duplex.webrtcFull) ownerFile?.let { looped(pcm(it), TalkDebug.OWNER_RMS, mic.size) } else owner
+            if (said != null) {
+                val l = exact(said, out, 500, 1_300, a, b)
+                println("NIGHT пересчёт хозяин → гость: " + words(said, out, l, null, a, b))
             }
             val nearLag = lag(playedTrack, mic, leadPlayed * 1000 / r - 100, leadPlayed * 1000 / r + 700, a + r, b - r)
             println("NIGHT пересчёт: улица в микрофоне тише на %.1f дБ, петля комнаты — на %.1f дБ".format(

@@ -16,18 +16,21 @@ struct Apm {
 
 extern "C" {
 
-JNIEXPORT jlong JNICALL Java_com_example_smarthomedashboard_WebRtcApm_create(JNIEnv*, jclass, jboolean echo, jboolean noise, jboolean highPass) {
+// noise: 0 — без шумоподавления, 1…4 — слабое, среднее, сильное, очень сильное. gain — автоусиление по речи (AGC2) с ограничителем.
+JNIEXPORT jlong JNICALL Java_com_example_smarthomedashboard_WebRtcApm_create(JNIEnv*, jclass, jboolean echo, jint noise, jboolean highPass, jboolean gain) {
   auto* self = new Apm();
   self->apm = webrtc::AudioProcessingBuilder().Create();
   if (!self->apm) { delete self; return 0; }
+  typedef webrtc::AudioProcessing::Config::NoiseSuppression Ns;
   webrtc::AudioProcessing::Config config;
   config.echo_canceller.enabled = echo;
   config.echo_canceller.mobile_mode = false;
-  config.noise_suppression.enabled = noise;
-  config.noise_suppression.level = webrtc::AudioProcessing::Config::NoiseSuppression::kHigh;
+  config.noise_suppression.enabled = noise > 0;
+  config.noise_suppression.level = noise <= 1 ? Ns::kLow : noise == 2 ? Ns::kModerate : noise == 3 ? Ns::kHigh : Ns::kVeryHigh;
   config.high_pass_filter.enabled = highPass;
   config.gain_controller1.enabled = false;
-  config.gain_controller2.enabled = false;
+  config.gain_controller2.enabled = gain;
+  config.gain_controller2.adaptive_digital.enabled = gain;
   self->apm->ApplyConfig(config);
   return reinterpret_cast<jlong>(self);
 }
