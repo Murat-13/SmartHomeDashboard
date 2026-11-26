@@ -521,6 +521,9 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
             val voiceGain = VoiceGain(rate)
             val shape = SpeechFilter(rate)
             val floor = NoiseFloor()
+            val reducer = NoiseReducer()
+            // Только при 16 кГц (кадры шумоподавления рассчитаны на неё); файл `no_ns` — сравнение без него.
+            val denoise = rate == DuplexEcho.RATE && !TalkDebug.flag(context, "no_ns")
             val pace = MicPace(frame * 1_000_000_000L / rate)
             try {
                 record.startRecording()
@@ -562,6 +565,10 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                     // голос, уходил в домофон и снова глушил улицу («пинг-понг» каждые 2,5 с, запись разговора 20.11.2026).
                     speaking = floor.speech(rms) &&
                         if (duplex != null) !duplex.near.echoDominant else rms > EchoGate.OVER_SPEAKER * speaker()
+                    // Шум комнаты и микрофона — до усиления: оно поднимает тихую речь до ×40 и шум вместе с ней. Признак речи и
+                    // громкость посчитаны до него: его задержка (8 мс) меньше кадра.
+                    if (denoise) reducer.process(out, count)
+                    TalkDebug.write("mic_clean", out, count, rate)
                     voiceGain.apply(out, count, rms, speaking)
                     onFrame(out, count)
                     // Уровень — до усиления: по нему определяется тишина (автозавершение разговора); речь — всегда «голос».
