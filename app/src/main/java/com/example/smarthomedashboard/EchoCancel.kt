@@ -636,6 +636,7 @@ internal class Suppressor(
     /** Модель хоть раз сошлась за этот разговор. */
     private var proven = false
     private var settled = 0
+    private var trusted = 0
     /** Комфортный шум (в тестах выключается, чтобы мерить остаток эха точно). */
     var comfort = true
 
@@ -740,7 +741,13 @@ internal class Suppressor(
         val ratio = total / (echoAll + 1e-9)
         // До первой настройки модели (начало разговора) замок полный: вычитание ещё ничего не убирает, и без замка первые
         // секунды эхо слышно почти целиком. Дальше — по [gateFloor].
-        if (!proven) { settled = if (trust >= 0.99) settled + 1 else 0; if (settled >= PROVEN_BLOCKS) proven = true }
+        // «Настроена» — вычитание уверенно убирает заметную часть эха (остаётся не больше [PROVEN_SHARE]) ≈ 3 с подряд; если оно
+        // так хорошо не умеет (сильные искажения), то просто после ≈ 8 с уверенной работы.
+        if (!proven) {
+            settled = if (trust >= 0.99 && share <= PROVEN_SHARE) settled + 1 else 0
+            trusted = if (trust >= 0.99) trusted + 1 else 0
+            if (settled >= PROVEN_BLOCKS || trusted >= TRUSTED_BLOCKS) proven = true
+        }
         val floor = if (proven) gateFloor else GATE_FLOOR
         val wanted = ((ratio - GATE_SHUT) / (GATE_OPEN - GATE_SHUT)).coerceIn(floor, 1.0)
         broad = if (wanted > broad) wanted else broad + (wanted - broad) * 0.3
@@ -841,13 +848,16 @@ internal class Suppressor(
         const val GATE_FLOOR = 0.1
         /** Модель считается настроенной после стольких блоков подряд с полным доверием (≈ 3 с). */
         private const val PROVEN_BLOCKS = 190
+        private const val TRUSTED_BLOCKS = 500
+        /** Вычитание ослабляет эхо на 8 дБ и больше: после него остаётся не больше пятой части. */
+        private const val PROVEN_SHARE = 0.2
     }
 }
 
 /** Свой движок: [LinearStage] + [Suppressor]. */
 internal class KotlinEcho(override val block: Int, private val parts: Int, private val rate: Int, preset: Double,
                           gateFloor: Double = Suppressor.GATE_FLOOR) : EchoEngine {
-    private val linear: Subtractor = if (EchoCore.dual) DualSubtractor(block, parts, rate) else LinearStage(block, parts, rate)
+    private val linear: Subtractor = if (EchoCore.dual) DualSubtractor(block, parts, rate, EchoCore.tuning) else LinearStage(block, parts, rate)
     internal val suppressor = Suppressor(block, rate, preset, gateFloor)
     private val error = DoubleArray(block)
     private val capPre = DoubleArray(block)

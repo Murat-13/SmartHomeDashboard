@@ -25,7 +25,7 @@ internal interface Subtractor {
 /**
  * Вычитание эха двумя фильтрами — по устройству WebRTC AEC3 (docs/sound-engine-tz.md).
  *
- * **Точный** фильтр учится с шагом по оценке собственной ошибки по частотам ([hError]): чем увереннее модель и чем громче
+ * **Точный** фильтр учится с шагом по оценке собственной неуверенности ([pMain]): чем увереннее модель и чем громче
  * во входе то, что эхом не объясняется (голос собеседника), тем шаг меньше. Поэтому одновременная речь его почти не портит —
  * у прежней линейной части ([LinearStage]) модель при одновременной речи «терялась» по 5–8 раз за полторы минуты разговора
  * (записи 26.11.2026).
@@ -34,7 +34,12 @@ internal interface Subtractor {
  * точный разошёлся (после вычитания стало громче, чем было), точный начинает заново с грубого; если разошлись оба — с нуля.
  * На выход идёт тот из двух, чья ошибка меньше; если оба хуже входа — вход как есть.
  */
-internal class DualSubtractor(val n: Int, val parts: Int, rate: Int) : Subtractor {
+internal class DualSubtractor(val n: Int, val parts: Int, rate: Int, private val t: Tuning = Tuning()) : Subtractor {
+    /** Настройки вычитания; значения по умолчанию подобраны на [EchoSubtractorTest] и записях разговоров 26.11.2026. */
+    class Tuning(val coarseOut: Boolean = false, val coarseRate: Double = 0.3, val hMax: Double = 4.0, val mu: Double = 1.0, val rescue: Int = 5,
+                 val forget: Double = 0.9995, val psiRate: Double = 0.5, val psiGain: Double = 2.0, val shrink: Double = 0.5,
+                 val floor: Double = 1e-6, val start: Double = 1.0, val psiPeak: Boolean = true, val divergedBlocks: Int = 12, val coarseEarly: Boolean = true)
+
     private val f = 2 * n
     private val k = n + 1
     private val fft = Fft(f)
@@ -48,7 +53,8 @@ internal class DualSubtractor(val n: Int, val parts: Int, rate: Int) : Subtracto
     private val coarseRe = Array(parts) { DoubleArray(k) }
     private val coarseIm = Array(parts) { DoubleArray(k) }
     private val x2 = DoubleArray(k)
-    private val hError = DoubleArray(k)
+    private val pMain = Array(parts) { DoubleArray(k) }
+    private val psi = DoubleArray(k)
     private val eRe = DoubleArray(k)
     private val eIm = DoubleArray(k)
     private val gRe = DoubleArray(k)
@@ -60,10 +66,10 @@ internal class DualSubtractor(val n: Int, val parts: Int, rate: Int) : Subtracto
     override val echo = DoubleArray(n)
 
     private val gate = parts * 2.0 * n * GATE_MS
-    private val startBlocks = (START_S * rate / n).toInt()
     private var blocks = 0L
     private var constrainAt = 0
     private var poorCoarse = 0
+    private var betterCoarse = 0
     private var mainDiverged = 0
     private var sddAct = 1.0
     private var sffAct = 1.0
@@ -92,10 +98,12 @@ internal class DualSubtractor(val n: Int, val parts: Int, rate: Int) : Subtracto
         for (p in 0 until parts) {
             mainRe[p].fill(0.0); mainIm[p].fill(0.0); coarseRe[p].fill(0.0); coarseIm[p].fill(0.0); xRe[p].fill(0.0); xIm[p].fill(0.0)
         }
-        xTime.fill(0.0); echo.fill(0.0); hError.fill(H_ERROR_MAX)
+        xTime.fill(0.0); echo.fill(0.0); psi.fill(0.0); resetUncertainty()
         blocks = 0; poorCoarse = 0; mainDiverged = 0; sddAct = 1.0; sffAct = 1.0; failing = 0; blend = 0.0
         gain = 1.0; echoOnly = false; raw = false; lost = false; lostWhy = ""; adapted = false; updates = 0
     }
+
+    private fun resetUncertainty() { for (p in 0 until parts) pMain[p].fill(t.start) }
 
     override fun process(d: DoubleArray, x: DoubleArray, e: DoubleArray) {
         blocks++
@@ -118,10 +126,10 @@ internal class DualSubtractor(val n: Int, val parts: Int, rate: Int) : Subtracto
 
         // Сторож: точный фильтр делает вход громче — он разошёлся.
         if (loud && e2Main > DIVERGED * sdd) mainDiverged++ else mainDiverged = 0
-        if (mainDiverged >= DIVERGED_BLOCKS) {
+        if (mainDiverged >= t.divergedBlocks) {
             mainDiverged = 0
             if (e2Coarse < sdd) copy(coarseRe, coarseIm, mainRe, mainIm) else { clear(mainRe, mainIm); clear(coarseRe, coarseIm) }
-            hError.fill(H_ERROR_MAX)
+            resetUncertainty()
             updates++
             filter(mainRe, mainIm, yMain)
             e2Main = 0.0
@@ -130,9 +138,15 @@ internal class DualSubtractor(val n: Int, val parts: Int, rate: Int) : Subtracto
         // Грубый надолго хуже точного (его сбила одновременная речь) — начинает с точного.
         if (active && e2Main < e2Coarse) poorCoarse++ else if (e2Coarse < e2Main) poorCoarse = 0
         if (poorCoarse >= POOR_COARSE_BLOCKS) { poorCoarse = 0; copy(mainRe, mainIm, coarseRe, coarseIm) }
+        // Грубый устойчиво лучше точного — точный отстал от изменившегося пути: начинает с грубого.
+        if (t.rescue > 0) {
+            betterCoarse = if (loud && e2Coarse < COARSE_BETTER * e2Main) betterCoarse + 1 else 0
+            if (betterCoarse >= t.rescue) { betterCoarse = 0; copy(coarseRe, coarseIm, mainRe, mainIm); resetUncertainty(); updates++ }
+        }
 
         // Выход: точный, если грубый не лучше его с запасом; оба хуже входа — вход.
-        val useCoarse = loud && e2Coarse < COARSE_BETTER * e2Main
+        // Пока точный ещё не настроился (начало разговора), на выход идёт и грубый, если он лучше: он сходится быстрее.
+        val useCoarse = (t.coarseOut || (t.coarseEarly && !adapted)) && loud && e2Coarse < COARSE_BETTER * e2Main
         blend += ((if (useCoarse) 1.0 else 0.0) - blend) * BLEND_RATE
         var sff = 0.0
         for (i in 0 until n) {
@@ -162,36 +176,54 @@ internal class DualSubtractor(val n: Int, val parts: Int, rate: Int) : Subtracto
         gain += (now - gain) * if (now > gain) 0.2 else FORGET
         // Вычитание подряд дольше 0,2 с добавляет громкости — его оценке не верим, пока не начнёт помогать снова.
         failing = if (sffAct > 1.25 * sddAct) failing + 1 else 0
-        if (failing >= 12) gain = 1.0
+        if (failing >= 12) {
+            // Настроенная модель вдруг добавляет ложное эхо — эхо теперь в другом месте (сдвиг скакнул): контур ищет его заново.
+            // При голосе собеседника такого не бывает: вычитание тогда не добавляет громкости, а просто убирает меньше.
+            if (adapted && !lost) { lost = true; lostWhy = "вычитание добавляет ложное эхо" }
+            gain = 1.0
+        }
+        if (gain > 2.0) lost = false
         if (gain > PROVEN) adapted = true
     }
 
-    /** Точный фильтр: шаг по оценке собственной ошибки [hError] — как в AEC3 (refined filter update gain). */
+    /**
+     * Точный фильтр — фильтр Калмана в частотной области (Enzner, Vary, 2006): у каждого коэффициента своя неуверенность
+     * [pMain]. Шаг = неуверенность / (ожидаемая мощность ошибки от неуверенности + мощность всего остального во входе [psi]).
+     * Говорит собеседник — [psi] велика, шаг мал; путь эха дрейфует — неуверенность понемногу растёт ([t.forget]).
+     */
     private fun adaptMain(active: Boolean) {
         paddedSpectrum(eMain, eRe, eIm)
-        val leak = if (blocks < startBlocks) LEAK_START else LEAK
+        val grow = 1 - t.forget * t.forget
         for (i in 0 until k) {
-            val h = hError[i]
-            var mu = 0.0
-            if (active && x2[i] > gate) {
-                val e2 = eRe[i] * eRe[i] + eIm[i] * eIm[i]
-                mu = h / (0.5 * h * x2[i] + parts * e2 + 1e-9)
-                hError[i] = h - 0.5 * mu * x2[i] * h
+            val e2 = eRe[i] * eRe[i] + eIm[i] * eIm[i]
+            psi[i] += t.psiRate * (e2 - psi[i])
+            var sum = 0.0
+            for (p in 0 until parts) sum += pMain[p][i] * (xRe[p][i] * xRe[p][i] + xIm[p][i] * xIm[p][i])
+            // Мощность «всего остального» — не меньше того, что в ошибке прямо сейчас: всплеск шума или чужого голоса не даёт
+            // фильтру шагнуть по нему, пока среднее его ещё не заметило.
+            val den = sum + t.psiGain * (if (t.psiPeak) max(psi[i], e2) else psi[i]) + 1e-6
+            val learn = active && x2[i] > gate
+            for (p in 0 until parts) {
+                val wr = mainRe[p]; val wi = mainIm[p]; val xr = xRe[p][i]; val xi = xIm[p][i]
+                var unc = pMain[p][i]
+                if (learn) {
+                    val mu = t.mu * unc / den
+                    wr[i] += mu * (xr * eRe[i] + xi * eIm[i])
+                    wi[i] += mu * (xr * eIm[i] - xi * eRe[i])
+                    unc *= (1 - t.shrink * mu * (xr * xr + xi * xi)).coerceAtLeast(0.0)
+                }
+                // Прогноз: модель чуть «забывается», неуверенность растёт на долю её силы.
+                val w2 = wr[i] * wr[i] + wi[i] * wi[i]
+                pMain[p][i] = (t.forget * t.forget * unc + grow * max(w2, t.floor)).coerceAtMost(t.hMax)
             }
-            gRe[i] = mu * eRe[i]; gIm[i] = mu * eIm[i]
-            // Неуверенность понемногу растёт: путь эха меняется, и модель должна успевать за ним.
-            var erl = 0.0
-            for (p in 0 until parts) erl += mainRe[p][i] * mainRe[p][i] + mainIm[p][i] * mainIm[p][i]
-            hError[i] = (hError[i] + leak * max(erl, ERL_FLOOR)).coerceIn(H_ERROR_MIN, H_ERROR_MAX)
         }
-        update(mainRe, mainIm)
     }
 
     /** Грубый фильтр: нормированный шаг без памяти — быстро следует за изменениями. */
     private fun adaptCoarse(active: Boolean) {
         paddedSpectrum(eCoarse, eRe, eIm)
         for (i in 0 until k) {
-            val mu = if (active && x2[i] > gate) COARSE_RATE / x2[i] else 0.0
+            val mu = if (active && x2[i] > gate) t.coarseRate / x2[i] else 0.0
             gRe[i] = mu * eRe[i]; gIm[i] = mu * eIm[i]
         }
         update(coarseRe, coarseIm)
@@ -302,17 +334,8 @@ internal class DualSubtractor(val n: Int, val parts: Int, rate: Int) : Subtracto
         const val GATE_MS = 400.0
         /** Вход «слышен» (средний квадрат): тише — сравнивать фильтры не по чему. */
         const val LOUD_MS = 900.0
-        const val H_ERROR_MIN = 1e-5
-        const val H_ERROR_MAX = 2.0
-        /** Рост неуверенности за блок, в долях силы модели: после схождения и в первые секунды. */
-        const val LEAK = 5e-5
-        const val LEAK_START = 0.05
-        const val START_S = 1.5
-        const val ERL_FLOOR = 1e-4
-        const val COARSE_RATE = 0.7
         /** Точный «разошёлся»: после вычитания в полтора раза громче входа столько блоков подряд. */
         const val DIVERGED = 1.5
-        const val DIVERGED_BLOCKS = 3
         const val POOR_COARSE_BLOCKS = 5
         /** Грубый идёт на выход, если его ошибка меньше 0,9 ошибки точного. */
         const val COARSE_BETTER = 0.9
@@ -324,7 +347,12 @@ internal class DualSubtractor(val n: Int, val parts: Int, rate: Int) : Subtracto
     }
 }
 
-/** Какая линейная часть у движка: прежняя ([LinearStage]) или двухфильтровая ([DualSubtractor]). Меняется до начала разговора. */
+/**
+ * Какая линейная часть у движка: двухфильтровая ([DualSubtractor], по умолчанию с 26.11.2026) или прежняя ([LinearStage]).
+ * Меняется до начала разговора; переменная окружения `ECHO_DUAL=0` — прежняя (для сравнения на записях).
+ */
 internal object EchoCore {
-    @Volatile var dual: Boolean = System.getenv("ECHO_DUAL") == "1"
+    @Volatile var dual: Boolean = System.getenv("ECHO_DUAL") != "0"
+    /** Настройки нового вычитания (для доводки на проверках). */
+    @Volatile var tuning: DualSubtractor.Tuning = DualSubtractor.Tuning()
 }
