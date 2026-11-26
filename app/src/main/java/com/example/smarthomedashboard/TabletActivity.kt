@@ -130,8 +130,20 @@ class TabletActivity : PinProtectedActivity() {
         buttons.addView(ModernUi.primaryButton(this, "Проверить звук") { if (requireAdmin()) checkTalk() }.apply { tag = "tablet_talk_check"; isEnabled = !TalkSelfCheck.busy })
         if (profile != null) buttons.addView(ModernUi.secondaryButton(this, "Забыть проверку звука") { if (requireAdmin()) { TalkTablet.clear(this); talkText = null; render() } }
             .apply { tag = "tablet_talk_forget" })
+        val engines = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        engines.addView(ModernUi.body(this, "Движок эхоподавления"))
+        if (WebRtcApm.available) {
+            engines.addView(choice("tablet_talk_engine", listOf("Свой", "WebRTC"), if (TalkTablet.webrtc(this)) 1 else 0) { i ->
+                if (requireAdmin()) TalkTablet.setWebrtc(this, i == 1)
+                render()
+            })
+            engines.addView(ModernUi.caption(this, "Свой — бережнее к одновременной речи. WebRTC (как в браузерах и мессенджерах) — сильнее убирает эхо, " +
+                "но чаще приглушает второго говорящего. Действует со следующего разговора."))
+        } else {
+            engines.addView(ModernUi.caption(this, "Свой. Движок WebRTC на этом планшете не загрузился."))
+        }
         return ModernUi.section(this, "Звук разговора", row, ModernUi.caption(this, "Планшет около 12 секунд играет своим динамиком сигнал, похожий на речь, слушает " +
-            "микрофоном и подбирает, как убрать эхо в разговоре. Домофон в этом не участвует: у калитки ничего не слышно. Проверяйте в тишине."), buttons)
+            "микрофоном и подбирает, как убрать эхо в разговоре. Домофон в этом не участвует: у калитки ничего не слышно. Проверяйте в тишине."), buttons, engines)
     }
 
     private fun talkState(profile: TalkTablet.Profile?): Pair<ModernUi.Status, String> {

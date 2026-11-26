@@ -42,7 +42,22 @@ internal object TalkTablet {
         putInt("delay", profile.delayMs); putInt("voice", profile.voicePercent); putLong("at", profile.atMs)
     }
 
-    fun clear(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { clear() }
+    fun clear(context: Context) {
+        val webrtc = webrtc(context)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { clear(); if (webrtc) putString("engine", ENGINE_WEBRTC) }
+    }
+
+    /**
+     * Движок эхоподавления разговора: свой (по умолчанию) или WebRTC — выбор владельца, чтобы сравнивать на одном звонке
+     * (ТЗ docs/sound-engine-tz.md). К итогам самопроверки не относится и «Забыть проверку звука» его не сбрасывает.
+     */
+    fun webrtc(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("engine", null) == ENGINE_WEBRTC
+
+    fun setWebrtc(context: Context, on: Boolean) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+        if (on) putString("engine", ENGINE_WEBRTC) else remove("engine")
+    }
+
+    private const val ENGINE_WEBRTC = "webrtc"
 }
 
 /**
@@ -276,6 +291,8 @@ internal object TalkSelfCheck {
         if (busy) return false
         stopped = false
         val app = context.applicationContext
+        // Проверяется тот движок, с которым пойдёт разговор.
+        EchoCore.webrtc = TalkTablet.webrtc(app)
         running = Thread({
             val result = try { check(TabletRig(app), System.currentTimeMillis(), progress) { stopped } }
                 catch (e: RuntimeException) { Log.w(TAG, "Проверка: ${e.javaClass.simpleName}"); Result(Verdict.NO_MIC, null, "Проверить не получилось") }

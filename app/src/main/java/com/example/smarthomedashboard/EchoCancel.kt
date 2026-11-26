@@ -1199,7 +1199,7 @@ internal class EchoLoop(
      * у звука с улицы так слышен гость, даже когда эхо почти такой же громкости, как отправленное.
      */
     private val spectralCaution: Boolean = false,
-    private val engine: EchoEngine = KotlinEcho(BLOCK, parts, rate, preset, gateFloor)
+    private val engine: EchoEngine = EchoCore.engine(BLOCK, parts, rate, preset, gateFloor)
 ) {
     private val n = engine.block
     private val finder = DelayFinder(n, rate, ref, minDelayMs, maxDelayMs, loudRms)

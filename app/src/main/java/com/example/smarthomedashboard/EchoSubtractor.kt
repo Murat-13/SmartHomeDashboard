@@ -353,6 +353,15 @@ internal class DualSubtractor(val n: Int, val parts: Int, rate: Int, private val
  */
 internal object EchoCore {
     @Volatile var dual: Boolean = System.getenv("ECHO_DUAL") != "0"
+    /**
+     * Движок WebRTC вместо своего (выбор владельца в настройках разговора; `ECHO_ENGINE=webrtc` — для сравнения на записях).
+     * Меняется до начала разговора. Библиотека не загрузилась — работает свой.
+     */
+    @Volatile var webrtc: Boolean = System.getenv("ECHO_ENGINE") == "webrtc"
+
+    fun engine(block: Int, parts: Int, rate: Int, preset: Double, gateFloor: Double): EchoEngine =
+        if (webrtc && rate == 16_000 && WebRtcApm.available) WebRtcEcho(block) else KotlinEcho(block, parts, rate, preset, gateFloor)
+
     /** Настройки нового вычитания (для доводки на проверках). */
     @Volatile var tuning: DualSubtractor.Tuning = DualSubtractor.Tuning()
 }

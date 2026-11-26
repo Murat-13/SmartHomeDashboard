@@ -120,11 +120,22 @@ class EchoReplayTest {
             val mixed = ShortArray(cap.pcm.size) { (cap.pcm[it] + added[it]).coerceIn(-32_768, 32_767).toShort() }
             val (l2, t2) = make()
             val r2 = run(l2, t2, ref, mixed, lead, rate, log = false)
+            // У движка может быть своя небольшая задержка (WebRTC — несколько миллисекунд): выход совмещается с подмешанным
+            // по наибольшему совпадению, иначе сравнение «отсчёт в отсчёт» показывает пропажу там, где её нет.
+            var lag = 0; var bestDot = -1.0
+            for (l in 0..320) {
+                var d = 0.0
+                var i = from
+                while (i < to - 320) { d += r2.out[i + l].toDouble() * added[i]; i += 3 }
+                if (d > bestDot) { bestDot = d; lag = l }
+            }
+            val moved = if (lag == 0) r2.out else ShortArray(r2.out.size) { if (it + lag < r2.out.size) r2.out[it + lag] else 0 }
             var dot = 0.0; var energy = 0.0
-            for (i in from until to) { dot += r2.out[i].toDouble() * added[i]; energy += added[i].toDouble() * added[i] }
+            for (i in from until to) { dot += moved[i].toDouble() * added[i]; energy += added[i].toDouble() * added[i] }
+            if (lag != 0) println("REPLAY     задержка движка сверх обычной: $lag отсчётов")
             println("REPLAY   собеседник %+d дБ к эху: проходит на %.0f %%, эхо под ним тише на %.1f дБ; %s".format(db, 100 * dot / energy,
                 10 * log10(before / coherent(ref.pcm, r2.out, shift, from, to, rate)), l2.summary().substringAfter(": ")))
-            println("REPLAY     " + words(added, r2.out, ref.pcm, from, to, shift, rate))
+            println("REPLAY     " + words(added, moved, ref.pcm, from, to, shift, rate))
         }
     }
 
@@ -158,6 +169,7 @@ class EchoReplayTest {
     }
 
     @Test fun replayRecordedTracks() {
+        hostLibrary()
         val path = System.getenv("TALK_REPLAY")
         assumeTrue("нет папки с записями (TALK_REPLAY)", !path.isNullOrBlank() && File(path).isDirectory)
         val dir = File(path!!)

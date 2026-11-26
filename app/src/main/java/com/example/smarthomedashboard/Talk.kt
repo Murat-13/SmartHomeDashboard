@@ -866,7 +866,9 @@ internal class DoorbellTalk(
     private fun startDuplex(s: TalkChannel) {
         if (!s.wideband || TalkDebug.flag(context, "no_aec") || tablet?.mode == TalkTablet.Mode.TURNS) return
         val host = runCatching { java.net.URI(url.trim()).host }.getOrNull().orEmpty()
+        EchoCore.webrtc = TalkTablet.webrtc(context)
         val d = DuplexEcho(key = host)
+        Log.i(TAG, "Эхоподавление: движок " + if (EchoCore.webrtc && WebRtcApm.available) "WebRTC" else "свой")
         queueTrim = QueueTrim() // счёт убранного — у каждого канала свой
         d.far.log = { Log.i(TAG, it) }
         d.near.log = { Log.i(TAG, it) }
