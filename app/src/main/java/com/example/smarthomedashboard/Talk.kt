@@ -387,13 +387,17 @@ internal class TalkSession(private val session: RtspSession) : TalkChannel {
  * до ≈ −12 дБ от пика шкалы, выше громкость почти не растёт, а искажения растут (тон −3 дБ — 38–50 %; речь с RMS
  * −12 дБ совпадает с отправленной на 77 % против 90 % при −20 дБ). Поэтому речь — к RMS ≈ −18 дБ, пики — не выше −6 дБ.
  */
-internal class VoiceGain {
+internal class VoiceGain(rate: Int = 16_000) {
     var gain = START_GAIN
         private set
     private var sumGain = 0.0
     private var frames = 0
 
     private var open = 1.0
+    // Подъём разборчивых частот и сжатие — громкость у динамика домофона (стенд 26.11.2026, описание у [PRESENCE_HZ]).
+    private val presence = SpeechFilter.Biquad.peak(rate, PRESENCE_HZ, PRESENCE_DB, PRESENCE_Q)
+    private val release = kotlin.math.exp(-1.0 / (RELEASE_S * rate))
+    private var envelope = 0.0
 
     /**
      * Усилить кадр на месте; [rms] — громкость кадра до усиления. [speech] = false (фон между словами) — усиление не
@@ -401,7 +405,7 @@ internal class VoiceGain {
      */
     fun apply(pcm: ShortArray, count: Int, rms: Double, speech: Boolean = true) {
         if (speech && rms > GATE) {
-            val wanted = (TARGET / rms).coerceIn(1.0, MAX_GAIN)
+            val wanted = (LEVEL / rms).coerceIn(1.0, MAX_GAIN)
             gain = if (wanted < gain) gain + (wanted - gain) * ATTACK else gain + (wanted - gain) * RELEASE
         }
         sumGain += gain
@@ -409,25 +413,47 @@ internal class VoiceGain {
         val from = open
         val to = if (speech) 1.0 else maxOf(QUIET, open * 0.7)
         open = to
-        for (i in 0 until count) pcm[i] = limit(pcm[i] * gain * (from + (to - from) * i / count.coerceAtLeast(1)))
+        for (i in 0 until count) {
+            val x = presence.step(pcm[i] * gain * (from + (to - from) * i / count.coerceAtLeast(1)))
+            // Сжатие: пик открывает огибающую сразу, отпускается она за [RELEASE_S]; выше порога громкость растёт вчетверо медленнее.
+            val a = kotlin.math.abs(x)
+            envelope = if (a > envelope) a else envelope * release + (1 - release) * a
+            val squeeze = if (envelope <= THRESHOLD) 1.0 else (THRESHOLD + (envelope - THRESHOLD) / RATIO) / envelope
+            pcm[i] = limit(x * squeeze * MAKEUP)
+        }
     }
 
     /** Среднее усиление за разговор (для журнала). */
     val average get() = if (frames == 0) gain else sumGain / frames
 
     companion object {
-        /** Громкость речи на выходе (RMS из 32 767): около −18 дБ от предела. */
-        const val TARGET = 4_000.0
+        /**
+         * Громкость речи на выходе (RMS из 32 767): около −14 дБ от предела при том же потолке пиков. Стенд 26.11.2026 (голос
+         * хозяина из записи разговора, динамик и микрофон домофона): прежние 4000 без сжатия — точка отсчёта; подъём
+         * [PRESENCE_HZ] на [PRESENCE_DB] дБ — громче на 5,2 дБ; с ним же и сжатием до 6500 — на 6,9 дБ. Динамик домофона на
+         * 2–3 кГц намного эффективнее, а простое усиление он съедает: +6 дБ на входе дают +3,6 дБ.
+         */
+        const val TARGET = 6_500.0
+        /** Уровень, к которому автоусиление подводит речь до сжатия. */
+        private const val LEVEL = 8_000.0
+        const val PRESENCE_HZ = 2_500.0
+        const val PRESENCE_DB = 6.0
+        private const val PRESENCE_Q = 0.9
+        private const val THRESHOLD = 3_000.0
+        private const val RATIO = 4.0
+        private const val RELEASE_S = 0.08
+        /** Усиление после сжатия: речь, подведённая к [LEVEL], после сжатия даёт RMS ≈ 2550 — до [TARGET]. */
+        const val MAKEUP = 2.54
         /** Ниже — тишина или шум: усиление не подстраивается. */
         const val GATE = 100.0
-        /** Микрофон без обработки пишет речь с 1–2 м тихо (RMS 150–500 после среза басов): до ×24 (+28 дБ). */
-        const val MAX_GAIN = 24.0
-        /** Фон между словами — тише в столько раз (−20 дБ): ни шум комнаты, ни улица из динамика не уходят обратно. */
-        const val QUIET = 0.1
+        /** Микрофон без обработки пишет речь с 1–2 м тихо (RMS 150–500 после среза басов): до ×40 (+32 дБ), к уровню до сжатия. */
+        const val MAX_GAIN = 40.0
+        /** Фон между словами — тише в столько раз (−26 дБ; с усилением после сжатия — как прежние −20 дБ к речи): ни шум комнаты, ни улица из динамика не уходят обратно. */
+        const val QUIET = 0.05
         const val START_GAIN = 2.0
         private const val ATTACK = 0.5
         private const val RELEASE = 0.05
-        const val KNEE = 10_000.0
+        const val KNEE = 13_000.0
         /** Потолок пиков: −6 дБ от шкалы — выше динамик домофона только искажает. */
         const val CEILING = 16_000.0
 
@@ -491,7 +517,7 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
             val frame = rate / 50
             val raw = ShortArray(frame * decimate)
             val out = ShortArray(frame)
-            val voiceGain = VoiceGain()
+            val voiceGain = VoiceGain(rate)
             val shape = SpeechFilter(rate)
             val floor = NoiseFloor()
             val pace = MicPace(frame * 1_000_000_000L / rate)
@@ -1425,6 +1451,13 @@ internal class SpeechFilter(rate: Int) {
         }
 
         companion object {
+            /** Колокол: подъём на [db] дБ вокруг частоты [f]. */
+            fun peak(rate: Int, f: Double, db: Double, q: Double): Biquad {
+                val a = Math.pow(10.0, db / 40); val w = 2 * Math.PI * f / rate
+                val al = kotlin.math.sin(w) / (2 * q); val c = kotlin.math.cos(w); val a0 = 1 + al / a
+                return Biquad((1 + al * a) / a0, -2 * c / a0, (1 - al * a) / a0, -2 * c / a0, (1 - al / a) / a0)
+            }
+
             fun highPass(rate: Int, f: Double): Biquad {
                 val w = 2 * Math.PI * f / rate; val c = kotlin.math.cos(w); val al = kotlin.math.sin(w) / (2 * 0.707)
                 val a0 = 1 + al

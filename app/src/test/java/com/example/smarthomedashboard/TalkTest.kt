@@ -288,7 +288,8 @@ class TalkTest {
         val gain = VoiceGain()
         var out = 0.0
         repeat(150) { f -> val pcm = tone(1_000.0, f); val before = rms(pcm); gain.apply(pcm, 160, before); out = rms(pcm) }
-        assertTrue("громкость после усиления $out", out > VoiceGain.TARGET * 0.8 && out < VoiceGain.TARGET * 1.2)
+        // Ровный тон сжимается меньше речи (у речи пики выше среднего): он выходит громче цели, но под потолком пиков.
+        assertTrue("громкость после усиления $out", out > VoiceGain.TARGET * 0.8 && out < VoiceGain.TARGET * 1.6)
         assertTrue(gain.gain <= VoiceGain.MAX_GAIN)
     }
 
@@ -533,7 +534,8 @@ class TalkTest {
         var out = ShortArray(0)
         repeat(20) { f -> out = tone(200.0, f); gain.apply(out, 160, 141.0, speech = false) }
         val speechGainOnNoise = gain.gain * 141.0
-        assertTrue("фон ${rms(out)} против ${speechGainOnNoise}", rms(out) < speechGainOnNoise * (VoiceGain.QUIET + 0.05))
+        // Тихое сжатием не трогается, но получает общее усиление после сжатия.
+        assertTrue("фон ${rms(out)} против ${speechGainOnNoise}", rms(out) < speechGainOnNoise * VoiceGain.MAKEUP * (VoiceGain.QUIET + 0.05))
     }
 
     /** Уличный фон из динамика рядом с микрофоном — не речь: иначе он уходит в домофон и снова глушит улицу. */
