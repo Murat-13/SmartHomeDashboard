@@ -125,6 +125,12 @@ internal interface EchoEngine {
     /** Длина модели пути эха в отсчётах. */
     val taps: Int
     fun process(capture: DoubleArray, reference: DoubleArray, out: DoubleArray)
+    /**
+     * Осторожный режим на следующий блок: где сейчас эхо, известно неточно (модель потеряна, сдвиг перепроверяется). [fresh] —
+     * самый свежий блок опоры (без выравнивания), [level] — во сколько раз эхо бывает тише опоры по мощности, с запасом; 0 — режим
+     * выключен. Эхо ждём от [ageFrom] до [ageTo] блоков назад (прежнее место) и, слабее, где угодно.
+     */
+    fun caution(fresh: DoubleArray?, level: Double, ageFrom: Int = 0, ageTo: Int = Int.MAX_VALUE) {}
     /** Без опорного сигнала (сдвиг ещё не найден): пропустить с усилением [gain], сохранив ту же задержку. */
     fun bypass(capture: DoubleArray, gain: Double, out: DoubleArray)
     fun reset()
@@ -592,6 +598,11 @@ internal class Suppressor(
     private val ePrev = DoubleArray(n)
     private val yPrev = DoubleArray(n)
     private val xPrev = DoubleArray(n)
+    private val freshPrev = DoubleArray(n)
+    private val held = Array(HELD_SLOTS) { DoubleArray(k) }
+    private val heldTop = DoubleArray(k)
+    private var heldAt = 0
+    private var heldBlocks = 0
     private val eRe = DoubleArray(k)
     private val eIm = DoubleArray(k)
     private val yRe = DoubleArray(k)
@@ -672,7 +683,41 @@ internal class Suppressor(
      * [share] — какая доля оценки эха остаётся после вычитания; [echoOnly] — в блоке только эхо (собеседник молчит).
      * Очищенный блок — в [out] (на блок позже входа).
      */
-    fun process(e: DoubleArray, y: DoubleArray, x: DoubleArray, trust: Double, share: Double, echoOnly: Boolean, out: DoubleArray) {
+    /**
+     * Свежая опора для осторожного режима: по каждой частоте — наибольшая громкость за последние ≈ 3 с. Пока неизвестно, где
+     * эхо, остатком считается всё, что мы отправили за это время, на любой задержке: голос собеседника проходит на тех частотах,
+     * где он громче возможного эха, а не глушится целиком вместе с ним.
+     */
+    fun remember(fresh: DoubleArray) {
+        windowed(freshPrev, fresh)
+        System.arraycopy(fresh, 0, freshPrev, 0, n)
+        val slot = held[heldAt]
+        for (i in 0 until k) { val p = re[i] * re[i] + im[i] * im[i]; if (p > slot[i]) slot[i] = p }
+        if (++heldBlocks >= HELD_SLOT_BLOCKS) { heldBlocks = 0; heldAt = (heldAt + 1) % held.size; held[heldAt].fill(0.0) }
+    }
+
+    /**
+     * Возможное эхо по частотам — в [heldTop]: наибольшая громкость опоры от [ageFrom] до [ageTo] блоков назад (эхо рядом с
+     * прежним местом) и средняя за всю память (эхо скакнуло неизвестно куда). По всей памяти наибольшее не берётся: за три
+     * секунды речи оно на 10–15 дБ выше самой речи, и собеседник под такой оценкой пропадал целиком, даже громкий.
+     */
+    private fun heldMax(ageFrom: Int, ageTo: Int) {
+        heldTop.fill(0.0)
+        for (slot in held) for (i in 0 until k) heldTop[i] += slot[i]
+        val part = 1.0 / held.size
+        for (i in 0 until k) heldTop[i] *= part
+        if (ageTo < ageFrom) return
+        val first = (ageFrom / HELD_SLOT_BLOCKS).coerceIn(0, held.size - 1)
+        val last = (ageTo / HELD_SLOT_BLOCKS).coerceIn(first, held.size - 1)
+        for (age in first..last) {
+            val slot = held[(heldAt - age + held.size) % held.size]
+            for (i in 0 until k) if (slot[i] > heldTop[i]) heldTop[i] = slot[i]
+        }
+    }
+
+    fun process(e: DoubleArray, y: DoubleArray, x: DoubleArray, trust: Double, share: Double, echoOnly: Boolean, out: DoubleArray,
+                caution: Double = 0.0, ageFrom: Int = 0, ageTo: Int = Int.MAX_VALUE) {
+        if (caution > 0) heldMax(ageFrom, ageTo)
         windowed(yPrev, y)
         System.arraycopy(re, 0, yRe, 0, k); System.arraycopy(im, 0, yIm, 0, k)
         var echoNow = 0.0
@@ -727,7 +772,8 @@ internal class Suppressor(
             spread[i] = shapeBlur[i] * perEcho
             smear[i] = max(max(px[i], pxPrev[i]), SMEAR * smear[i])
             pxPrev[i] = px[i]
-            val r = max(max(max(part * py[i], spread[i]), (1 - trust) * preset * smear[i]), HOLD * resid[i])
+            var r = max(max(max(part * py[i], spread[i]), (1 - trust) * preset * smear[i]), HOLD * resid[i])
+            if (caution > 0) r = max(r, caution * heldTop[i])
             resid[i] = r
         }
         // Усиление считается по спектрам, сглаженным по частоте (≈ ±100 Гц): у отдельной частоты громкость случайна,
@@ -848,6 +894,9 @@ internal class Suppressor(
         const val GATE_FLOOR = 0.1
         /** Модель считается настроенной после стольких блоков подряд с полным доверием (≈ 3 с). */
         private const val PROVEN_BLOCKS = 190
+        /** Память свежей опоры: 52 отрезка по 4 блока (64 мс) — наибольшая задержка эха 3 с с запасом. */
+        private const val HELD_SLOTS = 52
+        private const val HELD_SLOT_BLOCKS = 4
         private const val TRUSTED_BLOCKS = 500
         /** Вычитание ослабляет эхо на 8 дБ и больше: после него остаётся не больше пятой части. */
         private const val PROVEN_SHARE = 0.2
@@ -887,6 +936,17 @@ internal class KotlinEcho(override val block: Int, private val parts: Int, priva
         for (i in 0 until block) { outLast = out[i] + PRE * outLast; out[i] = outLast }
     }
 
+    private val freshPre = DoubleArray(block)
+    private var freshLast = 0.0
+    private var cautionLevel = 0.0
+    private var cautionFrom = 0
+    private var cautionTo = Int.MAX_VALUE
+
+    override fun caution(fresh: DoubleArray?, level: Double, ageFrom: Int, ageTo: Int) {
+        if (fresh != null) { freshLast = emphasize(fresh, freshPre, freshLast); suppressor.remember(freshPre) }
+        cautionLevel = level; cautionFrom = ageFrom; cautionTo = ageTo
+    }
+
     override fun process(capture: DoubleArray, reference: DoubleArray, out: DoubleArray) {
         capLast = emphasize(capture, capPre, capLast)
         refLast = emphasize(reference, refPre, refLast)
@@ -898,7 +958,7 @@ internal class KotlinEcho(override val block: Int, private val parts: Int, priva
         // Остаток после вычитания — доля от оценки эха: при ослаблении в G раз остаётся 1 / (G − 1).
         val usual = if (linear.gain > 1.0) 1.0 / (linear.gain - 1.0) else 1.0
         val share = if (linear.raw) 1.0 else usual
-        suppressor.process(error, linear.echo, refPre, trust, share, linear.echoOnly, out)
+        suppressor.process(error, linear.echo, refPre, trust, share, linear.echoOnly, out, cautionLevel, cautionFrom, cautionTo)
         deemphasize(out)
     }
 
@@ -1132,6 +1192,13 @@ internal class EchoLoop(
      * громкости не бывает — это собеседник. 0 — не пропускать.
      */
     private val unsureOpen: Double = 0.0,
+    /** Усиление, пока сдвиг ещё не найден, а в опоре был звук. 1 — не глушить (контур, у которого эха может не быть вовсе). */
+    private val searchGain: Double = SEARCH_GAIN,
+    /**
+     * При потере модели не глушить вход целиком, а считать остатком всё недавно отправленное по частотам ([EchoEngine.caution]):
+     * у звука с улицы так слышен гость, даже когда эхо почти такой же громкости, как отправленное.
+     */
+    private val spectralCaution: Boolean = false,
     private val engine: EchoEngine = KotlinEcho(BLOCK, parts, rate, preset, gateFloor)
 ) {
     private val n = engine.block
@@ -1139,6 +1206,7 @@ internal class EchoLoop(
     private val pending = DoubleArray(n)
     private var filled = 0
     private val refBlock = DoubleArray(n)
+    private val freshBlock = DoubleArray(n)
     private val outBlock = DoubleArray(n)
     private val history = DoubleArray(engine.taps + n)
     private val fetch = DoubleArray(engine.taps + n + SINC)
@@ -1155,7 +1223,12 @@ internal class EchoLoop(
     private var sinceCheck = 0
     private var gate = 1.0
     private var refRecent = 0.0
+    private var coupling = 0.0
+    private var echoIn = 0.0
+    private var echoRef = 0.0
     private var doubt = false
+    private var softVotes = 0
+    private var softCandidate = 0L
     private var lostSeen = false
     private var confirmed = false
     private var silentEvals = 0
@@ -1214,6 +1287,15 @@ internal class EchoLoop(
         val before = gate
         if (locked) {
             readAligned(start - offset, refBlock, n)
+            if (spectralCaution) {
+                ref.read(ref.total - n, freshBlock, 0, n)
+                val risky = ((engine.lost && !confirmed) || doubt) && finder.echoPossible
+                // Эхо, скорее всего, рядом с прежним местом (домофон часто сдвигает его на десятки миллисекунд); поиск показывает
+                // другое место — прежнее уже ни при чём.
+                val age = ((ref.total - (start - offset - peak)) / n).toInt()
+                engine.caution(freshBlock, if (risky) CAUTION_MARGIN * (if (coupling > 0) coupling else 1.0) else 0.0,
+                    age - CAUTION_BEFORE, if (doubt) age - CAUTION_BEFORE - 1 else age + CAUTION_AFTER)
+            }
             engine.process(pending, refBlock, outBlock)
             echoDominant = engine.echoDominant
             measure()
@@ -1223,8 +1305,16 @@ internal class EchoLoop(
             var refNow = 0.0; var inNow = 0.0
             for (j in 0 until n) { refNow += refBlock[j] * refBlock[j]; inNow += pending[j] * pending[j] }
             refRecent = max(refNow, refRecent * REF_HOLD)
-            val louder = unsureOpen > 0 && inNow > unsureOpen * refRecent
-            gate += ((if (unsure && !louder) unsureGain else 1.0) - gate) * 0.5
+            // Какой громкости бывает само эхо относительно опоры — по блокам, где звучит только оно. С подъёмом громкости голоса
+            // (26.11.2026) домофон стал возвращать его всего на 3–4 дБ тише отправленного вместо 11–12: порог «это не эхо» —
+            // от измеренного, а не от заранее заданного.
+            // Считается по суммам за десятки секунд: в отдельном блоке отношение скачет в десятки раз (хвост эха при уже тихой опоре).
+            if (engine.echoOnly && refNow > n * ACTIVE_POWER) {
+                echoIn = echoIn * COUPLING_HOLD + inNow; echoRef = echoRef * COUPLING_HOLD + refNow
+                coupling = echoIn / echoRef
+            }
+            val louder = unsureOpen > 0 && inNow > max(unsureOpen, COUPLING_MARGIN * coupling) * refRecent
+            gate += ((if (unsure && !louder && !spectralCaution) unsureGain else 1.0) - gate) * 0.5
             if (before < 0.999 || gate < 0.999) {
                 for (j in 0 until n) outBlock[j] *= before + (gate - before) * j / n
                 if (unsure) echoDominant = true
@@ -1236,7 +1326,7 @@ internal class EchoLoop(
         } else {
             // Сдвиг ещё неизвестен: когда в опоре недавно был звук, эхо может быть где угодно — приглушить.
             val closed = finder.echoPossible && !noEcho
-            gate += ((if (closed) SEARCH_GAIN else 1.0) - gate) * 0.5
+            gate += ((if (closed) searchGain else 1.0) - gate) * 0.5
             engine.bypass(pending, gate, outBlock)
             echoDominant = closed
         }
@@ -1273,7 +1363,12 @@ internal class EchoLoop(
     private fun follow() {
         val found = finder.estimate
         val searching = !locked || lostSeen
-        val sure = finder.score >= if (searching) LOCK_SCORE else MIN_SCORE
+        // Модель потеряна, а собеседник говорит: рисунок громкости эха смазан его голосом и до порога не дотягивает, но
+        // показывает одно и то же место секунду подряд — этого достаточно (у чужого голоса место скачет).
+        if (lostSeen && finder.score >= SOFT_SCORE && softVotes > 0 && abs(found - softCandidate) <= n) softVotes++
+        else { softVotes = if (lostSeen && finder.score >= SOFT_SCORE) 1 else 0; softCandidate = found }
+        val soft = softVotes >= SOFT_VOTES
+        val sure = soft || finder.score >= if (searching) LOCK_SCORE else MIN_SCORE
         if (!locked && finder.refActive && !sure && ++silentEvals >= NO_ECHO_EVALS && !noEcho) {
             noEcho = true
             log("Эхо ($name): опора звучала, а во входе её нет — эха нет, вход открыт")
@@ -1283,8 +1378,9 @@ internal class EchoLoop(
         if (votes > 0 && abs(found - candidate) <= n) votes++ else { votes = 1; candidate = found }
         if (locked && !agrees && votes >= DOUBT_VOTES) doubt = true
         val need = if (searching) LOCK_VOTES else if (engine.converged) RELOCK_VOTES_GOOD else RELOCK_VOTES
-        if (votes < need) return
-        votes = 0; doubt = false
+        if (votes < need && !soft) return
+        if (soft) candidate = softCandidate
+        votes = 0; softVotes = 0; doubt = false
         // Эхо там же, где было: сдвиг не трогаем, модель учится заново (быстрый старт безопасен — совпадение рисунка
         // громкости высокое, значит сейчас во входе в основном эхо).
         if (agrees) {
@@ -1384,6 +1480,17 @@ internal class EchoLoop(
         private const val SEARCH_GAIN = 0.03
         /** Громкость опоры держится ≈ 2 с (−3 дБ за 0,35 с). */
         private const val REF_HOLD = 0.985
+        /** Измеренная громкость эха к опоре забывается за десятки секунд; «громче эха» — вчетверо по мощности (+6 дБ). */
+        private const val COUPLING_HOLD = 0.9995
+        private const val COUPLING_MARGIN = 4.0
+        /** Запас осторожного режима к измеренной громкости эха: +3 дБ. */
+        private const val CAUTION_MARGIN = 2.0
+        /** «Рядом с прежним местом»: на 160 мс раньше … на 260 мс позже. */
+        private const val CAUTION_BEFORE = 10
+        private const val CAUTION_AFTER = 16
+        /** Захват при говорящем собеседнике: совпадение от 0,4 в одном месте 16 оценок подряд (≈ 1 с). */
+        private const val SOFT_SCORE = 0.4
+        private const val SOFT_VOTES = 16
         private const val ACTIVE_POWER = 150.0 * 150.0
         /** Главный отклик — не меньше двадцатой доли всей энергии модели. */
         private const val PEAK_PART = 0.05
@@ -1409,10 +1516,18 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
     val played = RefTap(rate)
     /** Дальний контур: наш голос, вернувшийся в звуке улицы (через 0,3–3 с). */
     val far = EchoLoop("свой голос с улицы", sent, rate, FAR_MIN_MS, FAR_MAX_MS, FAR_PARTS, FAR_PRESET,
-        gateFloor = FAR_GATE_FLOOR, unsureOpen = FAR_UNSURE_OPEN)
+        gateFloor = FAR_GATE_FLOOR, unsureOpen = FAR_UNSURE_OPEN, spectralCaution = true)
     /** Ближний контур: звук улицы из динамика планшета в его микрофоне (до 0,7 с — запас динамика и микрофона). */
     val near = EchoLoop("улица в микрофоне", played, rate, 0, NEAR_MAX_MS, NEAR_PARTS, NEAR_PRESET, followClock = false,
         loudRms = NEAR_LOUD_RMS, gateFloor = NEAR_GATE_FLOOR, unsureGain = NEAR_UNSURE_GAIN)
+    /**
+     * Петля одной комнаты: наш голос из динамика домофона по воздуху возвращается в микрофон планшета и снова уходит в домофон
+     * («вот-вот начнётся завязка, звон» — показ 26.11.2026, домофон и планшет в одной комнате; на записи — через 0,44 с). Опора —
+     * то же, что ушло в домофон. В доме, где домофон на улице, этой петли нет: контур её не находит и вход не трогает — поэтому
+     * он нигде не глушит «на всякий случай» (запас [ROOM_PRESET] нулевой, поиск сдвига вход не закрывает).
+     */
+    val room = EchoLoop("свой голос из домофона в микрофоне", sent, rate, ROOM_MIN_MS, FAR_MAX_MS, NEAR_PARTS, ROOM_PRESET,
+        gateFloor = 1.0, unsureGain = 1.0, searchGain = 1.0)
     /** Звук улицы пошёл с нужной частотой — контуры работают. */
     @Volatile var active = false
 
@@ -1432,6 +1547,8 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
         const val FAR_MIN_MS = 250
         const val FAR_MAX_MS = 3_000
         const val NEAR_MAX_MS = 700
+        const val ROOM_MIN_MS = 150
+        const val ROOM_PRESET = 0.0
         /** Длина модели: 6 блоков = 96 мс (динамик и микрофон домофона в одном корпусе), 8 блоков = 128 мс (комната). */
         const val FAR_PARTS = 6
         const val NEAR_PARTS = 8

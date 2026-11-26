@@ -513,8 +513,11 @@ class TalkTest {
             SpeechFilter(16_000).apply(pcm, pcm.size)
             return rms(pcm.copyOfRange(8_000, 16_000)) / (2_000.0 / kotlin.math.sqrt(2.0))
         }
-        assertTrue("100 Гц: ${through(100.0)}", through(100.0) < 0.12)
-        assertTrue("500 Гц: ${through(500.0)}", through(500.0) in 0.8..1.0)
+        assertTrue("100 Гц: ${through(100.0)}", through(100.0) < 0.01)
+        // Срез круче и выше (две ступени на 450 Гц): 300 Гц уходит почти целиком, 500 Гц — на треть, 700 Гц почти цел.
+        assertTrue("300 Гц: ${through(300.0)}", through(300.0) < 0.25)
+        assertTrue("500 Гц: ${through(500.0)}", through(500.0) in 0.5..0.75)
+        assertTrue("700 Гц: ${through(700.0)}", through(700.0) in 0.8..1.0)
         assertTrue("1 кГц: ${through(1_000.0)}", through(1_000.0) in 0.95..1.05)
         assertTrue("3 кГц: ${through(3_000.0)}", through(3_000.0) in 0.95..1.05)
     }

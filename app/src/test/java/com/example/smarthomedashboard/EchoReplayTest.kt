@@ -135,6 +135,7 @@ class EchoReplayTest {
      */
     private fun words(added: ShortArray, out: ShortArray, ref: ShortArray, from: Int, to: Int, shift: Int, rate: Int): String {
         val w = rate / 4
+        val map = StringBuilder()
         var all = 0; var lost = 0; var weak = 0; var calm = 0; var calmLost = 0; var both = 0; var bothLost = 0
         var i = from
         while (i + w <= to) {
@@ -146,10 +147,13 @@ class EchoReplayTest {
                 all++
                 if (pass < 0.3) lost++ else if (pass < 0.6) weak++
                 if (refRms < 300) { calm++; if (pass < 0.3) calmLost++ } else if (refRms >= 1_000) { both++; if (pass < 0.3) bothLost++ }
-            }
+                map.append(if (pass < 0.3) 'X' else if (pass < 0.6) 'w' else '.')
+            } else map.append(' ')
+            if (map.length % 41 == 40) map.append('|')
             i += w
         }
         fun pct(a: Int, b: Int) = if (b == 0) 0 else 100 * a / b
+        if (System.getenv("TALK_TRACE") != null) println("REPLAY     карта с ${from / rate}-й с, по 10 с: $map")
         return "слова: почти пропало ${pct(lost, all)} %, ослаблено ${pct(weak, all)} %; при тихой опоре пропало ${pct(calmLost, calm)} % из $calm, при громкой — ${pct(bothLost, both)} % из $both"
     }
 
@@ -162,6 +166,10 @@ class EchoReplayTest {
         val street = track(dir, "street_rx")
         if (sent != null && street != null && street.rate == DuplexEcho.RATE) {
             replay("дальний контур (свой голос в звуке улицы)", { DuplexEcho().let { it.far to it.sent } }, sent, street, track(dir, "street_aec"), guest)
+        }
+        val cleaned = track(dir, "mic_aec")
+        if (sent != null && cleaned != null && cleaned.rate == DuplexEcho.RATE) {
+            replay("петля комнаты (свой голос из домофона в микрофоне)", { DuplexEcho().let { it.room to it.sent } }, sent, cleaned, track(dir, "mic_room"), null)
         }
         val played = track(dir, "street")
         val mic = track(dir, "mic")

@@ -549,6 +549,9 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                     if (duplex != null) {
                         duplex.near.process(out, count)
                         TalkDebug.write("mic_aec", out, count, rate)
+                        // Домофон в одной комнате с планшетом: наш же голос из его динамика — из микрофона.
+                        duplex.room.process(out, count)
+                        TalkDebug.write("mic_room", out, count, rate)
                     }
                     monitor?.invoke(true, out, count)
                     var sum = 0.0
@@ -860,6 +863,7 @@ internal class DoorbellTalk(
         queueTrim = QueueTrim() // счёт убранного — у каждого канала свой
         d.far.log = { Log.i(TAG, it) }
         d.near.log = { Log.i(TAG, it) }
+        d.room.log = { Log.i(TAG, it) }
         s.tap { pcm, n -> d.sent.write(pcm, n); TalkDebug.write("sent_ref", pcm, n, DuplexEcho.RATE) }
         duplex = d
         mic.echo = d
@@ -875,6 +879,7 @@ internal class DoorbellTalk(
         d.remember()
         Log.i(TAG, "Разговор: " + d.far.summary())
         Log.i(TAG, "Разговор: " + d.near.summary())
+        Log.i(TAG, "Разговор: " + d.room.summary())
     }
 
     private fun startCallAudio(s: TalkChannel) {
@@ -1424,19 +1429,23 @@ internal object EchoGate {
 }
 
 /**
- * Голос для динамика домофона: срез ниже [CUT_HZ] (Баттерворт 2-го порядка). По измерению стендом [TalkProbe]
+ * Голос для динамика домофона: срез ниже [CUT_HZ] (две ступени 2-го порядка подряд). По измерению стендом [TalkProbe]
  * (20.11.2026) динамик домофона Reolink отдаёт 300–700 Гц на 17–24 дБ слабее, чем 1–3 кГц: басы у калитки не
  * слышны, но занимают запас громкости и уводят автоусиление. Высокие не поднимаем — динамик сам отдаёт 2–3 кГц
  * на 9–11 дБ сильнее 1 кГц.
  */
 internal class SpeechFilter(rate: Int) {
     private val hp = Biquad.highPass(rate, CUT_HZ)
+    // Вторая ступень (итого 4-й порядок, спад 24 дБ на октаву): после одной ступени на 350 Гц в отправляемом голосе 70 % мощности
+    // оставалось ниже 700 Гц (запись разговора 26.11.2026; гость: «низких частот многовато») — микрофон планшета пишет речь
+    // глухо. Эти частоты динамик домофона почти не отдаёт, а запас громкости и сжатие они занимают.
+    private val hp2 = Biquad.highPass(rate, CUT_HZ)
 
-    companion object { const val CUT_HZ = 350.0 }
+    companion object { const val CUT_HZ = 450.0 }
 
     fun apply(pcm: ShortArray, count: Int) {
         for (i in 0 until count) {
-            val y = hp.step(pcm[i].toDouble())
+            val y = hp2.step(hp.step(pcm[i].toDouble()))
             pcm[i] = y.coerceIn(-32_767.0, 32_767.0).toInt().toShort()
         }
     }

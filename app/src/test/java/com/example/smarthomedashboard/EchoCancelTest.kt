@@ -167,7 +167,9 @@ class EchoCancelTest {
         val out = EchoSim.run(duplex.far, duplex.sent, own, EchoSim.mix(echo, guest, EchoSim.noise(own.size, 15.0, 3)))
         assertEquals("один перезахват", 1, duplex.far.relocks)
         assertTrue("до скачка: ${quieter(echo, out, 4.0, 10.0)} дБ", quieter(echo, out, 4.0, 10.0) > FAR_ECHO_DB)
-        assertTrue("пока сдвиг ищется заново, эхо приглушено: ${quieter(echo, out, 10.0, 12.0)} дБ", quieter(echo, out, 10.0, 12.0) > 6)
+        // Порог понижен намеренно (6 → 4 дБ, 26.11.2026): пока сдвиг ищется, звук улицы больше не глушится целиком — остаток
+        // убирается по частотам, иначе на эти секунды пропадал и гость (разговор 26.11 18:21: 21–33 % его слов).
+        assertTrue("пока сдвиг ищется заново, эхо приглушено: ${quieter(echo, out, 10.0, 12.0)} дБ", quieter(echo, out, 10.0, 12.0) > 4)
         assertTrue("после перезахвата: ${quieter(echo, out, 12.5, 16.0)} дБ", quieter(echo, out, 12.5, 16.0) > FAR_ECHO_DB)
         assertTrue("гость после перезахвата: ${kept(out, guest, 16.0, 22.0) * 100} %", kept(out, guest, 16.0, 22.0) > 0.75)
     }
