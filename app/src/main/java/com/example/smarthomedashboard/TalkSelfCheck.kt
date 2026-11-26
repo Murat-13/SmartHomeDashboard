@@ -190,7 +190,7 @@ internal object TalkSelfCheck {
         val loud = span(take, learned, lead + (VOICE_S * RATE).toLong())
         val noise = rms(take.pre, quiet.first, quiet.second).coerceAtLeast(1.0)
         val shift = take.alignment.toInt()
-        val extra = 2 * EchoLoop.BLOCK
+        val extra = DuplexEcho.NEAR_DELAY
         val before = if (take.locked) coherent(signal, take.pre, shift, loud.first, loud.second) else 0.0
         val after = if (take.locked) coherent(signal, take.post, shift + extra, loud.first + extra, minOf(loud.second + extra, take.post.size)) else 0.0
         // Сдвиг не найден (эха мало или оно не похоже на сигнал) — по громкости за вычетом шума.
@@ -267,7 +267,7 @@ internal object TalkSelfCheck {
             duplex.near.process(buf, FRAME)
             System.arraycopy(buf, 0, out, at, FRAME)
         }
-        val extra = 2 * EchoLoop.BLOCK
+        val extra = DuplexEcho.NEAR_DELAY
         var dot = 0.0; var energy = 0.0
         for (i in other.indices) {
             val at = from + i + extra

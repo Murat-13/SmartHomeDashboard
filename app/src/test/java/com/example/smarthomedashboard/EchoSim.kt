@@ -132,7 +132,7 @@ internal object EchoSim {
             t += capChunk
             onChunk?.invoke(t)
         }
-        val latency = 2 * EchoLoop.BLOCK
+        val latency = loop.delay
         return DoubleArray(out.size) { if (it + latency < out.size) out[it + latency].toDouble() else 0.0 }
     }
 

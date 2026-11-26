@@ -524,6 +524,10 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
             val reducer = NoiseReducer()
             val howl = HowlGuard(rate).apply { log = { Log.i(TAG, it) } }
             var busyNs = 0L; var frames = 0L
+            // Проверка без человека: «голос хозяина» из файла ([TalkDebug.injected]); в обычной работе — null.
+            val inject = if (rate == DuplexEcho.RATE) TalkDebug.injected(context, "inject", "speech.pcm", TalkDebug.OWNER_RMS) else null
+            var injectAt = 0
+            if (inject != null) Log.i(TAG, "Микрофон: проверочный режим — подмешивается речь из файла")
             // Только при 16 кГц (кадры шумоподавления и защиты от завязки рассчитаны на неё); файл `no_ns` — сравнение без них.
             val denoise = rate == DuplexEcho.RATE && !TalkDebug.flag(context, "no_ns")
             val pace = MicPace(frame * 1_000_000_000L / rate)
@@ -543,6 +547,10 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                         for (k in 0 until decimate) acc += raw[i * decimate + k]
                         out[i] = (acc / decimate).toShort()
                     }
+                    if (inject != null) for (i in 0 until count) {
+                        out[i] = (out[i] + inject[injectAt]).coerceIn(-32_767, 32_767).toShort()
+                        injectAt = (injectAt + 1) % inject.size
+                    }
                     TalkDebug.write("mic", out, count, rate)
                     val began = System.nanoTime()
                     // Голос — разборчивым для маленького динамика домофона: без гула и басов (на них он хрипит), с
@@ -553,10 +561,9 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                     val duplex = echo?.takeIf { it.active && rate == DuplexEcho.RATE }
                     monitor?.invoke(false, out, count)
                     if (duplex != null) {
+                        // Улица из динамика планшета и (домофон в одной комнате) наш же голос из его динамика — из микрофона:
+                        // второй контур встроен в первый ([DuplexEcho.room]).
                         duplex.near.process(out, count)
-                        TalkDebug.write("mic_aec", out, count, rate)
-                        // Домофон в одной комнате с планшетом: наш же голос из его динамика — из микрофона.
-                        duplex.room.process(out, count)
                         TalkDebug.write("mic_room", out, count, rate)
                     }
                     monitor?.invoke(true, out, count)
@@ -874,7 +881,15 @@ internal class DoorbellTalk(
     private fun startDuplex(s: TalkChannel) {
         if (!s.wideband || TalkDebug.flag(context, "no_aec") || tablet?.mode == TalkTablet.Mode.TURNS) return
         val host = runCatching { java.net.URI(url.trim()).host }.getOrNull().orEmpty()
-        EchoCore.webrtc = TalkTablet.webrtc(context)
+        // Движок — по выбору владельца; для сравнения на проверках его на один разговор подменяют файлы-переключатели.
+        EchoCore.webrtc = when {
+            TalkDebug.flag(context, "engine_own") -> false
+            TalkDebug.flag(context, "engine_webrtc") -> true
+            else -> TalkTablet.webrtc(context)
+        }
+        TalkDebug.guestAt = 0
+        TalkDebug.guest = TalkDebug.injected(context, "inject_guest", "guest.pcm", TalkDebug.GUEST_RMS)
+        if (TalkDebug.guest != null) Log.i(TAG, "Звук с улицы: проверочный режим — подмешивается речь из файла")
         val d = DuplexEcho(key = host)
         Log.i(TAG, "Эхоподавление: движок " + if (EchoCore.webrtc && WebRtcApm.available) "WebRTC" else "свой")
         queueTrim = QueueTrim() // счёт убранного — у каждого канала свой
@@ -883,6 +898,11 @@ internal class DoorbellTalk(
         d.room.log = { Log.i(TAG, it) }
         s.tap { pcm, n -> d.sent.write(pcm, n); TalkDebug.write("sent_ref", pcm, n, DuplexEcho.RATE) }
         duplex = d
+        val between = ShortArray(EchoLoop.BLOCK)
+        d.afterNear = { block ->
+            for (i in between.indices) between[i] = block[i].coerceIn(-32_768.0, 32_767.0).toInt().toShort()
+            TalkDebug.write("mic_aec", between, between.size, DuplexEcho.RATE)
+        }
         mic.echo = d
         street.duplex(d)
     }
@@ -898,6 +918,7 @@ internal class DoorbellTalk(
         Log.i(TAG, "Разговор: " + d.near.summary())
         Log.i(TAG, "Разговор: " + d.room.summary())
         Log.i(TAG, "Разговор: " + d.release())
+        TalkDebug.guest = null
     }
 
     private fun startCallAudio(s: TalkChannel) {

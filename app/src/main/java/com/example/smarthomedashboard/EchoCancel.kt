@@ -589,7 +589,9 @@ internal class Suppressor(
      * Насколько «общий замок» может приглушить всё целиком, когда слышимое похоже на остаток эха (1 — замка нет). У звука с улицы
      * замка нет: при одновременной речи он закрывался и на словах гостя (разговор 26.11.2026, [DuplexEcho.FAR_GATE_FLOOR]).
      */
-    private val gateFloor: Double = GATE_FLOOR
+    private val gateFloor: Double = GATE_FLOOR,
+    /** Самое сильное ослабление полосы (по амплитуде). */
+    private val minGain: Double = FLOOR
 ) {
     private val f = 2 * n
     private val k = n + 1
@@ -805,7 +807,7 @@ internal class Suppressor(
             val rEff = over * rS[i] + 1e-9
             val post = peS[i] / rEff
             val prior = DD * gPrev[i] * gPrev[i] * pePrev[i] / rEff + (1 - DD) * max(post - 1, 0.0)
-            val g = max(prior / (1 + prior) * broad, FLOOR)
+            val g = max(prior / (1 + prior) * broad, minGain)
             gPrev[i] = g; pePrev[i] = peS[i]
             trackNoise(i, pe[i])
             var cr = 0.0; var ci = 0.0
@@ -907,9 +909,15 @@ internal class Suppressor(
 
 /** Свой движок: [LinearStage] + [Suppressor]. */
 internal class KotlinEcho(override val block: Int, private val parts: Int, private val rate: Int, preset: Double,
-                          gateFloor: Double = Suppressor.GATE_FLOOR) : EchoEngine {
+                          gateFloor: Double = Suppressor.GATE_FLOOR,
+                          /**
+                           * Насколько подавитель остатка может ослабить полосу (по амплитуде). Для петли комнаты — немного:
+                           * её опора — наш же голос, и подавитель, считая остатком всё похожее на опору, резал сам голос хозяина
+                           * (проверочный разговор 26.11.2026 23:28: после этого контура пропадало 26 % слов вместо 10 %).
+                           */
+                          minGain: Double = Suppressor.FLOOR) : EchoEngine {
     private val linear: Subtractor = if (EchoCore.dual) DualSubtractor(block, parts, rate, EchoCore.tuning) else LinearStage(block, parts, rate)
-    internal val suppressor = Suppressor(block, rate, preset, gateFloor)
+    internal val suppressor = Suppressor(block, rate, preset, gateFloor, minGain)
     private val error = DoubleArray(block)
     private val capPre = DoubleArray(block)
     private val refPre = DoubleArray(block)
@@ -1005,7 +1013,16 @@ internal class KotlinEcho(override val block: Int, private val parts: Int, priva
  * около половины блока; дальше модель пути эха уточняет сама.
  */
 internal class DelayFinder(private val n: Int, rate: Int, private val ref: RefTap, minDelayMs: Int, maxDelayMs: Int,
-                           loudRms: Double = 150.0) {
+                           loudRms: Double = 150.0,
+                           /**
+                            * Искать по самому звуку, а не по рисунку громкости. Для петли комнаты: её опора — наш же голос, и в
+                            * микрофоне он есть напрямую, намного громче своего эха из домофона, — рисунок громкости эха под ним не
+                            * виден (запись 26.11.2026 18:21: петля находилась только на 76-й секунде, когда уже звенела; ночная
+                            * проверка: не находилась вовсе, началась завязка). Сам звук прямого голоса с опорой совпадает только
+                            * «назад во времени» (в опору он попадает позже, чем в микрофон), а эхо — через 0,15–3 с вперёд, и в
+                            * взаимной корреляции они не мешают друг другу.
+                            */
+                           private val wave: Boolean = false) {
     /** Громкость опоры, от которой её эхо стоит глушить, пока сдвиг не найден ([echoPossible]). */
     private val loudPower = (loudRms * loudRms).toFloat()
     private val fft = Fft(n)
@@ -1071,8 +1088,78 @@ internal class DelayFinder(private val n: Int, rate: Int, private val ref: RefTa
         val last = refBlocks - 1 - minLag
         while (i <= last && !possible) { possible = refPower[(i % size).toInt()] > loudPower; i++ }
         echoPossible = possible
+        if (wave) {
+            for (i in 0 until n step WAVE_STEP) {
+                var acc = 0.0
+                for (j in 0 until WAVE_STEP) acc += capture[i + j]
+                waveCap[waveAt] = acc / WAVE_STEP
+                waveAt = (waveAt + 1) % WAVE_WINDOW
+            }
+            if (capBlocks % WAVE_EVERY != 0L || (capBlocks - windowStart) * n < WAVE_WINDOW * WAVE_STEP) return false
+            return evaluateWave()
+        }
         if (capBlocks % EVERY != 0L || capBlocks - windowStart < MIN_WINDOW) return false
         return evaluate()
+    }
+
+    private val waveCap = DoubleArray(if (wave) WAVE_WINDOW else 0)
+    private var waveAt = 0
+    private val waveFft = if (wave) Fft(WAVE_FFT) else null
+    private val aRe = DoubleArray(if (wave) WAVE_FFT else 0)
+    private val aIm = DoubleArray(if (wave) WAVE_FFT else 0)
+    private val bRe = DoubleArray(if (wave) WAVE_FFT else 0)
+    private val bIm = DoubleArray(if (wave) WAVE_FFT else 0)
+    private val waveRef = DoubleArray(if (wave) n else 0)
+
+    /**
+     * Взаимная корреляция последних 2 с входа с опорой за те же 2 с и [maxLag] до них (обобщённая, с выравниванием спектра —
+     * пик острый при любой окраске звука). Надёжность — во сколько раз пик выше обычного разброса корреляции по всем сдвигам.
+     */
+    private fun evaluateWave(): Boolean {
+        val fft = waveFft ?: return false
+        val far = maxLag * n / WAVE_STEP
+        val near = minLag * n / WAVE_STEP
+        val length = WAVE_WINDOW + far
+        if (length > WAVE_FFT) return false
+        val refEnd = ref.total
+        aRe.fill(0.0); aIm.fill(0.0); bRe.fill(0.0); bIm.fill(0.0)
+        for (i in 0 until WAVE_WINDOW) aRe[i] = waveCap[(waveAt + i) % WAVE_WINDOW]
+        // Опора: [length] отсчётов по 4 кГц, конец — «сейчас».
+        var loud = 0.0
+        var at = 0
+        var from = refEnd - length.toLong() * WAVE_STEP
+        while (at < length) {
+            ref.read(from, waveRef, 0, n)
+            var i = 0
+            while (i < n && at < length) {
+                var acc = 0.0
+                for (j in 0 until WAVE_STEP) acc += waveRef[i + j]
+                bRe[at] = acc / WAVE_STEP; loud += bRe[at] * bRe[at]
+                at++; i += WAVE_STEP
+            }
+            from += n
+        }
+        refActive = loud / length > ACTIVE_POWER / 16
+        if (!refActive) { score = 0.0; return true }
+        fft.forward(aRe, aIm); fft.forward(bRe, bIm)
+        for (k in 0 until WAVE_FFT) {
+            val re = aRe[k] * bRe[k] + aIm[k] * bIm[k]
+            val im = aRe[k] * bIm[k] - aIm[k] * bRe[k]
+            val size = sqrt(re * re + im * im) + 1e-9
+            aRe[k] = re / size; aIm[k] = im / size
+        }
+        fft.inverse(aRe, aIm)
+        // Сдвиг ℓ (вход позже опоры) стоит на месте far − ℓ.
+        val last = far - near
+        var mean = 0.0
+        for (k in 0..last) mean += aRe[k]
+        mean /= last + 1
+        var spread = 0.0; var top = 0; var peak = -1e30
+        for (k in 0..last) { val v = aRe[k] - mean; spread += v * v; if (v > peak) { peak = v; top = k } }
+        spread = sqrt(spread / (last + 1))
+        score = if (spread > 0) (peak / spread / WAVE_FULL).coerceIn(0.0, 1.0) else 0.0
+        estimate = capBlocks * n - refEnd + (far - top).toLong() * WAVE_STEP
+        return true
     }
 
     /** Сравнивать только то, что придёт после этого мгновения: прежний сдвиг больше не действует, старое мешает. */
@@ -1148,6 +1235,13 @@ internal class DelayFinder(private val n: Int, rate: Int, private val ref: RefTa
         private const val MIN_LOUD = 8
         /** Хвост комнаты после слова, блоков. */
         private const val TAIL = 12L
+        /** Поиск по звуку: частота 4 кГц (каждый четвёртый отсчёт), окно входа 2 с, раз в полсекунды. */
+        private const val WAVE_STEP = 4
+        private const val WAVE_WINDOW = 8_192
+        private const val WAVE_FFT = 32_768
+        private const val WAVE_EVERY = 32L
+        /** Пик взаимной корреляции выше её обычного разброса во столько раз — совпадение 1 ([score] = пик / [WAVE_FULL]). */
+        private const val WAVE_FULL = 10.0
     }
 }
 
@@ -1201,10 +1295,19 @@ internal class EchoLoop(
      * у звука с улицы так слышен гость, даже когда эхо почти такой же громкости, как отправленное.
      */
     private val spectralCaution: Boolean = false,
-    private val engine: EchoEngine = EchoCore.engine(BLOCK, parts, rate, preset, gateFloor)
+    /** Искать сдвиг по самому звуку, а не по рисунку громкости ([DelayFinder]). */
+    private val wave: Boolean = false,
+    /**
+     * Перезахват по слабому, но устойчивому совпадению ([SOFT_SCORE]) — когда рисунок эха смазан голосом собеседника. Только у
+     * звука с улицы: у микрофона планшета он на записи 26.11.2026 14:33 захватил ложное место на 12 с.
+     */
+    private val softRelock: Boolean = false,
+    /** Предел ослабления подавителем остатка ([KotlinEcho]). */
+    minGain: Double = Suppressor.FLOOR,
+    private val engine: EchoEngine = EchoCore.engine(BLOCK, parts, rate, preset, gateFloor, minGain)
 ) {
     private val n = engine.block
-    private val finder = DelayFinder(n, rate, ref, minDelayMs, maxDelayMs, loudRms)
+    private val finder = DelayFinder(n, rate, ref, minDelayMs, maxDelayMs, loudRms, wave)
     private val pending = DoubleArray(n)
     private var filled = 0
     private val refBlock = DoubleArray(n)
@@ -1283,12 +1386,34 @@ internal class EchoLoop(
     /** Конец разговора. Поток, который ещё обрабатывает последний кадр, получит звук без очистки. */
     fun release() = engine.release()
 
+    /**
+     * Следующий контур на том же входе: получает каждый очищенный блок сразу, без своей очереди, — его задержка только блок
+     * движка (16 мс) вместо двух. [between] — блок между контурами (для проверочной записи).
+     */
+    private var next: EchoLoop? = null
+    private var between: ((DoubleArray) -> Unit)? = null
+    private var nestedNs = 0L
+
+    fun then(loop: EchoLoop?, between: ((DoubleArray) -> Unit)? = null) { next = loop; this.between = between }
+
+    /** На сколько отсчётов выход отстаёт от входа: два блока, со встроенным контуром — три. */
+    val delay: Int get() = (if (next != null) 3 else 2) * n
+
     private fun step() {
         val began = System.nanoTime()
-        try { work() } finally { workNs += System.nanoTime() - began }
+        nestedNs = 0
+        try { work(true) } finally { workNs += System.nanoTime() - began - nestedNs }
     }
 
-    private fun work() {
+    /** Блок от предыдущего контура ([then]): очистить на месте. */
+    private fun inline(block: DoubleArray) {
+        val began = System.nanoTime()
+        System.arraycopy(block, 0, pending, 0, n)
+        try { work(false) } finally { workNs += System.nanoTime() - began }
+        System.arraycopy(outBlock, 0, block, 0, n)
+    }
+
+    private fun work(emit: Boolean) {
         val start = blocks * n
         blocks++
         // Модель потеряна (сдвиг скакнул): искать заново только по тому, что придёт теперь.
@@ -1345,6 +1470,9 @@ internal class EchoLoop(
             engine.bypass(pending, gate, outBlock)
             echoDominant = closed
         }
+        if (!emit) return
+        between?.invoke(outBlock)
+        next?.let { val began = System.nanoTime(); it.inline(outBlock); nestedNs = System.nanoTime() - began }
         for (j in 0 until n) one[j] = outBlock[j].coerceIn(-32_768.0, 32_767.0).toInt().toShort()
         ready.push(one, n, Int.MAX_VALUE)
     }
@@ -1380,8 +1508,9 @@ internal class EchoLoop(
         val searching = !locked || lostSeen
         // Модель потеряна, а собеседник говорит: рисунок громкости эха смазан его голосом и до порога не дотягивает, но
         // показывает одно и то же место секунду подряд — этого достаточно (у чужого голоса место скачет).
-        if (lostSeen && finder.score >= SOFT_SCORE && softVotes > 0 && abs(found - softCandidate) <= n) softVotes++
-        else { softVotes = if (lostSeen && finder.score >= SOFT_SCORE) 1 else 0; softCandidate = found }
+        val weak = softRelock && lostSeen && finder.score >= SOFT_SCORE
+        if (weak && softVotes > 0 && abs(found - softCandidate) <= n) softVotes++
+        else { softVotes = if (weak) 1 else 0; softCandidate = found }
         val soft = softVotes >= SOFT_VOTES
         val sure = soft || finder.score >= if (searching) LOCK_SCORE else MIN_SCORE
         if (!locked && finder.refActive && !sure && ++silentEvals >= NO_ECHO_EVALS && !noEcho) {
@@ -1391,8 +1520,9 @@ internal class EchoLoop(
         val agrees = locked && abs(found - (offset + peak)) <= TOLERANCE * n
         if (!sure || (agrees && !lostSeen)) { votes = 0; doubt = false; return }
         if (votes > 0 && abs(found - candidate) <= n) votes++ else { votes = 1; candidate = found }
-        if (locked && !agrees && votes >= DOUBT_VOTES) doubt = true
-        val need = if (searching) LOCK_VOTES else if (engine.converged) RELOCK_VOTES_GOOD else RELOCK_VOTES
+        if (locked && !agrees && votes >= (if (wave) 2 else DOUBT_VOTES)) doubt = true
+        // Поиск по звуку оценивает раз в полсекунды, а не 15 раз в секунду: три согласных оценки подряд — те же полторы секунды.
+        val need = if (wave) WAVE_VOTES else if (searching) LOCK_VOTES else if (engine.converged) RELOCK_VOTES_GOOD else RELOCK_VOTES
         if (votes < need && !soft) return
         if (soft) candidate = softCandidate
         votes = 0; softVotes = 0; doubt = false
@@ -1484,6 +1614,7 @@ internal class EchoLoop(
         private const val LOCK_SCORE = 0.65
         private const val LOCK_VOTES = 6
         private const val RELOCK_VOTES = 8
+        private const val WAVE_VOTES = 3
         private const val RELOCK_VOTES_GOOD = 20
         /** Столько раз подряд поиск показал другое место — вход приглушается до выяснения. */
         private const val DOUBT_VOTES = 3
@@ -1531,7 +1662,7 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
     val played = RefTap(rate)
     /** Дальний контур: наш голос, вернувшийся в звуке улицы (через 0,3–3 с). */
     val far = EchoLoop("свой голос с улицы", sent, rate, FAR_MIN_MS, FAR_MAX_MS, FAR_PARTS, FAR_PRESET,
-        gateFloor = FAR_GATE_FLOOR, unsureOpen = FAR_UNSURE_OPEN, spectralCaution = true)
+        gateFloor = FAR_GATE_FLOOR, unsureOpen = FAR_UNSURE_OPEN, spectralCaution = true, softRelock = true)
     /** Ближний контур: звук улицы из динамика планшета в его микрофоне (до 0,7 с — запас динамика и микрофона). */
     val near = EchoLoop("улица в микрофоне", played, rate, 0, NEAR_MAX_MS, NEAR_PARTS, NEAR_PRESET, followClock = false,
         loudRms = NEAR_LOUD_RMS, gateFloor = NEAR_GATE_FLOOR, unsureGain = NEAR_UNSURE_GAIN)
@@ -1539,14 +1670,21 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
      * Петля одной комнаты: наш голос из динамика домофона по воздуху возвращается в микрофон планшета и снова уходит в домофон
      * («вот-вот начнётся завязка, звон» — показ 26.11.2026, домофон и планшет в одной комнате; на записи — через 0,44 с). Опора —
      * то же, что ушло в домофон. В доме, где домофон на улице, этой петли нет: контур её не находит и вход не трогает — поэтому
-     * он нигде не глушит «на всякий случай» (запас [ROOM_PRESET] нулевой, поиск сдвига вход не закрывает).
+     * он нигде не глушит «на всякий случай» (запас [ROOM_PRESET] нулевой, поиск сдвига вход не закрывает). Движок здесь всегда
+     * свой, и при выбранном WebRTC: тот в этом контуре резал голос хозяина (ночная проверка 26.11.2026: проходил на 55 %).
      */
     val room = EchoLoop("свой голос из домофона в микрофоне", sent, rate, ROOM_MIN_MS, FAR_MAX_MS, NEAR_PARTS, ROOM_PRESET,
-        gateFloor = 1.0, unsureGain = 1.0, searchGain = 1.0)
+        gateFloor = 1.0, unsureGain = 1.0, searchGain = 1.0, wave = true, minGain = ROOM_MIN_GAIN, engine = KotlinEcho(EchoLoop.BLOCK, NEAR_PARTS, rate, ROOM_PRESET, 1.0, ROOM_MIN_GAIN))
     /** Звук улицы пошёл с нужной частотой — контуры работают. */
     @Volatile var active = false
+    /** Блок микрофона между ближним контуром и петлёй комнаты — для проверочной записи. */
+    @Volatile var afterNear: ((DoubleArray) -> Unit)? = null
 
-    init { far.drift = drifts[key] ?: 0.0 }
+    init {
+        far.drift = drifts[key] ?: 0.0
+        // Петля комнаты — внутри ближнего контура: [near] отдаёт микрофон, очищенный обоими.
+        near.then(room) { afterNear?.invoke(it) }
+    }
 
     /**
      * Запомнить расхождение часов с этой камерой (до перезапуска панели): оно почти не меняется, и следующий разговор
@@ -1567,11 +1705,15 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
     companion object {
         private val drifts = java.util.concurrent.ConcurrentHashMap<String, Double>()
         const val RATE = 16_000
+        /** Задержка микрофона после ближнего контура со встроенной петлёй комнаты ([EchoLoop.delay]): 3 блока, 48 мс. */
+        const val NEAR_DELAY = 3 * EchoLoop.BLOCK
         const val FAR_MIN_MS = 250
         const val FAR_MAX_MS = 3_000
         const val NEAR_MAX_MS = 700
         const val ROOM_MIN_MS = 150
         const val ROOM_PRESET = 0.0
+        /** Подавитель остатка в петле комнаты ослабляет не больше чем на 4,5 дБ: голос хозяина он задеть не должен. */
+        const val ROOM_MIN_GAIN = 0.6
         /** Длина модели: 6 блоков = 96 мс (динамик и микрофон домофона в одном корпусе), 8 блоков = 128 мс (комната). */
         const val FAR_PARTS = 6
         const val NEAR_PARTS = 8

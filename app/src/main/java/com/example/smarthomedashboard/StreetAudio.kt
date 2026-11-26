@@ -89,6 +89,13 @@ internal class StreetAudio : StreetSource {
         sink?.invoke(pcm, pcm.size, rate)
         // Прослушивание мелодии домофона — не разговор: его звук не пишется в проверочную запись разговора.
         if (!debug) return pcm
+        // Проверка без людей: «гость» из файла ([TalkDebug.injected]); в обычной работе — null.
+        val guest = TalkDebug.guest
+        if (guest != null && rate == DuplexEcho.RATE) {
+            var at = TalkDebug.guestAt
+            for (i in pcm.indices) { pcm[i] = (pcm[i] + guest[at]).coerceIn(-32_767, 32_767).toShort(); at = (at + 1) % guest.size }
+            TalkDebug.guestAt = at
+        }
         TalkDebug.write("street_rx", pcm, pcm.size, rate)
         val d = echo
         if (d != null && d.active) {

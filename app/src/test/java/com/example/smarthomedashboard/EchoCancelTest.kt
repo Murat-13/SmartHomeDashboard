@@ -174,6 +174,38 @@ class EchoCancelTest {
         assertTrue("гость после перезахвата: ${kept(out, guest, 16.0, 22.0) * 100} %", kept(out, guest, 16.0, 22.0) > 0.75)
     }
 
+    /**
+     * Петля комнаты: в микрофоне планшета — голос хозяина напрямую (в опору он попадает на 70 мс позже) и, втрое тише, он же
+     * из домофона через 0,4 с. Контур находит петлю за первые секунды, ослабляет её и не съедает сам голос.
+     */
+    @Test fun roomLoopIsFoundUnderDirectVoice() {
+        val own = EchoSim.voice(20.0, 1, 120.0, 4_000.0, pause = 0.3)
+        val direct = DoubleArray(own.size) { val k = it + 70 * r / 1000; if (k < own.size) 0.5 * own[k] else 0.0 }
+        val loop = EchoSim.nearEcho(own, (0.4 * r).toInt(), gain = 0.15)
+        val duplex = DuplexEcho()
+        duplex.near.then(null)
+        val messages = ArrayList<String>()
+        duplex.room.log = { messages.add(it) }
+        val out = EchoSim.run(duplex.room, duplex.sent, own, EchoSim.mix(direct, loop, EchoSim.noise(own.size, 15.0, 3)))
+        assertTrue("петля найдена: $messages", duplex.room.locked)
+        val shift = 2 * EchoLoop.BLOCK
+        fun part(x: DoubleArray, of: DoubleArray, lag: Int): Double {
+            var dot = 0.0; var energy = 0.0
+            for (i in 8 * r until 19 * r) { dot += x[i + lag] * of[i]; energy += of[i] * of[i] }
+            return dot / energy
+        }
+        val delayed = DoubleArray(out.size) { if (it >= shift) out[it - shift] else 0.0 }
+        assertTrue("голос хозяина проходит на ${part(delayed, direct, shift) * 100} %", part(delayed, direct, shift) > 0.85)
+        assertTrue("петля осталась на ${part(delayed, loop, shift) * 100} %", part(delayed, loop, shift) < 0.5)
+    }
+
+    /** Петля комнаты встроена в ближний контур: задержка микрофона — 3 блока, звука улицы — 2. */
+    @Test fun microphoneDelayIsThreeBlocks() {
+        val duplex = DuplexEcho()
+        assertEquals(DuplexEcho.NEAR_DELAY, duplex.near.delay)
+        assertEquals(2 * EchoLoop.BLOCK, duplex.far.delay)
+    }
+
     /** Эха нет вовсе (динамик домофона выключен): после первых фраз линия открыта, гостя слышно, пока мы говорим. */
     @Test fun noEchoMeansOpenLine() {
         val own = EchoSim.voice(14.0, 1, 120.0, 4_000.0)

@@ -59,7 +59,7 @@ class EchoReplayTest {
             if (System.getenv("TALK_TRACE") != null && at % (4 * rate) == 0) println("REPLAY     ${at / rate} с: ${loop.debug()}")
         }
         // Выход совмещается со входом: задержка контура — 2 блока.
-        val latency = 2 * EchoLoop.BLOCK
+        val latency = loop.delay
         return Result(ShortArray(out.size) { if (it + latency < out.size) out[it + latency] else 0 }, loop)
     }
 
@@ -187,7 +187,7 @@ class EchoReplayTest {
         val played = track(dir, "street")
         val mic = track(dir, "mic")
         if (played != null && mic != null && mic.rate == DuplexEcho.RATE && played.rate == DuplexEcho.RATE) {
-            replay("ближний контур (улица в микрофоне)", { DuplexEcho().let { it.near to it.played } }, played, mic, track(dir, "mic_aec"), guest)
+            replay("ближний контур (улица в микрофоне)", { DuplexEcho().let { it.near.then(null); it.near to it.played } }, played, mic, track(dir, "mic_aec"), guest)
         }
     }
 }
