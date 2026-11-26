@@ -124,7 +124,33 @@ class EchoReplayTest {
             for (i in from until to) { dot += r2.out[i].toDouble() * added[i]; energy += added[i].toDouble() * added[i] }
             println("REPLAY   собеседник %+d дБ к эху: проходит на %.0f %%, эхо под ним тише на %.1f дБ; %s".format(db, 100 * dot / energy,
                 10 * log10(before / coherent(ref.pcm, r2.out, shift, from, to, rate)), l2.summary().substringAfter(": ")))
+            println("REPLAY     " + words(added, r2.out, ref.pcm, from, to, shift, rate))
         }
+    }
+
+    /**
+     * «Пропадают слова»: подмешанная речь по четвертям секунды — в какой доле четвертей от неё осталось меньше 30 % (почти
+     * пропала) и 30–60 % (ослаблена); отдельно — четверти, где в опоре в это время тихо и где громко (одновременная речь).
+     * Среднее «проходит на N %» таких провалов не показывает (разговор 26.11.2026).
+     */
+    private fun words(added: ShortArray, out: ShortArray, ref: ShortArray, from: Int, to: Int, shift: Int, rate: Int): String {
+        val w = rate / 4
+        var all = 0; var lost = 0; var weak = 0; var calm = 0; var calmLost = 0; var both = 0; var bothLost = 0
+        var i = from
+        while (i + w <= to) {
+            var energy = 0.0; var dot = 0.0
+            for (j in i until i + w) { energy += added[j].toDouble() * added[j]; dot += out[j].toDouble() * added[j] }
+            if (energy / w >= 150.0 * 150.0) {
+                val pass = dot / energy
+                val refRms = rms(ref, i - shift, i - shift + w)
+                all++
+                if (pass < 0.3) lost++ else if (pass < 0.6) weak++
+                if (refRms < 300) { calm++; if (pass < 0.3) calmLost++ } else if (refRms >= 1_000) { both++; if (pass < 0.3) bothLost++ }
+            }
+            i += w
+        }
+        fun pct(a: Int, b: Int) = if (b == 0) 0 else 100 * a / b
+        return "слова: почти пропало ${pct(lost, all)} %, ослаблено ${pct(weak, all)} %; при тихой опоре пропало ${pct(calmLost, calm)} % из $calm, при громкой — ${pct(bothLost, both)} % из $both"
     }
 
     @Test fun replayRecordedTracks() {

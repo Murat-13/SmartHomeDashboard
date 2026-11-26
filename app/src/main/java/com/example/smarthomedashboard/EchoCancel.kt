@@ -154,7 +154,7 @@ internal interface EchoEngine {
  * фильтр; «рабочий» получает его копию, только когда фоновый заметно лучше, — одновременная речь не портит рабочий.
  * Шаг обучения по частотам ≈ (остаток эха) / (ошибка): когда говорит собеседник, ошибка большая — шаг малый.
  */
-internal class LinearStage(val n: Int, val parts: Int, rate: Int) {
+internal class LinearStage(val n: Int, val parts: Int, rate: Int) : Subtractor {
     private val f = 2 * n
     private val k = n + 1
     private val fft = Fft(f)
@@ -179,7 +179,7 @@ internal class LinearStage(val n: Int, val parts: Int, rate: Int) {
     private val yBg = DoubleArray(n)
     private val eBg = DoubleArray(n)
     /** Оценка эха рабочим фильтром за последний блок. */
-    val echo = DoubleArray(n)
+    override val echo = DoubleArray(n)
 
     private val specAverage = n.toDouble() / rate
     private val beta0 = 2.0 * n / rate
@@ -208,35 +208,35 @@ internal class LinearStage(val n: Int, val parts: Int, rate: Int) {
      * Во сколько раз рабочий фильтр ослабляет эхо (по мощности), когда говорим только мы: растёт быстро, падает
      * медленно — одновременная речь (ошибка большая не из-за фильтра) оценку почти не трогает.
      */
-    var gain = 1.0
+    override var gain = 1.0
         private set
     /**
      * В последнем блоке, судя по всему, только эхо (собеседник молчит): рабочий фильтр ослабил вход почти так же, как
      * умеет в лучшем случае. При голосе собеседника ошибка заметно больше — признак пропадает.
      */
-    var echoOnly = false
+    override var echoOnly = false
         private set
     /** В последнем блоке вычитание не применено (сделало бы хуже): на выходе весь вход, эхо в нём целиком. */
-    var raw = false
+    override var raw = false
         private set
     /** Рабочий фильтр добавляет ложное эхо (путь изменился); снимается, когда фильтр снова помогает. */
-    var lost = false
+    override var lost = false
         private set
     /** Почему модель признана потерянной (для журнала). */
-    var lostWhy = ""
+    override var lostWhy = ""
         private set
     /** Доля эха, остающаяся после вычитания (0…1): по ней подавитель оценивает остаток. */
     var leak = 0.0
         private set
-    var adapted = false
+    override var adapted = false
         private set
     /** Сколько раз рабочий фильтр получал копию обученного. */
-    var updates = 0
+    override var updates = 0
         private set
 
     init { reset() }
 
-    fun reset() {
+    override fun reset() {
         for (p in 0 until parts) { fgRe[p].fill(0.0); fgIm[p].fill(0.0); bgRe[p].fill(0.0); bgIm[p].fill(0.0); xRe[p].fill(0.0); xIm[p].fill(0.0) }
         xTime.fill(0.0); power.fill(1.0); eh.fill(0.0); yh.fill(0.0); echo.fill(0.0)
         peyAvg = 1.0; pyyAvg = 1.0; sumAdapt = 0.0; leak = 0.0; adapted = false; updates = 0
@@ -247,7 +247,7 @@ internal class LinearStage(val n: Int, val parts: Int, rate: Int) {
     }
 
     /** Блок опоры [x] и блок входа [d] → ошибка рабочего фильтра в [e] (вход минус оценка эха), оценка эха — в [echo]. */
-    fun process(d: DoubleArray, x: DoubleArray, e: DoubleArray) {
+    override fun process(d: DoubleArray, x: DoubleArray, e: DoubleArray) {
         clock++
         pushReference(x)
         val ss = 0.35 / parts
@@ -497,7 +497,7 @@ internal class LinearStage(val n: Int, val parts: Int, rate: Int) {
     }
 
     /** Отклик рабочего фильтра во времени ([parts] × [n] отсчётов) — чтобы найти главный отклик. */
-    fun impulse(out: DoubleArray) {
+    override fun impulse(out: DoubleArray) {
         for (p in 0 until parts) {
             System.arraycopy(fgRe[p], 0, re, 0, k); System.arraycopy(fgIm[p], 0, im, 0, k)
             for (i in 1 until n) { re[f - i] = re[i]; im[f - i] = -im[i] }
@@ -510,7 +510,7 @@ internal class LinearStage(val n: Int, val parts: Int, rate: Int) {
      * Выравнивание сдвинулось на [blocks] блоков: отклики блоков переезжают на соседние места (модель не теряется), а
      * спектры опоры пересчитываются по [history] — опоре за ([parts] + 1) блоков до текущего места при новом сдвиге.
      */
-    fun realign(blocks: Int, history: DoubleArray) {
+    override fun realign(blocks: Int, history: DoubleArray) {
         for (w in listOf(fgRe, fgIm, bgRe, bgIm)) rotate(w, blocks)
         for (p in 0 until parts) {
             // Блок p назад: окно из двух блоков, кончающееся за p блоков до конца истории.
@@ -847,7 +847,7 @@ internal class Suppressor(
 /** Свой движок: [LinearStage] + [Suppressor]. */
 internal class KotlinEcho(override val block: Int, private val parts: Int, private val rate: Int, preset: Double,
                           gateFloor: Double = Suppressor.GATE_FLOOR) : EchoEngine {
-    private val linear = LinearStage(block, parts, rate)
+    private val linear: Subtractor = if (EchoCore.dual) DualSubtractor(block, parts, rate) else LinearStage(block, parts, rate)
     internal val suppressor = Suppressor(block, rate, preset, gateFloor)
     private val error = DoubleArray(block)
     private val capPre = DoubleArray(block)
