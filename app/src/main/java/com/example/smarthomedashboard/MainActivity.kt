@@ -136,6 +136,7 @@ class MainActivity : AppCompatActivity() {
         private const val PAGE_FLING = 1000f
         private const val DOTS_VISIBLE_MS = 2_000L
         private const val PEEK_FALLBACK_MS = 400L
+        private const val PEEK_FADE_MS = 150L
         internal const val PREF_HOME_SECONDS = "page_home_seconds"
         internal const val PREF_MOTION_ENABLED = "motion_enabled"
 
@@ -650,7 +651,8 @@ class MainActivity : AppCompatActivity() {
     private var pageCommit = false
     private var pageBuildMs = 0L
     private val pageHandler = Handler(Looper.getMainLooper())
-    private val pageRunner = SpringMotion.Runner(::applyPageOffset) { pageSettled() }
+    // Страница сдвигается целыми точками: последняя точка пути у пружины — ещё ≈ 0,1 с, движение кончается на ней.
+    private val pageRunner = SpringMotion.Runner(::applyPageOffset, restDistance = 1f, restVelocity = 60f) { pageSettled() }
     private val hideDots = Runnable { pageDots?.visibility = View.GONE }
     private val autoHome = Runnable { goHomeIfIdle() }
 
@@ -679,6 +681,8 @@ class MainActivity : AppCompatActivity() {
         pageTarget = target
         pageFrom = panelController.screenIndex()
         val started = android.os.SystemClock.elapsedRealtime()
+        // Прежнее превью могло ещё растворяться.
+        pagePeek?.let { it.animate().cancel(); it.alpha = 1f }
         pagePeek?.let { panelController.renderPeek(target, it); it.visibility = View.VISIBLE }
         pageBuildMs = android.os.SystemClock.elapsedRealtime() - started
         showDots(highlight = panelController.screenIndex())
@@ -702,8 +706,11 @@ class MainActivity : AppCompatActivity() {
     private fun applyPageOffset(offset: Float) {
         pageOffset = offset
         val width = bottomPanel.width.toFloat().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels.toFloat()
-        bottomPanel.translationX = offset
-        pagePeek?.translationX = offset + if (pageTarget < pageFrom) -width else width
+        // Целые точки: при дробном сдвиге весь текст страницы рисуется размытым, а в конце листания, когда пружина доползает
+        // последние 1–2 точки (≈ 0,1 с), резко «встаёт на место» — это было видно как рывок всех плиток (запись экрана 26.11.2026).
+        val whole = Math.round(offset).toFloat()
+        bottomPanel.translationX = whole
+        pagePeek?.translationX = whole + if (pageTarget < pageFrom) -width else width
     }
 
     private fun pageSettled() {
@@ -732,12 +739,25 @@ class MainActivity : AppCompatActivity() {
 
     private fun clearPeek(peek: FrameLayout) {
         pageHandler.removeCallbacks(peekFallback)
+        peek.animate().cancel()
         peek.removeAllViews()
         peek.visibility = View.GONE
         peek.translationX = 0f
+        peek.alpha = 1f
     }
 
-    private val peekFallback = Runnable { pagePeek?.let(::clearPeek) }
+    /**
+     * Превью растворяется над уже готовой страницей. Плитки превью и страницы строятся одинаково, но подгонка цифр и подписей
+     * (она идёт после первой раскладки) даёт расхождение в 1–2 точки, а мгновенная подмена была видна как рывок всех плиток
+     * (запись экрана планшета 26.11.2026). Касания превью не берёт — страница под ним уже отвечает.
+     */
+    private fun fadePeek(peek: FrameLayout) {
+        pageHandler.removeCallbacks(peekFallback)
+        peek.animate().cancel()
+        peek.animate().alpha(0f).setDuration(PEEK_FADE_MS).withEndAction { clearPeek(peek) }.start()
+    }
+
+    private val peekFallback = Runnable { pagePeek?.let(::fadePeek) }
 
     /** Превью убирается через два кадра после первой отрисовки новой страницы (запасной таймаут — 400 мс). */
     private fun revealPageAfterFit(peek: FrameLayout) {
@@ -747,7 +767,7 @@ class MainActivity : AppCompatActivity() {
         observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
                 if (bottomPanel.viewTreeObserver.isAlive) bottomPanel.viewTreeObserver.removeOnPreDrawListener(this)
-                bottomPanel.postOnAnimation { bottomPanel.postOnAnimation { if (!pageRunner.running) clearPeek(peek) } }
+                bottomPanel.postOnAnimation { bottomPanel.postOnAnimation { if (!pageRunner.running) fadePeek(peek) } }
                 return true
             }
         })

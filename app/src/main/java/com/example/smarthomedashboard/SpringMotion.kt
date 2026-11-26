@@ -23,12 +23,19 @@ internal object SpringMotion {
         return State(state.position + velocity * dt, velocity)
     }
 
-    fun settled(state: State, target: Float) = abs(state.position - target) < 0.5f && abs(state.velocity) < 5f
+    fun settled(state: State, target: Float, distance: Float = 0.5f, velocity: Float = 5f) =
+        abs(state.position - target) < distance && abs(state.velocity) < velocity
 
     /**
      * Анимация по кадрам дисплея. Если системные анимации отключены (масштаб 0), значение ставится сразу.
      */
-    class Runner(private val apply: (Float) -> Unit, private val done: () -> Unit = {}) : Choreographer.FrameCallback {
+    class Runner(
+        private val apply: (Float) -> Unit,
+        /** Ближе этого к цели (точки) и медленнее [restVelocity] (точек в секунду) — движение закончено. */
+        private val restDistance: Float = 0.5f,
+        private val restVelocity: Float = 5f,
+        private val done: () -> Unit = {}
+    ) : Choreographer.FrameCallback {
         private var state = State(0f, 0f)
         private var target = 0f
         private var lastFrame = 0L
@@ -59,7 +66,7 @@ internal object SpringMotion {
             val dt = if (lastFrame == 0L) 1f / 60f else ((frameTimeNanos - lastFrame) / 1e9f).coerceIn(0.001f, 0.05f)
             lastFrame = frameTimeNanos
             state = step(state, target, dt)
-            if (settled(state, target)) {
+            if (settled(state, target, restDistance, restVelocity)) {
                 running = false
                 apply(target)
                 done()

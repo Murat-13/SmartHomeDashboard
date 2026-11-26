@@ -93,4 +93,24 @@ class NavigationGestureTest {
         assertTrue("кадров: $frames", frames < 60) // меньше секунды
         assertTrue("перелёт: $max", max < 300f * 0.05f)
     }
+
+    /**
+     * Листание страниц кончается на последней точке пути, а не доползает её ещё десятую секунду (замечание владельца 26.11.2026:
+     * «на какую-то десятую секунду все плитки дергаются»): с порогом листания пружина останавливается заметно раньше обычного.
+     */
+    @Test fun pageSpringStopsOnLastPixelInsteadOfCreeping() {
+        fun frames(distance: Float, velocity: Float): Int {
+            var state = SpringMotion.State(1920f, 0f)
+            var n = 0
+            while (!SpringMotion.settled(state, 0f, distance, velocity) && n < 1000) { state = SpringMotion.step(state, 0f, 1f / 90f); n++ }
+            return n
+        }
+        val usual = frames(0.5f, 5f)
+        val pages = frames(1f, 60f)
+        assertTrue("листание: $pages кадров, обычное правило: $usual", usual - pages >= 6)
+        // Остаток в момент остановки — меньше точки: страница встаёт на место без скачка.
+        var state = SpringMotion.State(1920f, 0f)
+        while (!SpringMotion.settled(state, 0f, 1f, 60f)) state = SpringMotion.step(state, 0f, 1f / 90f)
+        assertTrue(kotlin.math.abs(state.position) < 1f)
+    }
 }
