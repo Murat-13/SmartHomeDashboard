@@ -648,6 +648,7 @@ class MainActivity : AppCompatActivity() {
     private var pageFrom = 0
     private var pageOffset = 0f
     private var pageCommit = false
+    private var pageBuildMs = 0L
     private val pageHandler = Handler(Looper.getMainLooper())
     private val pageRunner = SpringMotion.Runner(::applyPageOffset) { pageSettled() }
     private val hideDots = Runnable { pageDots?.visibility = View.GONE }
@@ -677,7 +678,9 @@ class MainActivity : AppCompatActivity() {
         pageHandler.removeCallbacks(peekFallback)
         pageTarget = target
         pageFrom = panelController.screenIndex()
+        val started = android.os.SystemClock.elapsedRealtime()
         pagePeek?.let { panelController.renderPeek(target, it); it.visibility = View.VISIBLE }
+        pageBuildMs = android.os.SystemClock.elapsedRealtime() - started
         showDots(highlight = panelController.screenIndex())
     }
 
@@ -705,7 +708,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun pageSettled() {
         val committed = pageCommit
-        if (committed) panelController.showScreen(pageTarget)
+        if (committed) {
+            val started = android.os.SystemClock.elapsedRealtime()
+            pagePeek?.let(panelController::parkPeekVideo)
+            panelController.showScreen(pageTarget, keepVideo = true)
+            // Обе постройки идут в главном потоке: долгие видны как рывок в начале и в конце листания.
+            android.util.Log.i("PanelPages", "Листание: превью страницы построено за $pageBuildMs мс, страница — за " +
+                "${android.os.SystemClock.elapsedRealtime() - started} мс")
+        }
         pageCommit = false
         pageOffset = 0f
         bottomPanel.translationX = 0f

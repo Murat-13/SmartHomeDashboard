@@ -207,13 +207,33 @@ internal class DashboardPanelController(
 
     fun screenIndex(): Int = screenList().indexOf(currentPage to currentPart).coerceAtLeast(0)
 
-    fun showScreen(index: Int) {
+    /**
+     * [keepVideo] — листание: плитки камер ушедшей страницы не закрываются сразу, а ждут в [DoorbellMove] ([DoorbellMove.HOLD_MS]):
+     * вернулись — видео на месте, без нового подключения и чёрной плитки.
+     */
+    fun showScreen(index: Int, keepVideo: Boolean = false) {
         val list = screenList()
         val (page, part) = list[index.coerceIn(0, list.size - 1)]
         currentPage = page
         currentPart = part
-        refreshBottomPanel()
+        keepParkedVideo = keepVideo
+        try { refreshBottomPanel() } finally { keepParkedVideo = false }
         host.pageChanged()
+    }
+    private var keepParkedVideo = false
+
+    /**
+     * Листание закончилось на странице из превью [container]: её плитки камер уже показывают видео — страница возьмёт их же
+     * ([DoorbellMove]), а не создаст новые с чёрной картинкой. Плитка превью убирается целиком: под ней сразу настоящая.
+     */
+    fun parkPeekVideo(container: FrameLayout) {
+        for (i in container.childCount - 1 downTo 0) {
+            val tile = container.getChildAt(i) as? ViewGroup ?: continue
+            val id = tile.tag as? String ?: continue
+            val card = tile.findViewWithTag<DoorbellCard>("door_compact") ?: continue
+            DoorbellMove.park(id, card)
+            container.removeView(tile)
+        }
     }
 
     /** Плитки контейнера на экране (страница, часть) — с местом и размером этого экрана. */
@@ -449,7 +469,7 @@ internal class DashboardPanelController(
         contentController.updateSensorDisplay()
         contentController.updateClockViews()
         host.updateHint()
-        DoorbellMove.closeUnusedTiles()
+        if (!keepParkedVideo) DoorbellMove.closeUnusedTiles()
         reopenAfterRecreation()
     }
 

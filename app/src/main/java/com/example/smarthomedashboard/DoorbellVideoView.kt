@@ -296,6 +296,8 @@ internal class DoorbellVideoView(context: Context) : FrameLayout(context), Panel
     fun bind(next: Source, picturePath: String?) {
         if (next != source) {
             source = next
+            // Новая плитка той же камеры (страницу перелистнули и вернулись): вместо чёрного — её последний кадр, пока не пойдёт видео.
+            if (bitmapMissing() && next.rtsp.isNotBlank()) RecentFrames[next.rtsp]?.let { snapshot.setImageBitmap(it) }
             failures = 0
             useHa = next.rtsp.isBlank()
             ownTrial = false
@@ -1298,6 +1300,7 @@ internal class DoorbellVideoView(context: Context) : FrameLayout(context), Panel
         val bitmap = try { texture.getBitmap(w, h) } catch (_: Exception) { null } ?: return
         snapshot.setImageBitmap(bitmap)
         lastFrameAt = System.currentTimeMillis()
+        source?.rtsp?.takeIf { it.isNotBlank() }?.let { RecentFrames[it] = bitmap }
     }
 
     /** Кадр заполняет плитку без искажений (обрезка по краям, как у снимка). */
@@ -1856,4 +1859,15 @@ internal object LiveCatchUp {
         current > 1f && bufferedMs > TARGET_MS -> SPEED
         else -> 1f
     }
+}
+
+/** Последние кадры камер (по адресу потока) — подложка для новой плитки той же камеры; только главный поток, несколько камер. */
+internal object RecentFrames {
+    private const val MAX = 4
+    private val frames = object : LinkedHashMap<String, android.graphics.Bitmap>(MAX, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, android.graphics.Bitmap>?) = size > MAX
+    }
+    operator fun get(rtsp: String): android.graphics.Bitmap? = frames[rtsp]
+    operator fun set(rtsp: String, frame: android.graphics.Bitmap) { frames[rtsp] = frame }
+    fun clear() = frames.clear()
 }

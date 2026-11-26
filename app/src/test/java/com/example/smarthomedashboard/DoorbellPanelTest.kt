@@ -183,6 +183,35 @@ class DoorbellPanelTest {
         assertTrue(talkClosed())
     }
 
+    /**
+     * Листание страниц (замечание владельца 26.11.2026: плитка камеры на пару десятых секунды чёрная): плитка с идущим видео — одна и
+     * та же карточка на странице, в превью при листании и снова на странице; новые плееры не создаются.
+     */
+    @Test fun pageSwipeKeepsTheSameVideoTile() {
+        open()
+        val first = card()
+        controller.addPage()
+        // Ушли на соседнюю страницу: плитка ждёт, не закрыта.
+        controller.showScreen(1, keepVideo = true)
+        assertEquals(1, DoorbellMove.waiting)
+        assertTrue(first.video.moving)
+        // Листаем обратно: превью страницы берёт ту же карточку…
+        val peek = FrameLayout(activity)
+        controller.renderPeek(0, peek)
+        assertSame(first, peek.findViewWithTag<DoorbellCard>("door_compact"))
+        assertEquals(0, DoorbellMove.waiting)
+        // …а страница забирает её из превью: плитки превью на этом месте уже нет, под ней — настоящая.
+        controller.parkPeekVideo(peek)
+        assertNull(peek.findViewWithTag<View>("door"))
+        controller.showScreen(0, keepVideo = true)
+        layout()
+        assertSame("та же карточка: плеер не закрывался", first, card())
+        assertEquals(0, DoorbellMove.waiting)
+        // Обычная смена экрана (не листание) лишние плитки закрывает сразу, как раньше.
+        controller.showScreen(1)
+        assertEquals(0, DoorbellMove.waiting)
+    }
+
     @Test fun ringOnPanelOpensWindowAndCountsMissedUntilSeen() {
         open()
         DoorbellHub.RingUi.resumed(activity)
