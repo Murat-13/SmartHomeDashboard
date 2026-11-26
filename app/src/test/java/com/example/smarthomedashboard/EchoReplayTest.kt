@@ -72,6 +72,7 @@ class EchoReplayTest {
         val out = result.out
         val seconds = cap.pcm.size / rate
         println("REPLAY   итог: ${loop.summary()}")
+        println("REPLAY   нагрузка: %.2f %% одного ядра этого компьютера".format(loop.loadPercent))
         if (!loop.locked) return
         val shift = loop.alignment.toInt()
         // По 2 с: громкость опоры (там, откуда сейчас приходит эхо), входа, выхода при разборе и выхода на планшете.

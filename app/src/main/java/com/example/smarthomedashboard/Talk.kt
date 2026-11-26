@@ -522,7 +522,9 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
             val shape = SpeechFilter(rate)
             val floor = NoiseFloor()
             val reducer = NoiseReducer()
-            // Только при 16 кГц (кадры шумоподавления рассчитаны на неё); файл `no_ns` — сравнение без него.
+            val howl = HowlGuard(rate).apply { log = { Log.i(TAG, it) } }
+            var busyNs = 0L; var frames = 0L
+            // Только при 16 кГц (кадры шумоподавления и защиты от завязки рассчитаны на неё); файл `no_ns` — сравнение без них.
             val denoise = rate == DuplexEcho.RATE && !TalkDebug.flag(context, "no_ns")
             val pace = MicPace(frame * 1_000_000_000L / rate)
             try {
@@ -542,6 +544,7 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                         out[i] = (acc / decimate).toShort()
                     }
                     TalkDebug.write("mic", out, count, rate)
+                    val began = System.nanoTime()
                     // Голос — разборчивым для маленького динамика домофона: без гула и басов (на них он хрипит), с
                     // подъёмом 1,5–4 кГц. Без обработки Android микрофон этого планшета пишет речь очень глухо: 1–4 кГц
                     // на 25–30 дБ ниже басов (запись разговора 20.11.2026).
@@ -570,6 +573,9 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                     if (denoise) reducer.process(out, count)
                     TalkDebug.write("mic_clean", out, count, rate)
                     voiceGain.apply(out, count, rms, speaking)
+                    // Страховка от завязки (домофон в одной комнате с планшетом): устойчивый одиночный тон — под узкий фильтр.
+                    if (denoise) howl.process(out, count)
+                    busyNs += System.nanoTime() - began; frames += count
                     onFrame(out, count)
                     // Уровень — до усиления: по нему определяется тишина (автозавершение разговора); речь — всегда «голос».
                     val level = (rms / 8_000.0).toFloat().coerceIn(0f, 1f)
@@ -578,7 +584,9 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
             } catch (e: Exception) {
                 Log.w(TAG, "Микрофон: ${e.javaClass.simpleName}")
             } finally {
-                Log.i(TAG, "Микрофон: усиление голоса в среднем ×%.1f".format(voiceGain.average))
+                Log.i(TAG, "Микрофон: усиление голоса в среднем ×%.1f; обработка занимала %.1f %% одного ядра%s".format(voiceGain.average,
+                    if (frames == 0L) 0.0 else busyNs / 1e7 / (frames.toDouble() / rate),
+                    if (howl.tones.isEmpty()) "" else "; фильтры от завязки: " + howl.tones.joinToString { "%.0f Гц".format(it) }))
                 try { record.stop() } catch (_: Exception) {}
                 effects.forEach { runCatching { it.release() } }
                 record.release()
@@ -889,6 +897,7 @@ internal class DoorbellTalk(
         Log.i(TAG, "Разговор: " + d.far.summary())
         Log.i(TAG, "Разговор: " + d.near.summary())
         Log.i(TAG, "Разговор: " + d.room.summary())
+        Log.i(TAG, "Разговор: " + d.release())
     }
 
     private fun startCallAudio(s: TalkChannel) {

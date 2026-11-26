@@ -153,6 +153,8 @@ internal interface EchoEngine {
     val lost: Boolean
     /** Насколько вычитание (линейная часть) ослабляет эхо, когда собеседник молчит, дБ. */
     val linearDb: Double
+    /** Конец разговора: освободить то, что движок держит вне памяти Java (у своего движка такого нет). */
+    fun release() {}
 }
 
 /**
@@ -1273,7 +1275,20 @@ internal class EchoLoop(
         if (got < count) pcm.fill(0, got, count)
     }
 
+    private var workNs = 0L
+
+    /** Сколько процессорного времени одного ядра занимает контур, % (время обработки к длительности обработанного звука). */
+    val loadPercent: Double get() = if (blocks == 0L) 0.0 else workNs / 1e7 / (blocks * n.toDouble() / rate)
+
+    /** Конец разговора. Поток, который ещё обрабатывает последний кадр, получит звук без очистки. */
+    fun release() = engine.release()
+
     private fun step() {
+        val began = System.nanoTime()
+        try { work() } finally { workNs += System.nanoTime() - began }
+    }
+
+    private fun work() {
         val start = blocks * n
         blocks++
         // Модель потеряна (сдвиг скакнул): искать заново только по тому, что придёт теперь.
@@ -1539,6 +1554,14 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
      */
     fun remember() {
         if (key.isNotEmpty() && far.converged) drifts[key] = far.drift
+    }
+
+    /** Конец разговора: нагрузка контуров — для журнала, движки освобождаются. */
+    fun release(): String {
+        val text = "нагрузка эхоподавления (одного ядра): улица %.1f %%, микрофон %.1f %%, петля комнаты %.1f %%".format(
+            far.loadPercent, near.loadPercent, room.loadPercent)
+        far.release(); near.release(); room.release()
+        return text
     }
 
     companion object {

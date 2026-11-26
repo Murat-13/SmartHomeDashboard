@@ -66,7 +66,8 @@ internal class WebRtcEcho(override val block: Int) : EchoEngine {
         for (i in 0 until block) out[i] = if (i < got) shorts[i].toDouble() else 0.0
     }
 
-    override fun process(capture: DoubleArray, reference: DoubleArray, out: DoubleArray) {
+    @Synchronized override fun process(capture: DoubleArray, reference: DoubleArray, out: DoubleArray) {
+        if (handle == 0L) { bypass(capture, 1.0, out); return }
         refQueue.push(toShorts(reference), block, Int.MAX_VALUE)
         capQueue.push(toShorts(capture), block, Int.MAX_VALUE)
         var refPower = 0.0; var inPower = 0.0; var outPower = 0.0
@@ -92,14 +93,15 @@ internal class WebRtcEcho(override val block: Int) : EchoEngine {
         emit(out)
     }
 
-    override fun bypass(capture: DoubleArray, gain: Double, out: DoubleArray) {
+    @Synchronized override fun bypass(capture: DoubleArray, gain: Double, out: DoubleArray) {
         outQueue.push(toShorts(capture, gain), block, Int.MAX_VALUE)
         echoOnly = false; echoDominant = false
         emit(out)
     }
 
     /** Сдвиг найден заново: модуль начинает с чистого листа — прежняя модель относится к другому месту опоры. */
-    override fun reset() {
+    @Synchronized override fun reset() {
+        if (handle == 0L) return
         WebRtcApm.destroy(handle)
         handle = WebRtcApm.create(true, false, false)
         erle = 0.0; seen = 0
@@ -109,10 +111,10 @@ internal class WebRtcEcho(override val block: Int) : EchoEngine {
     override fun timing() = 0.0
     override fun realign(blocks: Int, history: DoubleArray) {}
 
-    /** Освободить модуль (конец разговора). */
-    fun release() { WebRtcApm.destroy(handle); handle = 0 }
+    /** Освободить модуль (конец разговора); опоздавший кадр другого потока после этого проходит без очистки. */
+    @Synchronized override fun release() { if (handle != 0L) WebRtcApm.destroy(handle); handle = 0 }
 
-    protected fun finalize() { if (handle != 0L) WebRtcApm.destroy(handle) }
+    protected fun finalize() = release()
 
     private companion object {
         const val ACTIVE_POWER = 150.0 * 150.0
