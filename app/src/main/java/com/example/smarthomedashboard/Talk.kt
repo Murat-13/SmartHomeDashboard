@@ -437,7 +437,8 @@ internal class VoiceGain(rate: Int = 16_000) {
         /** Уровень, к которому автоусиление подводит речь до сжатия. */
         private const val LEVEL = 8_000.0
         const val PRESENCE_HZ = 2_500.0
-        const val PRESENCE_DB = 6.0
+        /** Владелец на слух 26.11.2026: с 6 дБ «громче хорошо, но слишком ухо режет» — убавлено. */
+        const val PRESENCE_DB = 5.0
         private const val PRESENCE_Q = 0.9
         private const val THRESHOLD = 3_000.0
         private const val RATIO = 4.0
