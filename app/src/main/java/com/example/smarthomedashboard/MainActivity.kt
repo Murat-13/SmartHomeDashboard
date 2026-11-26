@@ -135,7 +135,8 @@ class MainActivity : AppCompatActivity() {
         private const val SAFE_BANNER_SP = 15f
         private const val PAGE_FLING = 1000f
         private const val DOTS_VISIBLE_MS = 2_000L
-        private const val PEEK_FALLBACK_MS = 400L
+        private const val PEEK_FALLBACK_MS = 600L
+        private const val PEEK_QUIET_FRAMES = 3
         private const val PEEK_FADE_MS = 150L
         internal const val PREF_HOME_SECONDS = "page_home_seconds"
         internal const val PREF_MOTION_ENABLED = "motion_enabled"
@@ -683,6 +684,7 @@ class MainActivity : AppCompatActivity() {
         val started = android.os.SystemClock.elapsedRealtime()
         // Прежнее превью могло ещё растворяться.
         pagePeek?.let { it.animate().cancel(); it.alpha = 1f }
+        peekWait++
         pagePeek?.let { panelController.renderPeek(target, it); it.visibility = View.VISIBLE }
         pageBuildMs = android.os.SystemClock.elapsedRealtime() - started
         showDots(highlight = panelController.screenIndex())
@@ -759,20 +761,41 @@ class MainActivity : AppCompatActivity() {
 
     private val peekFallback = Runnable { pagePeek?.let(::fadePeek) }
 
-    /** Превью убирается через два кадра после первой отрисовки новой страницы (запасной таймаут — 400 мс). */
+    /**
+     * Превью убирается, когда новая страница закончила подгонку: свежие плитки ещё несколько кадров подгоняют цифры и подписи (каждая
+     * правка — новая раскладка), и снятое раньше превью открывало это как рывок всех плиток (замечание владельца 26.11.2026). Ждём
+     * [PEEK_QUIET_FRAMES] кадров подряд без запроса раскладки; запасной таймаут — [PEEK_FALLBACK_MS].
+     */
     private fun revealPageAfterFit(peek: FrameLayout) {
         pageHandler.removeCallbacks(peekFallback)
         pageHandler.postDelayed(peekFallback, PEEK_FALLBACK_MS)
+        val wait = ++peekWait
+        val since = android.os.SystemClock.elapsedRealtime()
+        var quiet = 0
+        var drawn = false
         val observer = bottomPanel.viewTreeObserver
         observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
                 if (bottomPanel.viewTreeObserver.isAlive) bottomPanel.viewTreeObserver.removeOnPreDrawListener(this)
-                bottomPanel.postOnAnimation { bottomPanel.postOnAnimation { if (!pageRunner.running) fadePeek(peek) } }
+                drawn = true
                 return true
             }
         })
+        val frame = object : Runnable {
+            override fun run() {
+                if (wait != peekWait || peek.visibility != View.VISIBLE) return
+                // Вызывается до раскладки кадра: запрос раскладки от подгонки прошлого кадра ещё виден.
+                quiet = if (!drawn || bottomPanel.isLayoutRequested) 0 else quiet + 1
+                if (quiet >= PEEK_QUIET_FRAMES && !pageRunner.running) {
+                    android.util.Log.i("PanelPages", "Листание: страница успокоилась через ${android.os.SystemClock.elapsedRealtime() - since} мс")
+                    fadePeek(peek)
+                } else bottomPanel.postOnAnimation(this)
+            }
+        }
+        bottomPanel.postOnAnimation(frame)
         bottomPanel.invalidate()
     }
+    private var peekWait = 0
 
     /** Точки страниц видны во время листания и ~2 с после; при одной странице не показываются. */
     private fun showDots(highlight: Int) {
