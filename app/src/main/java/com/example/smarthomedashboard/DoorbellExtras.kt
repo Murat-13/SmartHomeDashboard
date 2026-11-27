@@ -95,7 +95,11 @@ internal object RingLog {
         io.execute { add(app, tileId, atMs) }
         fun attempt(left: Int) {
             val frame = video()?.currentFrame()
-            if (frame != null) io.execute { savePhoto(app, tileId, atMs, frame, better = false); DoorbellHub.notifyRings() }
+            if (frame != null) io.execute {
+                val saved = savePhoto(app, tileId, atMs, frame, better = false)
+                DoorbellHub.notifyRings()
+                if (saved) RingPhotoPush.photoSaved(app, tileId, atMs, File(dir(app, tileId), "$atMs.jpg"))
+            }
             else if (left > 0) main.postDelayed({ attempt(left - 1) }, RETRY_MS)
         }
         attempt(4)
@@ -104,7 +108,12 @@ internal object RingLog {
     /** Кадр из окна звонка (основной поток в HD) — лучше снимка с плитки. Главный поток. */
     fun improve(context: Context, tileId: String, atMs: Long, frame: Bitmap) {
         val app = context.applicationContext
-        io.execute { savePhoto(app, tileId, atMs, frame, better = true); DoorbellHub.notifyRings() }
+        io.execute {
+            val saved = savePhoto(app, tileId, atMs, frame, better = true)
+            DoorbellHub.notifyRings()
+            // Если плитка кадра не дала, на телефон уходит кадр окна звонка (один раз на звонок).
+            if (saved) RingPhotoPush.photoSaved(app, tileId, atMs, File(dir(app, tileId), "$atMs.jpg"))
+        }
     }
 
     private fun read(dir: File): List<Pair<Long, Boolean>> = try {

@@ -638,6 +638,22 @@ class HomeAssistantWebSocket(
         else readRequests.remove(id)?.result?.invoke(null)
     }
 
+    /**
+     * Удалить картинку, которую панель сама загрузила в HA (фото звонка для уведомления, docs/ring-away-tz.md).
+     * Единственная команда изменения вне `call_service`; принимает только идентификатор картинки HA.
+     * [result] — на главном потоке: true, если HA подтвердил удаление.
+     */
+    fun deleteUploadedImage(imageId: String, result: (Boolean) -> Unit) = onMain {
+        require(RingPhotoPush.IMAGE_ID.matches(imageId)) { "Не идентификатор картинки HA" }
+        if (!authenticated) { result(false); return@onMain }
+        val message = command("image/delete").put("image_id", imageId)
+        val id = message.getInt("id")
+        val timeout = Runnable { readRequests.remove(id)?.result?.invoke(null) }
+        readRequests[id] = ReadRequest({ result(it != null) }, timeout)
+        if (sendMessage(message)) handler.postDelayed(timeout, 15_000L)
+        else readRequests.remove(id)?.result?.invoke(null)
+    }
+
     private fun finishReadRequests() {
         val pending = readRequests.values.toList()
         readRequests.clear()

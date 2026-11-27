@@ -70,17 +70,28 @@ internal object DoorbellAway {
         return notify.keys().asSequence().filter { it.startsWith("mobile_app_") }.map { "notify.$it" }.sorted().toList()
     }
 
-    /** Поля вызова `notify`: заголовок, текст, снимок камеры из HA (если камера задана), канал звонков. */
-    fun notification(title: String, cameraEntity: String, atMs: Long, tileId: String): Map<String, Any> {
+    /**
+     * Поля вызова `notify`: заголовок, текст, снимок камеры из HA (если камера задана), канал звонков.
+     * [photoPath] — кадр звонка, загруженный панелью в HA ([RingPhotoPush]): это второе уведомление с тем же `tag`,
+     * оно заменяет первое без звука.
+     */
+    fun notification(title: String, cameraEntity: String, atMs: Long, tileId: String, photoPath: String? = null): Map<String, Any> {
         val data = JSONObject()
             .put("tag", "doorbell_$tileId")
             .put("channel", "Домофон")
             .put("importance", "high")
             .put("priority", "high")
             .put("ttl", 0)
-        if (cameraEntity.startsWith("camera.")) data.put("image", "/api/camera_proxy/$cameraEntity")
-        // iPhone (у владельца): звук и «срочное» — звонок проходит через режим «Фокус». Android эти поля пропускает.
-        data.put("push", JSONObject().put("sound", "default").put("interruption-level", "time-sensitive"))
+        if (photoPath != null) data.put("image", photoPath)
+        else if (cameraEntity.startsWith("camera.")) data.put("image", "/api/camera_proxy/$cameraEntity")
+        if (photoPath != null) {
+            // Замена уже показанного уведомления: тихо (iPhone — «пассивное», Android — без повторного сигнала).
+            data.put("alert_once", true)
+            data.put("push", JSONObject().put("interruption-level", "passive"))
+        } else {
+            // iPhone (у владельца): звук и «срочное» — звонок проходит через режим «Фокус». Android эти поля пропускает.
+            data.put("push", JSONObject().put("sound", "default").put("interruption-level", "time-sensitive"))
+        }
         return mapOf(
             "title" to title.ifBlank { DoorbellConfig.DEFAULT_TITLE },
             "message" to "Звонят в калитку · " + SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(atMs)),
@@ -122,6 +133,10 @@ internal object DoorbellAway {
             if (gates.length() > 0) (message["data"] as? JSONObject)?.put("actions", gates)
             sender(domain, service, message) { ok ->
                 Log.i(TAG, if (ok) "Уведомление о звонке отправлено" else "Уведомление о звонке не отправлено")
+                // Фото звонка — следом, тем же уведомлением, если в HA нет своей камеры домофона.
+                if (ok && !config.camera.startsWith("camera.")) {
+                    RingPhotoPush.ringSent(context, tileId, RingPhotoPush.Ring(atMs, title, domain, service, gates))
+                }
             }
         }
         if (!s.autoReply || !config.canTalk) return
