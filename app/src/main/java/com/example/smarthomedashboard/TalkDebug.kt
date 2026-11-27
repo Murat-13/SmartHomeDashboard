@@ -14,7 +14,8 @@ import java.io.FileOutputStream
  * прозвучал в динамике планшета. Каждый разговор перезаписывает прежние; не длиннее [MAX_SECONDS] с. В резервные
  * копии и на GitHub не попадает. Файл `no_aec` в той же папке выключает эхоподавление (сравнение со старой защитой),
  * файл `no_ns` — шумоподавление голоса хозяина и защиту от завязки; файлы `inject` и `inject_guest` подмешивают речь
- * «хозяина» и «гостя» (проверка разговора без людей), `engine_own` и `engine_webrtc` выбирают движок на время проверки.
+ * «хозяина» и «гостя» (проверка разговора без людей), `engine_own` и `engine_webrtc` выбирают движок на время проверки,
+ * `stall_talk` — заминка отправки голоса на 0,9 с через 30 с разговора (проверка перезахвата эха).
  */
 internal object TalkDebug {
     private const val MAX_SECONDS = 90
@@ -43,6 +44,19 @@ internal object TalkDebug {
         for (i in 0 until count) { bytes[2 * i] = pcm[i].toByte(); bytes[2 * i + 1] = (pcm[i].toInt() shr 8).toByte() }
         runCatching { out.write(bytes) }
         written[track] = done + bytes.size
+    }
+
+    /**
+     * Отметка времени дорожки: сколько отсчётов в неё записано к этому мгновению (файл `<дорожка>.marks`, строки «время число»).
+     * Нужна опоре эхоподавления: отправитель выбрасывает паузы, и по одному счёту отсчётов не восстановить, когда что ушло, —
+     * без этого разбор записи после сжатия очереди домофона расходился с тем, что было на планшете (27.11.2026).
+     */
+    @Synchronized fun mark(track: String) {
+        val d = dir ?: return
+        val done = written[track] ?: return
+        if (done > MAX_SECONDS.toLong() * 16_000 * 2) return
+        val out = files.getOrPut("$track.marks") { FileOutputStream(File(d, "$track.marks")) }
+        runCatching { out.write("${System.nanoTime()} ${done / 2}\n".toByteArray()) }
     }
 
     /** Есть ли в папке проверочных записей файл-переключатель [name] (создаётся через adb для измерений). */

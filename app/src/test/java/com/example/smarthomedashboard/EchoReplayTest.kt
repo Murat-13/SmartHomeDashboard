@@ -15,7 +15,8 @@ import kotlin.math.sqrt
  * громкости и проверить, проходит ли он. Записи в репозиторий не попадают.
  */
 class EchoReplayTest {
-    private class Track(val pcm: ShortArray, val rate: Int, val startNs: Long)
+    /** [marks] — когда сколько отсчётов дорожки уже было записано (время в наносекундах → число отсчётов), если планшет это записал. */
+    private class Track(val pcm: ShortArray, val rate: Int, val startNs: Long, val marks: List<Pair<Long, Long>>? = null)
 
     private fun pcm(file: File): ShortArray {
         val bytes = file.readBytes()
@@ -27,7 +28,11 @@ class EchoReplayTest {
         if (!file.exists()) return null
         val rate = File(dir, "$name.rate").takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 16_000
         val start = File(dir, "$name.t0").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull() ?: 0L
-        return Track(pcm(file), rate, start)
+        val marks = File(dir, "$name.marks").takeIf { it.exists() }?.readLines()?.mapNotNull { line ->
+            val parts = line.trim().split(' ')
+            if (parts.size == 2) parts[0].toLongOrNull()?.let { t -> parts[1].toLongOrNull()?.let { t to it } } else null
+        }?.takeIf { it.isNotEmpty() }
+        return Track(pcm(file), rate, start, marks)
     }
 
     private fun rms(x: ShortArray, from: Int, to: Int): Double {
@@ -41,17 +46,31 @@ class EchoReplayTest {
     private class Result(val out: ShortArray, val loop: EchoLoop)
 
     /** Прогон контура: опора и вход подаются в том же порядке по времени, что на планшете (по началу дорожек). */
-    private fun run(loop: EchoLoop, tap: RefTap, ref: Track, cap: ShortArray, lead: Int, rate: Int, log: Boolean): Result {
+    private fun run(loop: EchoLoop, tap: RefTap, ref: Track, cap: ShortArray, lead: Int, rate: Int, log: Boolean, capStartNs: Long = 0): Result {
         var at = 0
         if (log) loop.log = { println("REPLAY   %.1f с: $it".format(at.toDouble() / rate)) }
         val out = ShortArray(cap.size)
         val chunk = rate / 50
         var written = 0
+        var markAt = 0
         val buf = ShortArray(chunk)
         while (at + chunk <= cap.size) {
             // К этому мгновению в опоре записано всё до (время входа + lead).
-            val refUntil = minOf(ref.pcm.size, at + chunk + lead)
-            while (written + 1_024 <= refUntil) { tap.write(ref.pcm.copyOfRange(written, written + 1_024), 1_024); written += 1_024 }
+            // К этому мгновению в опоре записано всё до (время входа + lead). Если в записи есть отметки времени опоры
+            // ([TalkDebug.mark]) — ровно то, что было записано на планшете к этому мгновению: отправитель выбрасывает паузы
+            // (сжатие очереди домофона), и по одному счёту отсчётов опора оказалась бы «раньше времени».
+            val marks = ref.marks
+            if (marks != null && capStartNs != 0L) {
+                val now = capStartNs + (at + chunk) * 1_000_000_000L / rate
+                while (markAt < marks.size && marks[markAt].first <= now) {
+                    val until = minOf(marks[markAt].second.toInt(), ref.pcm.size)
+                    if (until > written) { tap.write(ref.pcm.copyOfRange(written, until), until - written); written = until }
+                    markAt++
+                }
+            } else {
+                val refUntil = minOf(ref.pcm.size, at + chunk + lead)
+                while (written + 1_024 <= refUntil) { tap.write(ref.pcm.copyOfRange(written, written + 1_024), 1_024); written += 1_024 }
+            }
             System.arraycopy(cap, at, buf, 0, chunk)
             loop.process(buf, chunk)
             System.arraycopy(buf, 0, out, at, chunk)
@@ -68,7 +87,7 @@ class EchoReplayTest {
         val lead = if (ref.startNs != 0L && cap.startNs != 0L) ((cap.startNs - ref.startNs) * rate / 1_000_000_000L).toInt() else 0
         println("REPLAY $title: опора ${ref.pcm.size / rate} с, вход ${cap.pcm.size / rate} с, вход начался на ${lead * 1000L / rate} мс позже опоры")
         val (loop, tap) = make()
-        val result = run(loop, tap, ref, cap.pcm, lead, rate, log = true)
+        val result = run(loop, tap, ref, cap.pcm, lead, rate, log = true, capStartNs = cap.startNs)
         val out = result.out
         val seconds = cap.pcm.size / rate
         println("REPLAY   итог: ${loop.summary()}")
@@ -120,7 +139,7 @@ class EchoReplayTest {
             val added = ShortArray(cap.pcm.size) { if (it >= from) (guest[(it - from) % guest.size] * gain).toInt().coerceIn(-32_768, 32_767).toShort() else 0 }
             val mixed = ShortArray(cap.pcm.size) { (cap.pcm[it] + added[it]).coerceIn(-32_768, 32_767).toShort() }
             val (l2, t2) = make()
-            val r2 = run(l2, t2, ref, mixed, lead, rate, log = false)
+            val r2 = run(l2, t2, ref, mixed, lead, rate, log = false, capStartNs = cap.startNs)
             // У движка может быть своя небольшая задержка (WebRTC — несколько миллисекунд): выход совмещается с подмешанным
             // по наибольшему совпадению, иначе сравнение «отсчёт в отсчёт» показывает пропажу там, где её нет.
             var lag = 0; var bestDot = -1.0

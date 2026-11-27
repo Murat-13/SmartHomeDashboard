@@ -81,6 +81,8 @@ internal interface TalkChannel : java.io.Closeable {
      * Канал, который этого не умеет, ничего не делает — разговор остаётся с прежней защитой [EchoGate].
      */
     fun tap(sink: ((ShortArray, Int) -> Unit)?) {}
+    /** Проверка: один раз задержать отправку на [ms] — как сетевая заминка (после неё очередь домофона вырастает). */
+    fun stall(ms: Long) {}
     /**
      * Очередь в самом динамике камеры выросла (свой голос возвращается дольше обычного, [QueueTrim]): не досылать
      * паузы, пока их не наберётся [totalMs] за весь канал. Канал, который этого не умеет, ничего не делает.
@@ -731,6 +733,14 @@ internal class DoorbellTalk(
         if (inCall) session?.let { s -> Log.i(TAG, "Канал голоса: проверочный обрыв"); closeLater(s) }
     }
 
+    /**
+     * Проверка перезахвата эха (файл `talk_debug/stall_talk`): через 30 с разговора отправка голоса один раз замирает на 0,9 с,
+     * как при сетевой заминке 27.11.2026 (задержка домофона после неё выросла с 0,75 до 1,6 с).
+     */
+    private val testStall = Runnable {
+        if (inCall) session?.let { s -> Log.i(TAG, "Канал голоса: проверочная заминка 900 мс"); s.stall(900) }
+    }
+
     /** Раз в секунду, пока идёт разговор: канал оборвался (или запись в сеть застряла) — открыть заново в этом же разговоре. */
     private fun watchChannel(now: Long) {
         val s = session ?: return // канал ещё открывается — или уже открывается заново
@@ -777,6 +787,7 @@ internal class DoorbellTalk(
         channelLostAt = 0
         main.removeCallbacks(callWatch)
         main.removeCallbacks(testBreak)
+        main.removeCallbacks(testStall)
         mic.stop()
         stopStreet()
         stopDuplex()
@@ -899,7 +910,7 @@ internal class DoorbellTalk(
         d.far.log = { Log.i(TAG, it) }
         d.near.log = { Log.i(TAG, it) }
         d.room.log = { Log.i(TAG, it) }
-        s.tap { pcm, n -> d.sent.write(pcm, n); TalkDebug.write("sent_ref", pcm, n, DuplexEcho.RATE) }
+        s.tap { pcm, n -> d.sent.write(pcm, n); TalkDebug.write("sent_ref", pcm, n, DuplexEcho.RATE); TalkDebug.mark("sent_ref") }
         duplex = d
         val between = ShortArray(EchoLoop.BLOCK)
         d.afterNear = { block ->
@@ -937,6 +948,7 @@ internal class DoorbellTalk(
             gatedFrames = 0
             TalkDebug.begin(context)
             if (TalkDebug.flag(context, "drop_talk")) main.postDelayed(testBreak, STREET_TEST_BREAK_MS)
+            if (TalkDebug.flag(context, "stall_talk")) main.postDelayed(testStall, 30_000L)
         }
         startDuplex(s)
         // Микрофон без «телефонной» обработки Android: на Galaxy Tab A9+ (SM-X21x) встроенное подавление эха вырезает
@@ -1192,6 +1204,7 @@ internal class DoorbellTalk(
         playing = false
         if (inCall) { inCall = false; active = false; main.removeCallbacks(callWatch); communication(false); onCall?.invoke(false) }
         main.removeCallbacks(testBreak)
+        main.removeCallbacks(testStall)
         stopStreet()
         stopDuplex()
         mic.stop()

@@ -196,7 +196,7 @@ class EchoCancelTest {
         }
         val delayed = DoubleArray(out.size) { if (it >= shift) out[it - shift] else 0.0 }
         assertTrue("голос хозяина проходит на ${part(delayed, direct, shift) * 100} %", part(delayed, direct, shift) > 0.85)
-        assertTrue("петля осталась на ${part(delayed, loop, shift) * 100} %", part(delayed, loop, shift) < 0.5)
+        assertTrue("петля осталась на ${part(delayed, loop, shift) * 100} %: $messages; ${duplex.room.summary()}", part(delayed, loop, shift) < 0.5)
     }
 
     /** Петля комнаты встроена в ближний контур: задержка микрофона — 3 блока, звука улицы — 2. */

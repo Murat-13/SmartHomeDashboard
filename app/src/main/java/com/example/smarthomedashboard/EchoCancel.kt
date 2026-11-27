@@ -1335,6 +1335,7 @@ internal class EchoLoop(
     private var echoRef = 0.0
     private var doubt = false
     private var softVotes = 0
+    private var searching = 0
     private var softCandidate = 0L
     private var lostSeen = false
     private var confirmed = false
@@ -1425,6 +1426,11 @@ internal class EchoLoop(
             log("Эхо ($name): модель потеряна (${(engine as? KotlinEcho)?.lostWhy.orEmpty()}) — сдвиг ищется заново")
         }
         if (!engine.lost) lostSeen = false
+        searching = if (lostSeen) searching + 1 else 0
+        if (searching > 0 && searching % SEARCH_LOG_BLOCKS == 0) {
+            log("Эхо ($name): %d с без модели — поиск показывает %d мс по отсчётам, совпадение %.2f".format(
+                searching * n / rate, finder.estimate * 1000 / rate, finder.score))
+        }
         if (finder.push(pending)) follow()
         val before = gate
         if (locked) {
@@ -1617,6 +1623,8 @@ internal class EchoLoop(
         private const val LOCK_VOTES = 6
         private const val RELOCK_VOTES = 8
         private const val WAVE_VOTES = 3
+        /** Пока модель потеряна, раз в 2 с в журнал — что показывает поиск: по этому видно, почему перезахват затянулся. */
+        private const val SEARCH_LOG_BLOCKS = 125
         private const val RELOCK_VOTES_GOOD = 20
         /** Столько раз подряд поиск показал другое место — вход приглушается до выяснения. */
         private const val DOUBT_VOTES = 3

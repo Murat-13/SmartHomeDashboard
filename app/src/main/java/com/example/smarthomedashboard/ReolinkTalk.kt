@@ -56,6 +56,9 @@ internal class BaichuanTalkSession(
     @Volatile override var trimmedMs = 0.0
         private set
     override fun trim(totalMs: Double) { if (totalMs > trimTarget) trimTarget = totalMs }
+
+    @Volatile private var stallMs = 0L
+    override fun stall(ms: Long) { stallMs = ms }
     @Volatile private var sentTap: ((ShortArray, Int) -> Unit)? = null
 
     /** Слушатель того, что реально ушло в домофон (как он это услышит — после кодека); блоки, которые не отправлены, сюда не попадают. */
@@ -157,6 +160,8 @@ internal class BaichuanTalkSession(
         watch.sent()
         try {
             while (open) {
+                val pause = stallMs
+                if (pause > 0) { stallMs = 0; Thread.sleep(pause) }
                 var voice = 0
                 if (System.nanoTime() - lastVoiceAt < VOICE_HOLD_NS || fifo.size > 0) {
                     // Голос: ждём целый блок (микрофон даёт по 20 мс), чтобы не дробить речь тишиной.
