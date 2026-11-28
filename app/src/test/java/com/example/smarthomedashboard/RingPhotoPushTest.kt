@@ -125,6 +125,29 @@ class RingPhotoPushTest {
         assertEquals("%032x".format(12), RingPhotoPush.ids(context).last())
     }
 
+    @Test fun undeletedPhotosAreNotForgottenAndDeletionIsBounded() {
+        val tries = mutableListOf<String>()
+        RingPhotoPush.deleter = { id, done -> tries += id; done(false) }
+        repeat(60) {
+            now += 1_000
+            DoorbellAway.onRing(context, tile, "Калитка", noHaCamera, now)
+            RingPhotoPush.photoSaved(context, tile, now, photo)
+            assertTrue("за звонок — не больше ${RingPhotoPush.DELETE_PER_RING} удалений", tries.size <= RingPhotoPush.DELETE_PER_RING)
+            if (it < 59) tries.clear()
+        }
+        assertEquals("неудалённые фото не забыты", 60, RingPhotoPush.ids(context).size)
+        assertEquals("самое старое пробуют удалить первым", "%032x".format(1), tries.first())
+
+        RingPhotoPush.deleter = { id, done -> deleted += id; done(true) }
+        repeat(6) {
+            now += 1_000
+            DoorbellAway.onRing(context, tile, "Калитка", noHaCamera, now)
+            RingPhotoPush.photoSaved(context, tile, now, photo)
+        }
+        assertEquals("после возврата связи остаются последние ${RingPhotoPush.KEEP}", RingPhotoPush.KEEP, RingPhotoPush.ids(context).size)
+        assertEquals("%032x".format(1), deleted.first())
+    }
+
     @Test fun uploadSendsTokenOnlyToConnectionAndReadsId() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"id":"0123456789abcdef0123456789abcdef","content_type":"image/jpeg"}"""))

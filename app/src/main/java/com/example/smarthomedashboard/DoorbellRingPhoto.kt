@@ -32,6 +32,8 @@ internal object RingPhotoPush {
     private const val PREFS = "doorbell_ring_photo"
     private const val KEY_IDS = "ids"
     const val KEEP = 10
+    internal const val DELETE_PER_RING = 10
+    internal const val TRACKED = 200
     /** Звонок старше этого — фото уже неинтересно. */
     const val MAX_AGE_MS = 90_000L
     private const val MAX_BYTES = 4 * 1024 * 1024
@@ -107,10 +109,10 @@ internal object RingPhotoPush {
     private fun send(app: Context, tileId: String, ring: Ring, id: String) {
         val message = DoorbellAway.notification(ring.title, "", ring.atMs, tileId, photoPath = "/api/image/serve/$id/original")
         if (ring.gates != null && ring.gates.length() > 0) (message["data"] as? JSONObject)?.put("actions", ring.gates)
+        remember(app, id) // до отправки: фото уже лежит в HA, его надо будет убрать
         DoorbellAway.sender(ring.domain, ring.service, message) { ok ->
             Log.i(TAG, if (ok) "Уведомление с фото звонка отправлено" else "Уведомление с фото звонка не отправлено")
         }
-        remember(app, id)
     }
 
     // ---- Старые фото ----
@@ -122,11 +124,15 @@ internal object RingPhotoPush {
     private fun store(context: Context, ids: List<String>) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY_IDS, ids.joinToString(",")) }
 
-    /** Запомнить новое фото и удалить из HA те, что старше последних [KEEP]. Главный поток. */
+    /**
+     * Запомнить новое фото и удалить из HA те, что старше последних [KEEP]. Неудалённые (нет связи, токен не администратора)
+     * не забываются — их попробуют убрать со следующим звонком, но не больше [DELETE_PER_RING] за раз; список ограничен
+     * [TRACKED], чтобы при вечном отказе он не рос без предела. Главный поток.
+     */
     private fun remember(app: Context, id: String) {
-        val all = (ids(app) + id).takeLast(KEEP * 5)
+        val all = (ids(app) - id + id).takeLast(TRACKED)
         store(app, all)
-        all.dropLast(KEEP).forEach { old ->
+        all.dropLast(KEEP).take(DELETE_PER_RING).forEach { old ->
             deleter(old) { ok -> if (ok) store(app, ids(app) - old) }
         }
     }
