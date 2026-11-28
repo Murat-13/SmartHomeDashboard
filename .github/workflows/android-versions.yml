@@ -73,7 +73,8 @@ jobs:
             adb shell svc power stayon true
             adb shell settings put system screen_off_timeout 2147483647
             adb shell settings put global hide_error_dialogs 1
-            ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.${{ matrix.what }} -Pandroid.testInstrumentationRunnerArguments.soakMinutes=0 -Pandroid.testInstrumentationRunnerArguments.stormSeconds=30 --stacktrace
+            (adb logcat -v time '*:I' > logcat-full.txt &) ; sleep 1
+            timeout 45m ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.${{ matrix.what }} -Pandroid.testInstrumentationRunnerArguments.soakMinutes=0 -Pandroid.testInstrumentationRunnerArguments.stormSeconds=30 --stacktrace || { adb shell dumpsys activity activities > activities.txt; exit 1; }
       - name: Отчёты эмулятора
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v5
@@ -83,5 +84,7 @@ jobs:
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
             app/build/outputs/connected_android_test_additional_output/
+            logcat-full.txt
+            activities.txt
           if-no-files-found: ignore
           retention-days: 14
