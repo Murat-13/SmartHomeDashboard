@@ -379,6 +379,59 @@ internal class TalkSession(private val session: RtspSession) : TalkChannel {
 }
 
 /**
+ * Обработка голоса хозяина после микрофона — то же на планшете ([MicCapture]) и в прогоне записей (тесты): срез басов под
+ * динамик домофона, эхоподавление ([DuplexEcho.mic]), шумоподавление, автоусиление, защита от завязки.
+ */
+internal class MicChain(private val rate: Int, @Volatile var denoise: Boolean = rate == DuplexEcho.RATE) {
+    val voiceGain = VoiceGain(rate)
+    private val shape = SpeechFilter(rate)
+    private val floor = NoiseFloor()
+    private val reducer = NoiseReducer()
+    val howl = HowlGuard(rate)
+    /** Громкость последнего кадра после эхоподавления, до шумоподавления и усиления. */
+    var rms = 0.0
+        private set
+
+    /** Обработать кадр на месте; true — в нём речь хозяина. [speaker] — громкость динамика планшета (без эхоподавления). */
+    fun process(out: ShortArray, count: Int, echo: DuplexEcho?, monitor: ((Boolean, ShortArray, Int) -> Unit)? = null,
+                speaker: () -> Double = { 0.0 }): Boolean {
+        // Голос — разборчивым для маленького динамика домофона: без гула и басов (на них он хрипит), с
+        // подъёмом 1,5–4 кГц. Без обработки Android микрофон этого планшета пишет речь очень глухо: 1–4 кГц
+        // на 25–30 дБ ниже басов (запись разговора 20.11.2026).
+        val full = echo?.takeIf { it.active && rate == DuplexEcho.RATE }?.webrtcFull == true
+        // При WebRTC гул срезает он сам, а срез басов под динамик домофона идёт после него — как выходная коррекция.
+        if (!full) shape.apply(out, count)
+        // Эхоподавление — до усиления: из микрофона убирается то, что играет динамик планшета.
+        val duplex = echo?.takeIf { it.active && rate == DuplexEcho.RATE }
+        monitor?.invoke(false, out, count)
+        if (duplex != null) {
+            // Улица из динамика планшета и (домофон в одной комнате) наш же голос из его динамика — из микрофона:
+            // второй контур встроен в первый ([DuplexEcho.room]).
+            duplex.mic.process(out, count)
+            if (full) shape.apply(out, count)
+            TalkDebug.write("mic_room", out, count, rate)
+        }
+        monitor?.invoke(true, out, count)
+        var sum = 0.0
+        for (i in 0 until count) sum += out[i] * out[i].toDouble()
+        rms = sqrt(sum / count.coerceAtLeast(1))
+        // Речь — не остаток эха (с эхоподавлением это видно по спектру) и, без эхоподавления, только заметно
+        // громче того, что сейчас звучит из динамика планшета: иначе уличный фон из динамика принимался за
+        // голос, уходил в домофон и снова глушил улицу («пинг-понг» каждые 2,5 с, запись разговора 20.11.2026).
+        val speaking = floor.speech(rms) &&
+            if (duplex != null) full || !duplex.near.echoDominant else rms > EchoGate.OVER_SPEAKER * speaker()
+        // Шум комнаты и микрофона — до усиления: оно поднимает тихую речь до ×40 и шум вместе с ней. Признак речи и
+        // громкость посчитаны до него: его задержка (8 мс) меньше кадра.
+        if (denoise && !full) reducer.process(out, count)
+        TalkDebug.write("mic_clean", out, count, rate)
+        voiceGain.apply(out, count, rms, speaking)
+        // Страховка от завязки (домофон в одной комнате с планшетом): устойчивый одиночный тон — под узкий фильтр.
+        if (denoise) howl.process(out, count)
+        return speaking
+    }
+}
+
+/**
  * Автоусиление голоса для динамика домофона (проверка владельца 20.11.2026: у калитки «очень тихо» при максимальной
  * громкости домофона). Микрофон в режиме разговора Android с подавлением шума отдаёт тихий сигнал, а G.711 его
  * не усиливает. Усиление подстраивается по речи: громкость кадра выше [GATE] — тянем к [TARGET] (быстро вниз,
@@ -520,18 +573,16 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
             val frame = rate / 50
             val raw = ShortArray(frame * decimate)
             val out = ShortArray(frame)
-            val voiceGain = VoiceGain(rate)
-            val shape = SpeechFilter(rate)
-            val floor = NoiseFloor()
-            val reducer = NoiseReducer()
-            val howl = HowlGuard(rate).apply { log = { Log.i(TAG, it) } }
+            val chain = MicChain(rate, denoise = false).apply { howl.log = { Log.i(TAG, it) } }
+            val voiceGain = chain.voiceGain
+            val howl = chain.howl
             var busyNs = 0L; var frames = 0L
             // Проверка без человека: «голос хозяина» из файла ([TalkDebug.injected]); в обычной работе — null.
             val inject = if (rate == DuplexEcho.RATE) TalkDebug.injected(context, "inject", "speech.pcm", TalkDebug.OWNER_RMS) else null
             var injectAt = 0
             if (inject != null) Log.i(TAG, "Микрофон: проверочный режим — подмешивается речь из файла")
             // Только при 16 кГц (кадры шумоподавления и защиты от завязки рассчитаны на неё); файл `no_ns` — сравнение без них.
-            val denoise = rate == DuplexEcho.RATE && !TalkDebug.flag(context, "no_ns")
+            chain.denoise = rate == DuplexEcho.RATE && !TalkDebug.flag(context, "no_ns")
             val pace = MicPace(frame * 1_000_000_000L / rate)
             try {
                 record.startRecording()
@@ -555,38 +606,8 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                     }
                     TalkDebug.write("mic", out, count, rate)
                     val began = System.nanoTime()
-                    // Голос — разборчивым для маленького динамика домофона: без гула и басов (на них он хрипит), с
-                    // подъёмом 1,5–4 кГц. Без обработки Android микрофон этого планшета пишет речь очень глухо: 1–4 кГц
-                    // на 25–30 дБ ниже басов (запись разговора 20.11.2026).
-                    val full = echo?.takeIf { it.active && rate == DuplexEcho.RATE }?.webrtcFull == true
-                    // При WebRTC гул срезает он сам, а срез басов под динамик домофона идёт после него — как выходная коррекция.
-                    if (!full) shape.apply(out, count)
-                    // Эхоподавление — до усиления: из микрофона убирается то, что играет динамик планшета.
-                    val duplex = echo?.takeIf { it.active && rate == DuplexEcho.RATE }
-                    monitor?.invoke(false, out, count)
-                    if (duplex != null) {
-                        // Улица из динамика планшета и (домофон в одной комнате) наш же голос из его динамика — из микрофона:
-                        // второй контур встроен в первый ([DuplexEcho.room]).
-                        duplex.mic.process(out, count)
-                        if (full) shape.apply(out, count)
-                        TalkDebug.write("mic_room", out, count, rate)
-                    }
-                    monitor?.invoke(true, out, count)
-                    var sum = 0.0
-                    for (i in 0 until count) sum += out[i] * out[i].toDouble()
-                    val rms = sqrt(sum / count.coerceAtLeast(1))
-                    // Речь — не остаток эха (с эхоподавлением это видно по спектру) и, без эхоподавления, только заметно
-                    // громче того, что сейчас звучит из динамика планшета: иначе уличный фон из динамика принимался за
-                    // голос, уходил в домофон и снова глушил улицу («пинг-понг» каждые 2,5 с, запись разговора 20.11.2026).
-                    speaking = floor.speech(rms) &&
-                        if (duplex != null) full || !duplex.near.echoDominant else rms > EchoGate.OVER_SPEAKER * speaker()
-                    // Шум комнаты и микрофона — до усиления: оно поднимает тихую речь до ×40 и шум вместе с ней. Признак речи и
-                    // громкость посчитаны до него: его задержка (8 мс) меньше кадра.
-                    if (denoise && !full) reducer.process(out, count)
-                    TalkDebug.write("mic_clean", out, count, rate)
-                    voiceGain.apply(out, count, rms, speaking)
-                    // Страховка от завязки (домофон в одной комнате с планшетом): устойчивый одиночный тон — под узкий фильтр.
-                    if (denoise) howl.process(out, count)
+                    speaking = chain.process(out, count, echo, monitor) { speaker() }
+                    val rms = chain.rms
                     busyNs += System.nanoTime() - began; frames += count
                     onFrame(out, count)
                     // Уровень — до усиления: по нему определяется тишина (автозавершение разговора); речь — всегда «голос».
