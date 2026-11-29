@@ -116,7 +116,9 @@ internal object EnergyDemo {
         val shaped = scenario.shape(base)
         val withCapacity = if (shaped.capacityKwh > 0) shaped else shaped.copy(batteries = shaped.batteries.mapIndexed { i, b -> if (i == 0) b.copy(capacityKwh = 15.0) else b })
         val named = if (withCapacity.inverterModel.isBlank() && withCapacity.ratedPowerW <= 0) withCapacity.copy(inverterModel = "11 кВт", ratedPowerW = 11_000.0) else withCapacity
-        return named.copy(roles = named.catalog().associate { def -> def.id to EnergyConfig.Role(def.id, listOf(EnergyConfig.Source(PREFIX + def.id))) })
+        // Настроены только те роли, для которых в сценарии есть показания: остальных датчиков «нет», а не «недоступно».
+        val present = scenario.steps.flatMapTo(HashSet()) { step -> step.values.filterValues { it.isNotEmpty() }.keys }
+        return named.copy(roles = named.catalog().filter { it.id in present }.associate { def -> def.id to EnergyConfig.Role(def.id, listOf(EnergyConfig.Source(PREFIX + def.id))) })
     }
 
     /** Показания шага сценария. Пустая строка — роль в этом сценарии не настроена. */

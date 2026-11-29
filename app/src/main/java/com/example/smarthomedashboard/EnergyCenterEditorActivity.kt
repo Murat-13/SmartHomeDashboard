@@ -114,7 +114,9 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
         previewNote = kit.label("", 14f).apply { tag = "ec_preview_note" }
         left.addView(previewNote)
         left.addView(demoControls())
-        body.addView(if (landscape) left else left, if (landscape) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.45f)
+        // На альбомном экране предпросмотр с подписями может не поместиться по высоте — левая колонка прокручивается.
+        body.addView(if (landscape) ScrollView(this).apply { tag = "ec_left_scroll"; addView(left) } else left,
+            if (landscape) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.45f)
             else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val side = LinearLayout(this).apply {

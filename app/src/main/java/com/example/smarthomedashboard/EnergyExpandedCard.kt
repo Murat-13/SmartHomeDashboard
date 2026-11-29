@@ -733,6 +733,8 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
     }
 
     private fun paintChip(view: TextView, selected: Boolean) {
+        // Без смены выбора фон не пересоздаётся: иначе каждое обновление данных будило бы перерисовку и спецвозможности.
+        if (view.background != null && view.isSelected == selected) return
         view.background = GradientDrawable().apply {
             cornerRadius = dp(12).toFloat()
             setColor(if (selected) Color.rgb(36, 92, 150) else Color.rgb(24, 38, 58))

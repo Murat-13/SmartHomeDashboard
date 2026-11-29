@@ -257,6 +257,38 @@ class EnergyCenterVisualTest {
         assertFalse("снята с экрана — аниматор освобождён", v.animating)
     }
 
+    @Test fun autoModeRidesWindowFramesAndAsksOnlyTenOfItsOwn() {
+        val v = EnergyFlowView(activity)
+        v.bind(state("V01"))
+        host(v, 960, 540)
+        var clock = 2_000_000L
+        v.uptime = { clock }
+        // Окно само ничего не рисует: плитка просит свой кадр раз в 100 мс — около десяти в секунду, а не тридцать.
+        val own = v.frames
+        repeat(125) { clock += 16; shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS) }
+        val alone = v.frames - own
+        assertTrue("своих кадров за 2 с: $alone", alone in 8..24)
+        // Окно рисует кадры по другой причине (видео домофона, 20 кадров/с): плитка двигается вместе с ними, свои кадры почти не нужны.
+        val before = v.frames
+        val ticks = v.ticks
+        repeat(40) {
+            clock += 50
+            v.viewTreeObserver.dispatchOnPreDraw()
+            shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+        }
+        assertEquals("по кадру на каждый кадр окна", 40, v.frames - before)
+        assertTrue(v.ticks - ticks <= 22)
+        // Окно рисует чаще предела (90 Гц): плитка всё равно не чаще 30 кадров/с.
+        val fast = v.frames
+        repeat(90) { clock += 11; v.viewTreeObserver.dispatchOnPreDraw() }
+        assertTrue("кадров за секунду: ${v.frames - fast}", v.frames - fast in 26..31)
+        // Скрытая плитка на чужих кадрах не «едет».
+        v.setHiddenBySource(true)
+        val hidden = v.frames
+        repeat(20) { clock += 50; v.viewTreeObserver.dispatchOnPreDraw() }
+        assertEquals(hidden, v.frames)
+    }
+
     @Test fun systemAnimationsOffGivesStaticPicture() {
         durationScale(0f)
         val v = EnergyFlowView(activity)

@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.View
+import android.widget.FrameLayout
 import androidx.core.graphics.withClip
 import kotlin.math.PI
 import kotlin.math.abs
@@ -26,8 +27,12 @@ import kotlin.math.sin
  * АКБ — длинная «батарейка» снизу. По проводам бегут светящиеся точки (скорость и густота — по мощности, 0–10 кВт),
  * на проводах переменного тока — синусоида. Всё рисуется на Canvas заранее созданными объектами; кадры идут только у
  * видимой схемы, с пределом частоты ([EnergyConfig.Fps]). Неподтверждённый поток не рисуется.
+ *
+ * Два слоя (замер на планшете 30.11.2026: одним слоем плитка занимала ≈ 17 % ядра при 30 кадрах/с): неподвижный — фон,
+ * блоки, значки, подписи, АКБ — рисуется только при смене данных и держится готовой текстурой; подвижный — провода, точки,
+ * волны, осадки и пульс отключения — перерисовывается в кадре анимации.
  */
-internal class EnergyFlowView(context: Context) : View(context), ModernHideAware, PanelMotion.Listener {
+internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHideAware, PanelMotion.Listener {
     enum class Detail { FULL, MEDIUM, MINI }
     enum class Zone { STATUS, PV, GRID, INVERTER, HOUSE, BATTERY }
 
@@ -56,6 +61,20 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         var known = true
     }
 
+    private inner class Layer(private val motion: Boolean) : View(context) {
+        override fun onDraw(canvas: Canvas) = if (motion) drawMotion(canvas) else drawStill(canvas)
+    }
+    private val still = Layer(false).apply { setLayerType(LAYER_TYPE_HARDWARE, null) }
+    private val moving = Layer(true)
+
+    init {
+        addView(still, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(moving, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    /** Перерисовать оба слоя (данные или размер изменились). */
+    private fun redraw() { still.invalidate(); moving.invalidate() }
+
     private val density = resources.displayMetrics.density
     private var state: EnergyState? = null
     private var fps = EnergyConfig.Fps.AUTO
@@ -72,7 +91,8 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wirePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    // Без скруглённых концов: 95 коротких отрезков со скруглением графический процессор рисует как 95 отдельных фигур.
+    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -112,7 +132,9 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
     private var clock = 0f
     private var pulse = 0f
 
-    private var animator: ValueAnimator? = null
+    private var running = false
+    private val frameHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val windowFrame = android.view.ViewTreeObserver.OnPreDrawListener { onWindowFrame(); true }
     private var lastFrameMs = 0L
     private var lastDrawMs = 0L
     private var hiddenBySource = false
@@ -129,6 +151,7 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         if (this.fps == fps && weatherOn == weather && hintOn == hint) return
         this.fps = fps; weatherOn = weather; hintOn = hint
         relayout()
+        redraw()
         updateAnimation()
     }
 
@@ -153,15 +176,15 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
             next.house.light == EnergyState.Light.UNKNOWN -> 0.35f
             else -> 0f
         }
-        if (first || !canAnimate()) settle()
+        if (first || !mayAnimate()) settle()
         contentDescription = describe(next)
         relayout()
         updateAnimation()
-        invalidate()
+        redraw()
     }
 
     val boundState get() = state
-    internal val animating get() = animator != null
+    internal val animating get() = running
 
     private fun target(wire: Wire, flow: EnergyState.Flow, known: Boolean) {
         // Данные потеряны — движение убирается сразу, без «дотекания» ложного потока.
@@ -180,11 +203,11 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
             w.speed = if (w.targetActive) speedFor(w.watts) * (if (w.targetInward) 1f else -1f) else 0f
             w.gap = gapFor(w.watts)
         }
-        invalidate()
+        redraw()
     }
 
     /** Сдвинуть время анимации вручную (проверки и снимки без реальных кадров). */
-    internal fun step(seconds: Float) { advance(seconds); invalidate() }
+    internal fun step(seconds: Float) { advance(seconds); redraw() }
 
     internal fun wireActive(zone: Zone) = wireOf(zone).let { it.level > 0.01f && it.targetActive }
     internal fun wireInward(zone: Zone) = wireOf(zone).speed >= 0f
@@ -551,7 +574,7 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
 
     // ---- Отрисовка ----
 
-    override fun onDraw(canvas: Canvas) {
+    private fun drawStill(canvas: Canvas) {
         val s = state ?: return
         if (width <= 0 || rBat.isEmpty) return
         bgPaint.shader = bgShader
@@ -560,9 +583,8 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         canvas.drawRoundRect(rect, corner, corner, bgPaint)
 
         val statusColor = statusColor(s)
-        val lost = s.grid.status == EnergyState.GridStatus.ABSENT
-        val glow = if (lost) 0.55f + 0.45f * pulse else 1f
-        if (detail != Detail.MINI) wires.forEach { drawWire(canvas, it) }
+        val glow = 1f
+        if (detail != Detail.MINI) for (i in wires.indices) drawWireLine(canvas, wires[i])
 
         glass(canvas, rStatus, statusColor, rStatus.height() / 2f, glow, strong = true)
         drawPylon(canvas, rStatus.left + rStatus.height() * 0.22f, rStatus.top + rStatus.height() * 0.18f, rStatus.height() * 0.64f, statusColor)
@@ -592,6 +614,43 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         textPaint.textAlign = Paint.Align.LEFT
     }
 
+    /** Подвижный слой: провода, точки, волны, осадки и спокойная пульсация сетевого блока при отключении. */
+    private fun drawMotion(canvas: Canvas) {
+        val s = state ?: return
+        if (width <= 0 || rBat.isEmpty) return
+        if (detail != Detail.MINI) {
+            for (i in wires.indices) drawWire(canvas, wires[i])
+            if (weatherOn && s.sky.known && (s.sky.weather == EnergyState.Weather.RAIN || s.sky.weather == EnergyState.Weather.SNOW || s.sky.weather == EnergyState.Weather.STORM)) drawPrecipitation(canvas, s)
+        }
+        if (s.grid.status == EnergyState.GridStatus.ABSENT) {
+            // Сети нет: мягко «дышит» только сетевая зона и плашка статуса.
+            strokePaint.color = alpha(RED, (150 * pulse).toInt())
+            strokePaint.strokeWidth = (unit * 0.07f).coerceAtLeast(2f)
+            canvas.drawRoundRect(rStatus, rStatus.height() / 2f, rStatus.height() / 2f, strokePaint)
+            val radius = unit * (if (detail == Detail.MINI) 0.4f else 0.42f)
+            canvas.drawRoundRect(rGrid, radius, radius, strokePaint)
+        }
+    }
+
+    private fun drawPrecipitation(canvas: Canvas, s: EnergyState) {
+        val r = rPv
+        val box = min(r.height() * 0.84f, r.width() * 0.34f)
+        val left = r.left + r.width() * 0.035f
+        val top = r.centerY() - box / 2f
+        val snow = s.sky.weather == EnergyState.Weather.SNOW
+        iconPaint.style = Paint.Style.STROKE
+        iconPaint.strokeWidth = (box * 0.022f).coerceAtLeast(1f)
+        iconPaint.color = if (snow) Color.WHITE else Color.rgb(120, 190, 255)
+        fillPaint.color = Color.WHITE
+        for (i in 0 until 5) {
+            val fall = ((clock * (if (snow) 0.25f else 0.9f) + i * 0.21f) % 1f)
+            val x = left + box * (0.26f + i * 0.12f)
+            val y = top + box * (0.40f + 0.16f * fall)
+            if (snow) canvas.drawCircle(x + sin(clock + i) * box * 0.01f, y, box * 0.018f, fillPaint)
+            else canvas.drawLine(x, y, x - box * 0.02f, y + box * 0.05f, iconPaint)
+        }
+    }
+
     /** Матовое стекло: полупрозрачная заливка, тонкий светлый край и мягкий цветной ореол (без размытия — слоями). */
     private fun glass(canvas: Canvas, r: RectF, tint: Int, radius: Float, glow: Float, strong: Boolean = false) {
         glassPaint.color = Color.argb(if (strong) 150 else 120, 16, 28, 44)
@@ -610,14 +669,21 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         canvas.drawRoundRect(r, radius, radius, strokePaint)
     }
 
-    private fun drawWire(canvas: Canvas, wire: Wire) {
+    /**
+     * Сама линия провода — в неподвижном слое: кривая со скруглениями дорога в отрисовке, а меняется она только когда поток
+     * или напряжение появляются и пропадают (замер на планшете: линии и волны в каждом кадре — основная нагрузка плитки).
+     */
+    private fun drawWireLine(canvas: Canvas, wire: Wire) {
         if (wire.length <= 0f) return
         if (wire === bypassWire && wire.level <= 0.01f && wire.wave <= 0.01f) return
-        val line = (unit * 0.035f).coerceAtLeast(1.2f)
-        wirePaint.strokeWidth = line
+        wirePaint.strokeWidth = (unit * 0.035f).coerceAtLeast(1.2f)
         val lit = wire.level.coerceAtLeast(wire.wave)
         wirePaint.color = if (lit > 0.01f) alpha(wire.color, (60 + 70 * lit).toInt()) else Color.argb(if (wire.known) 44 else 26, 255, 255, 255)
         canvas.drawPath(wire.path, wirePaint)
+    }
+
+    private fun drawWire(canvas: Canvas, wire: Wire) {
+        if (wire.length <= 0f) return
         if (wire.ac && wire.wave > 0.01f) drawWave(canvas, wire)
         if (wire.level <= 0.01f || wire.gap <= 0f) return
         // Точки с коротким хвостом: направление — по знаку переноса энергии.
@@ -713,7 +779,7 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
             canvas.drawCircle(sunX, sunY, box * 0.15f, fillPaint)
             fillPaint.color = Color.rgb(16, 28, 44)
             canvas.drawCircle(sunX + box * 0.07f, sunY - box * 0.04f, box * 0.13f, fillPaint)
-            fillPaint.color = alpha(Color.WHITE, (150 + 80 * sin(clock * 1.1f)).toInt().coerceIn(60, 255))
+            fillPaint.color = alpha(Color.WHITE, 200)
             canvas.drawCircle(left + box * 0.70f, top + box * 0.16f, box * 0.018f, fillPaint)
             canvas.drawCircle(left + box * 0.86f, top + box * 0.34f, box * 0.014f, fillPaint)
             canvas.drawCircle(left + box * 0.14f, top + box * 0.12f, box * 0.014f, fillPaint)
@@ -727,12 +793,12 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
             iconPaint.strokeWidth = (box * 0.028f).coerceAtLeast(1f)
             iconPaint.color = alpha(tint, 200)
             for (i in 0 until 8) {
-                val a = (i * PI / 4 + clock * 0.12f).toFloat()
+                val a = (i * PI / 4).toFloat()
                 canvas.drawLine(sunX + cos(a) * box * 0.19f, sunY + sin(a) * box * 0.19f, sunX + cos(a) * box * 0.26f, sunY + sin(a) * box * 0.26f, iconPaint)
             }
         }
         if (weatherOn && sky.known) {
-            val drift = sin(clock * 0.22f) * box * 0.04f
+            val drift = 0f
             when (sky.weather) {
                 EnergyState.Weather.PARTLY -> cloud(canvas, left + box * 0.58f + drift, top + box * 0.36f, box * 0.20f, 235)
                 EnergyState.Weather.CLOUDY, EnergyState.Weather.FOG -> {
@@ -741,18 +807,7 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
                 }
                 EnergyState.Weather.RAIN, EnergyState.Weather.SNOW, EnergyState.Weather.STORM -> {
                     cloud(canvas, left + box * 0.50f + drift * 0.5f, top + box * 0.26f, box * 0.27f, 215)
-                    val snow = sky.weather == EnergyState.Weather.SNOW
-                    iconPaint.style = Paint.Style.STROKE
-                    iconPaint.strokeWidth = (box * 0.022f).coerceAtLeast(1f)
-                    iconPaint.color = if (snow) Color.WHITE else Color.rgb(120, 190, 255)
-                    fillPaint.color = Color.WHITE
-                    for (i in 0 until 5) {
-                        val fall = ((clock * (if (snow) 0.25f else 0.9f) + i * 0.21f) % 1f)
-                        val x = left + box * (0.26f + i * 0.12f)
-                        val y = top + box * (0.40f + 0.16f * fall)
-                        if (snow) canvas.drawCircle(x + sin(clock + i) * box * 0.01f, y, box * 0.018f, fillPaint)
-                        else canvas.drawLine(x, y, x - box * 0.02f, y + box * 0.05f, iconPaint)
-                    }
+                    // Капли и снежинки падают в подвижном слое ([drawPrecipitation]).
                     if (sky.weather == EnergyState.Weather.STORM) {
                         // Молния — ровным светом, без вспышек.
                         iconPaint.color = SUN
@@ -921,10 +976,13 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
     private fun speedFor(watts: Double): Float = unit * (0.9f + 5.6f * load(watts))
     private fun gapFor(watts: Double): Float = unit * (2.3f - 1.6f * load(watts))
 
-    private fun canAnimate() = isAttachedToWindow && isShown && windowShown && !hiddenBySource && !PanelMotion.dimmed && frameLimit() > 0 &&
+    private fun mayAnimate() = isAttachedToWindow && isShown && windowShown && !hiddenBySource && !PanelMotion.dimmed && frameLimit() > 0 &&
         (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled())
 
-    /** Предел кадров в секунду сейчас. Авто: 30; при разговоре, звонке или облегчённом режиме — 15; при перегреве — без движения. */
+    /**
+     * Предел кадров в секунду сейчас. «Авто»: не больше 30, при разговоре по домофону и в облегчённом режиме — 15, при
+     * перегреве планшета — 0 (картинка замирает, данные обновляются). Перегрев сильнее выбора владельца.
+     */
     internal fun frameLimit(): Int = when (fps) {
         EnergyConfig.Fps.OFF -> 0
         EnergyConfig.Fps.AUTO -> when {
@@ -932,8 +990,19 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
             LightMode.active || PanelBusy.talking -> 15
             else -> 30
         }
-        // Перегрев сильнее выбора владельца: картинка замирает, данные обновляются.
         else -> if (LightMode.hot) 0 else fps.limit
+    }
+
+    /**
+     * Как часто плитка сама просит кадр, мс. Каждый кадр окна на планшете стоит ≈ 0,5 % ядра (замер 30.11.2026: 30 своих
+     * кадров/с — +16 % ядра), поэтому в «Авто» плитка сначала «едет» на чужих кадрах — их и так рисует видео домофона и
+     * камер ([onWindowFrame]), — а сама просит кадр, только если окно не рисовалось [AUTO_OWN_MS] (10 кадров/с). При выборе
+     * 15/30/60 кадры свои, с выбранной частотой.
+     */
+    private fun ownIntervalMs(): Long {
+        val limit = frameLimit()
+        if (limit <= 0) return Long.MAX_VALUE
+        return if (fps == EnergyConfig.Fps.AUTO) (if (limit <= 15) AUTO_BUSY_MS else AUTO_OWN_MS) else 1_000L / limit
     }
 
     private fun wantsFrames(): Boolean {
@@ -942,23 +1011,19 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         if (wires.any { it.targetActive || it.level > 0.01f || it.wantWave || it.wave > 0.01f }) return true
         if (s.grid.status == EnergyState.GridStatus.ABSENT) return true
         if (abs(socShown - socTarget) > 0.002f || abs(lightShown - lightTarget) > 0.01f) return true
-        return weatherOn && s.sky.known && (s.sky.weather == EnergyState.Weather.RAIN || s.sky.weather == EnergyState.Weather.SNOW)
+        return weatherOn && s.sky.known && (s.sky.weather == EnergyState.Weather.RAIN || s.sky.weather == EnergyState.Weather.SNOW || s.sky.weather == EnergyState.Weather.STORM)
     }
 
     private fun updateAnimation() {
-        val run = canAnimate() && wantsFrames()
-        if (!canAnimate() && state != null) settleQuietly()
-        if (run == (animator != null)) return
+        val run = mayAnimate() && wantsFrames()
+        if (!mayAnimate() && state != null) settleQuietly()
+        if (run == running) return
+        running = run
+        frameHandler.removeCallbacks(ownFrame)
         if (run) {
             lastFrameMs = 0L
-            animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 1_000
-                repeatCount = ValueAnimator.INFINITE
-                interpolator = null
-                addUpdateListener { tick(it) }
-                start()
-            }
-        } else stopAnimation()
+            frameHandler.postDelayed(ownFrame, minOf(ownIntervalMs(), 1_000L))
+        }
     }
 
     private fun settleQuietly() {
@@ -966,21 +1031,42 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         wires.forEach { w -> w.level = if (w.targetActive) 1f else 0f; w.wave = if (w.wantWave) 1f else 0f }
     }
 
-    private fun tick(animation: ValueAnimator) {
-        if (animator !== animation) return
-        ticks++
-        val now = uptime()
+    /** Свой кадр: если окно давно не рисовалось (или частота выбрана вручную). */
+    private val ownFrame = object : Runnable {
+        override fun run() {
+            if (!running) return
+            ticks++
+            val own = ownIntervalMs()
+            if (own == Long.MAX_VALUE) { updateAnimation(); return }
+            if (uptime() - lastDrawMs >= own - 2) frame()
+            if (running) frameHandler.postDelayed(this, own)
+        }
+    }
+
+    /** Окно всё равно рисует кадр (видео, другая плитка): плитка двигается вместе с ним, не чаще своего предела. */
+    private fun onWindowFrame() {
+        if (!running) return
         val limit = frameLimit()
-        if (limit <= 0) { updateAnimation(); return }
-        if (lastFrameMs == 0L) { lastFrameMs = now; lastDrawMs = 0L }
-        // Перерисовка не чаще предела: при 15 и 30 кадрах/с лишние кадры экрана пропускаются.
-        if (now - lastDrawMs < 1_000L / limit - 2) return
+        if (limit <= 0) return
+        if (uptime() - lastDrawMs >= 1_000L / limit - 2) frame()
+    }
+
+    private fun frame() {
+        val now = uptime()
+        if (lastFrameMs == 0L) lastFrameMs = now
         val dt = ((now - lastFrameMs).coerceIn(0L, 200L)) / 1000f
         lastFrameMs = now
         lastDrawMs = now
+        // Заливка АКБ, свет в окне и появление потока — на эти доли секунды обновляется и неподвижный слой.
+        var lit = 0f
+        for (i in wires.indices) lit += wires[i].level + wires[i].wave
+        val settling = abs(socShown - socTarget) > 0.002f || abs(lightShown - lightTarget) > 0.01f
         advance(dt)
+        var litNow = 0f
+        for (i in wires.indices) litNow += wires[i].level + wires[i].wave
         frames++
-        invalidate()
+        moving.invalidate()
+        if (settling || abs(litNow - lit) > 0.0005f) still.invalidate()
         if (!wantsFrames()) updateAnimation()
     }
 
@@ -1008,11 +1094,8 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
     }
 
     private fun stopAnimation() {
-        animator?.let {
-            animator = null
-            it.removeAllUpdateListeners()
-            it.cancel()
-        }
+        running = false
+        frameHandler.removeCallbacks(ownFrame)
     }
 
     override fun setHiddenBySource(hidden: Boolean) { hiddenBySource = hidden; updateAnimation() }
@@ -1032,11 +1115,13 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         PanelMotion.add(this)
+        viewTreeObserver.addOnPreDrawListener(windowFrame)
         updateAnimation()
     }
 
     override fun onDetachedFromWindow() {
         PanelMotion.remove(this)
+        viewTreeObserver.removeOnPreDrawListener(windowFrame)
         stopAnimation()
         super.onDetachedFromWindow()
     }
@@ -1046,7 +1131,8 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         append("Энергоцентр. ").append(s.grid.status.title.lowercase().replaceFirstChar { it.uppercase() })
         if (s.grid.reason.isNotBlank()) append(": ").append(s.grid.reason)
         append(". ")
-        if (s.hint.isNotBlank()) append(s.hint).append(". ")
+        // Фраза не повторяет причину, уже названную в статусе.
+        if (s.hint.isNotBlank() && (s.grid.reason.isBlank() || !s.hint.contains(s.grid.reason))) append(s.hint).append(". ")
         append("Солнце ").append(power(s.pv.power)).append(", сеть ").append(power(s.grid.power, signed = true))
         append(", дом ").append(power(s.house.power))
         append(", батарея ").append(s.battery.soc.takeIf { it.shown }?.value?.let { EnergyText.percent(it) } ?: "заряд неизвестен")
@@ -1056,6 +1142,9 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
 
     companion object {
         const val MIN_TEXT_DP = 11f
+        /** «Авто»: свой кадр, если окно не рисовалось столько мс (10 кадров/с); при разговоре и в облегчённом режиме — реже. */
+        const val AUTO_OWN_MS = 100L
+        const val AUTO_BUSY_MS = 150L
         val BG_TOP = Color.rgb(13, 26, 44)
         val BG_MID = Color.rgb(9, 18, 32)
         val BG_BOTTOM = Color.rgb(6, 12, 22)
