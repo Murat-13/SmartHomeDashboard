@@ -68,6 +68,8 @@ class BackupRulesTest {
             // Проверочные записи разговора и видео (аудит 25.11.2026, SEC-03).
             for (dir in listOf("talk_debug/", "video_debug/", "tablet_debug/")) assertTrue("$dir — не в копию", ("external" to dir) in excludes)
             assertTrue("Индекс роликов — про файлы этого планшета", ("database" to "recording_index.db") in excludes)
+            assertTrue("История «Энергоцентра» — этого планшета", ("database" to "energy_center.db") in excludes)
+            assertFalse("Номер установки для автоматики «Энергоцентра» на другой планшет не переносится", rulesPermit(root, "energy_center_device.xml"))
             assertTrue("Снимки посетителей — не в облако", ("file" to "doorbell_rings/") in excludes)
             assertTrue("Снимки журнала открытий — не в облако", ("file" to "gate_log/") in excludes)
             assertTrue("Голос владельца — не в облако", ("file" to "doorbell_phrases/") in excludes)

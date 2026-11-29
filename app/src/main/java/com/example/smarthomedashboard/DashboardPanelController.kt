@@ -429,7 +429,10 @@ internal class DashboardPanelController(
         // Состояния удалённых плиток «Электропитание Modern» не накапливаются.
         viewModel.retainPowerTrackers(tileManager.getAllTiles().filter { it.type == PowerModernConfig.TYPE }.mapTo(HashSet()) { it.id })
         viewModel.retainInverterTrackers(tileManager.getAllTiles().filter { it.type == InverterModernConfig.TYPE }.mapTo(HashSet()) { it.id })
-        viewModel.energy.retain(tileManager.getAllTiles().filter { it.type == EnergyConfig.TYPE }.mapTo(HashSet()) { energyConfigs.of(it).systemId })
+        // «Энергоцентр»: запись истории, оповещения и автоматика идут по настройкам плиток, на какой бы странице они ни были.
+        viewModel.energy.attach(activity.applicationContext)
+        viewModel.energy.setConfigs(tileManager.getAllTiles().filter { it.type == EnergyConfig.TYPE }.map { energyConfigs.of(it) })
+        viewModel.energy.onChanged = ::energyChanged
 
         // Сенсоры
         tilesOnScreen("grid", page, part).forEach { tile ->
@@ -1310,14 +1313,127 @@ internal class DashboardPanelController(
             location[0] + view.width.toFloat(), location[1] + view.height.toFloat())
     }
 
-    /** «Энергоцентр»: состояние считает [EnergyHub] (одна память на энергосистему), плитка только показывает. */
+    /** «Энергоцентр»: состояние считает [EnergyHub] (одна память на энергосистему), плитка и раскрытая карточка только показывают. */
     private fun renderEnergy(tile: TileEntity, view: FrameLayout?) {
         val config = energyConfigs.of(tile)
         val inputs = EnergyInputs.from(viewModel.uiState.value.haSession, viewModel.devices)
-        val card = view?.findViewWithTag<EnergyCenterCard>("ec_compact")
-        if (card != null) {
+        val card = (view ?: viewForTile(tile.id) as? FrameLayout)?.findViewWithTag<EnergyCenterCard>("ec_compact")
+        if (card != null && view != null) {
             card.refresh = { tileManager.getAllTiles().find { it.id == tile.id }?.let { renderModern(it, viewForTile(it.id) as? FrameLayout, true) } }
             card.bind(config) { viewModel.energy.state(config, inputs) }
+        }
+        if (modernExpansion.isOpen && modernExpansion.tileId == tile.id) (modernExpansion.card as? EnergyExpandedCard)?.let { expanded ->
+            // В демонстрации раскрытая карточка показывает тот же выдуманный сценарий, что и плитка; данные дома не читаются.
+            val state = if (config.demo.enabled) card?.flow?.boundState ?: return@let else viewModel.energy.state(config, inputs)
+            expanded.bind(tile.title, config, state, viewModel.energy)
+        }
+    }
+
+    /** У энергосистемы что-то изменилось помимо показаний (команда, прогноз, событие): обновить открытую карточку. */
+    private fun energyChanged(systemId: String) {
+        val id = modernExpansion.tileId ?: return
+        if (!modernExpansion.isOpen) return
+        val tile = tileManager.getAllTiles().find { it.id == id && it.type == EnergyConfig.TYPE } ?: return
+        if (energyConfigs.of(tile).systemId != systemId) return
+        renderEnergy(tile, null)
+        (modernExpansion.card as? EnergyExpandedCard)?.refresh()
+    }
+
+    private fun expandEnergy(tile: TileEntity, source: View) {
+        val target = expandedTarget(tile) ?: return
+        val card = EnergyExpandedCard(activity)
+        card.onTouch = modernExpansion::touch
+        card.onClose = ::collapseModernBattery
+        card.onTab = { viewModel.energyTabs[tile.id] = it }
+        card.onCommand = { control, value -> confirmEnergyCommand(tile.id, control, value) }
+        card.onStopAutomation = { stopEnergyAutomation(tile.id) }
+        card.onResetLearning = {
+            askEnergy("Сбросить обучение ёмкости АКБ?", "Оценка ёмкости по наблюдениям начнётся заново. Паспортная ёмкость и история не изменятся.", "Сбросить", pin = true) {
+                currentEnergy(tile.id)?.let { viewModel.energy.resetLearning(it.second.systemId) }
+            }
+        }
+        card.onClearHistory = {
+            askEnergy("Удалить историю энергосистемы?", "Графики, энергия за дни, журнал событий и обученная ёмкость будут удалены с этого планшета. " +
+                "Записи камер и история Home Assistant не затрагиваются. Вернуть удалённое нельзя.", "Удалить", pin = true) {
+                currentEnergy(tile.id)?.let { viewModel.energy.clearHistory(it.second.systemId) { energyChanged(it.second.systemId) } }
+            }
+        }
+        card.onExport = { from, to -> exportEnergy(tile.id, from, to) }
+        viewModel.energyTabs[tile.id]?.let { card.select(it, notify = false) }
+        modernExpansion.expand(tile.id, source, card, target)
+        renderEnergy(tile, viewForTile(tile.id) as? FrameLayout)
+    }
+
+    private fun currentEnergy(tileId: String): Pair<TileEntity, EnergyConfig>? =
+        tileManager.getAllTiles().find { it.id == tileId && it.type == EnergyConfig.TYPE }?.let { it to energyConfigs.of(it) }
+
+    /** Подтверждение действия «Энергоцентра»; с [pin] — ещё и PIN (если он включён). Забытый диалог закрывается сам. */
+    private fun askEnergy(title: String, message: String, action: String, pin: Boolean, run: () -> Unit) {
+        modernExpansion.touch()
+        closePriorityDialog()
+        priorityDialog = ModernUi.dangerDialog(activity, title, message, action) {
+            if (!pin || host.adminAction(run)) run()
+        }.apply {
+            setOnDismissListener { if (priorityDialog === this) { priorityDialog = null; handler.removeCallbacks(priorityDialogTimeout) } }
+            show()
+        }
+        handler.postDelayed(priorityDialogTimeout, PRIORITY_DIALOG_MS)
+    }
+
+    /**
+     * Команда из раскрытой карточки: проверка → подтверждение и PIN по защите функции → повторная проверка → одна
+     * отправка в HA. «Выполнено» карточка покажет только когда HA вернёт нужное значение.
+     */
+    private fun confirmEnergyCommand(tileId: String, control: EnergyControlConfig, value: String) {
+        val (_, config) = currentEnergy(tileId) ?: return
+        val commands = viewModel.energy.commands ?: return
+        modernExpansion.touch()
+        commands.blocked(config, control, value)?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show(); return }
+        fun send() {
+            // Только из открытой карточки этой плитки и по свежим настройкам: пока шёл диалог, всё могло измениться.
+            if (!modernExpansion.isOpen || modernExpansion.tileId != tileId) return
+            val (_, fresh) = currentEnergy(tileId) ?: return
+            val known = fresh.controls.firstOrNull { it.id == control.id } ?: control.takeIf { it.kind == EnergyControlConfig.Kind.HA_AUTOMATION } ?: return
+            commands.execute(fresh, known, value, "вручную с панели")?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() }
+            energyChanged(fresh.systemId)
+        }
+        val from = commands.label(control, commands.current(control))
+        val to = commands.label(control, value)
+        val text = "Сейчас: $from.\nБудет: $to.\n\nКоманда уйдёт в Home Assistant (${control.entityId}). Оборудование может переключить питание дома."
+        when (control.policy) {
+            EnergyPolicy.FREE -> send()
+            EnergyPolicy.CONFIRM -> askEnergy("${control.label}?", text, "Отправить", pin = false, run = ::send)
+            EnergyPolicy.PIN -> askEnergy("${control.label}?", text, "Отправить", pin = true, run = ::send)
+            EnergyPolicy.FORBIDDEN -> Toast.makeText(activity, "Эта команда запрещена в настройках плитки", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** «Остановить автоматику»: режим — «Наблюдение». Без PIN: это переход в более безопасное состояние. Команд в дом нет. */
+    private fun stopEnergyAutomation(tileId: String) {
+        val (tile, config) = currentEnergy(tileId) ?: return
+        if (config.readOnly || config.smart.mode != EnergyConfig.SmartMode.AUTO) return
+        val stopped = config.copy(smart = config.smart.copy(mode = EnergyConfig.SmartMode.OBSERVE))
+        tileManager.updateTile(tile.copy(config = stopped.writeTo(tile.config)))
+        viewModel.energy.setConfigs(tileManager.getAllTiles().filter { it.type == EnergyConfig.TYPE }.map { energyConfigs.of(it) })
+        viewModel.energy.note(config.systemId, "Автоматика остановлена с панели", "режим «Наблюдение»")
+        Toast.makeText(activity, "Автоматика остановлена: панель только наблюдает", Toast.LENGTH_LONG).show()
+        tileManager.getAllTiles().find { it.id == tileId }?.let { renderEnergy(it, viewForTile(it.id) as? FrameLayout) }
+    }
+
+    /** CSV периода — во временный файл приложения и в «Поделиться» (как ролик архива): наружу уходит только эта копия. */
+    private fun exportEnergy(tileId: String, from: Long, to: Long) {
+        val (_, config) = currentEnergy(tileId) ?: return
+        if (config.demo.enabled) { Toast.makeText(activity, "В демонстрации сохранять нечего", Toast.LENGTH_SHORT).show(); return }
+        val name = "energy_" + java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date(to)) + ".csv"
+        val file = java.io.File(java.io.File(activity.cacheDir, "archive_share"), name)
+        viewModel.energy.exportCsv(config.systemId, from, to, file) { rows ->
+            if (rows == null || rows == 0) { Toast.makeText(activity, if (rows == null) "Не удалось сохранить CSV" else "За этот период данных нет", Toast.LENGTH_LONG).show(); return@exportCsv }
+            modernExpansion.touch()
+            try {
+                val uri = androidx.core.content.FileProvider.getUriForFile(activity, "${activity.packageName}.files", file)
+                activity.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/csv")
+                    .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), "Сохранить CSV ($rows строк)"))
+            } catch (_: Exception) { Toast.makeText(activity, "Некуда отправить файл", Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -1541,6 +1657,11 @@ internal class DashboardPanelController(
                 val width = minOf((screenW * 0.9f).toInt(), 1600)
                 width to minOf((screenH * 0.9f).toInt(), (width * 0.64f).toInt()).coerceAtLeast(screenH / 2)
             }
+            EnergyConfig.TYPE -> {
+                val width = minOf((screenW * 0.95f).toInt(), 2000)
+                width to (if (screenW < screenH) (screenH * 0.92f).toInt()
+                    else minOf((screenH * 0.93f).toInt(), (width * 0.62f).toInt()).coerceAtLeast((screenH * 0.7f).toInt()))
+            }
             PowerModernConfig.TYPE -> {
                 val width = minOf((screenW * 0.9f).toInt(), 1700)
                 width to minOf((screenH * 0.9f).toInt(), (width * 0.68f).toInt()).coerceAtLeast(screenH / 2)
@@ -1572,8 +1693,10 @@ internal class DashboardPanelController(
             collapseChildButtons()
             modernGroup.close()
         }
-        // «Энергоцентр»: раскрытие — этап 3 (docs/energy-center.md); пока касание ничего не делает.
-        if (tile.type == EnergyConfig.TYPE) return
+        if (tile.type == EnergyConfig.TYPE) {
+            expandEnergy(tile, source)
+            return
+        }
         if (tile.type == HomeClimateConfig.TYPE) {
             // Та же механика: рост из плитки к центру, blur панели, автосворачивание, закрытие тапом.
             val target = expandedTarget(tile) ?: return

@@ -1,0 +1,528 @@
+package com.example.smarthomedashboard
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import org.json.JSONObject
+import java.io.File
+import java.util.Calendar
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+
+/**
+ * Владелец «Энергоцентра» в панели (docs/energy-center.md): одна память, запись истории, оповещения, команды и
+ * автоматика на энергосистему ([EnergyConfig.systemId]) — сколько бы плиток её ни показывало и на какой бы странице
+ * они ни были. Живёт во ViewModel панели (переживает поворот), экранов не держит. Расчёты — в главном потоке
+ * (они лёгкие), база и прогноз — на одном фоновом потоке [io]; видео и звук их не ждут.
+ *
+ * Демонстрация сюда не попадает: плитки в режиме «ДЕМО» не дают системе ни записи, ни оповещений, ни команд.
+ */
+internal class EnergyHub {
+    class Plant(val id: String) {
+        val memory = EnergyMemory()
+        var config = EnergyConfig()
+        val recorder = EnergyRecorder()
+        var estimator: EnergyBatteryEstimator? = null
+        val alerts = EnergyAlertEngine()
+        val automation = EnergyAutomation()
+        var state: EnergyState? = null
+        var telemetry: EnergyTelemetry? = null
+        var nightForecast: EnergyForecast.Result? = null
+        var dayForecast: EnergyForecast.Result? = null
+        var advice: List<String> = emptyList()
+        /** Разброс напряжений ячеек, мВ (наибольший по блокам); null — данных нет. */
+        var cellDeltaMv: Double? = null
+        internal var loadedFor: String? = null
+        internal var processedAt = 0L
+        internal var flushedAt = 0L
+        internal var maintainedAt = 0L
+        internal var forecastAt = 0L
+        internal var estimatorSaved = -1
+        internal var backfilled = false
+        internal var outageEpisode = ""
+    }
+
+    private val systems = LinkedHashMap<String, Plant>()
+    private val entityIndex = HashMap<String, MutableSet<String>>()
+    private val main = Handler(Looper.getMainLooper())
+    private var app: Context? = null
+    /** Этот планшет ([deviceId]); null — панель ещё не подключила хранилище. */
+    var device: String? = null
+        private set
+    private var store: EnergyStore? = null
+    /** Фоновый поток базы и прогноза (в тестах — подмена на прямой вызов). */
+    internal var io: Executor = sharedIo
+    internal var clock: () -> Long = { SystemClock.elapsedRealtime() }
+    internal var wallClock: () -> Long = { System.currentTimeMillis() }
+
+    /** Ключ сервера HA ([PowerHistoryRecorder.instanceKey]): до него история и журнал не пишутся. */
+    var instance: String? = null
+        private set
+    var inputs: () -> EnergyInputs = { NO_INPUTS }
+    /** Чтение истории HA (только команды чтения): задаёт ViewModel. */
+    var reader: ((String, JSONObject, (Any?) -> Unit) -> Unit)? = null
+    /** Вызов службы HA (уведомление на телефон). */
+    var notify: ((service: String, title: String, message: String) -> Unit)? = null
+    /** Команды; создаёт ViewModel (ей принадлежит соединение). */
+    var commands: EnergyCommands? = null
+        set(value) {
+            field = value
+            value?.onChange = { systemId, control, status -> commandChanged(systemId, control, status) }
+        }
+    /** Что-то изменилось у системы помимо показаний (команда, прогноз, обучение): раскрытая карточка перерисовывается. */
+    var onChanged: ((systemId: String) -> Unit)? = null
+
+    private var lastConfigs: List<EnergyConfig>? = null
+    private val dirty = LinkedHashSet<String>()
+    private val runDirty = Runnable { dirty.toList().also { dirty.clear() }.forEach { id -> systems[id]?.let(::process) } }
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            if (systems.isEmpty()) return
+            systems.values.forEach(::process)
+            main.postDelayed(this, HEARTBEAT_MS)
+        }
+    }
+
+    fun attach(context: Context) {
+        if (app != null) return
+        app = context.applicationContext
+        device = deviceId(context)
+    }
+
+    private fun db(): EnergyStore? = store ?: app?.let { EnergyStore(it).also { s -> store = s } }
+    private fun key(system: Plant): String? = instance?.let { EnergyStore.system(it, system.id) }
+
+    fun memory(systemId: String): EnergyMemory = system(systemId).memory
+    fun system(systemId: String): Plant = systems.getOrPut(systemId) { Plant(systemId) }
+    fun find(systemId: String): Plant? = systems[systemId]
+
+    /**
+     * Настройки живых (не демонстрационных) плиток. У одной энергосистемы — настройки первой её плитки: вторая плитка
+     * той же системы только показывает, запись, оповещения и команды не дублируются.
+     */
+    fun setConfigs(configs: List<EnergyConfig>) {
+        if (configs == lastConfigs) return
+        lastConfigs = configs
+        val live = LinkedHashMap<String, EnergyConfig>()
+        configs.filter { !it.demo.enabled }.forEach { live.putIfAbsent(it.systemId, it) }
+        systems.keys.retainAll(live.keys)
+        entityIndex.clear()
+        live.forEach { (id, config) ->
+            val system = system(id)
+            val capacityChanged = system.config.capacityKwh != config.capacityKwh || system.config.battery != config.battery ||
+                system.config.batteries.size != config.batteries.size
+            system.config = config
+            if (system.estimator == null || capacityChanged) { system.estimator = null; system.loadedFor = null }
+            system.automation.forget(config.rules.mapTo(HashSet()) { it.id })
+            config.entityIds.forEach { entity -> entityIndex.getOrPut(entity) { HashSet() }.add(id) }
+        }
+        main.removeCallbacks(heartbeat)
+        if (systems.isNotEmpty()) main.postDelayed(heartbeat, HEARTBEAT_MS)
+        systems.values.forEach(::schedule)
+    }
+
+    fun setInstance(key: String) {
+        if (instance == key) return
+        // Другой сервер HA: память систем начинается заново, истории не смешиваются.
+        if (instance != null) systems.values.forEach { it.memory.sources.clear(); it.alerts.reset(); it.estimator = null; it.backfilled = false }
+        instance = key
+        currentInstance = key
+        systems.values.forEach { it.loadedFor = null; schedule(it) }
+    }
+
+    fun onEntity(entityId: String) {
+        commands?.onEntity(entityId)
+        entityIndex[entityId]?.forEach { id -> systems[id]?.let(::schedule) }
+    }
+
+    fun onSnapshot() = systems.values.forEach(::schedule)
+
+    fun onDisconnected() {
+        commands?.disconnected()
+        val wall = wallClock()
+        systems.values.forEach { it.recorder.breakAll(wall); schedule(it) }
+    }
+
+    private fun schedule(system: Plant) {
+        dirty += system.id
+        main.removeCallbacks(runDirty)
+        val wait = (system.processedAt + MIN_PROCESS_MS - clock()).coerceIn(0L, MIN_PROCESS_MS)
+        main.postDelayed(runDirty, wait)
+    }
+
+    /** Состояние для плитки: тот же расчёт и та же память, что у записи и оповещений. */
+    fun state(config: EnergyConfig, source: EnergyInputs = inputs(), now: Long = clock(), wallNow: Long = wallClock()): EnergyState {
+        val system = system(config.systemId)
+        val tele = EnergyTelemetry.read(config, source, system.memory.sources, now)
+        return EnergyModel.compute(config, tele, system.memory, now, wallNow)
+    }
+
+    /** Один проход: показания → состояние → история, оценка АКБ, оповещения, команды и автоматика. */
+    internal fun process(system: Plant) {
+        val now = clock()
+        val wall = wallClock()
+        system.processedAt = now
+        val config = system.config
+        load(system)
+        val source = inputs()
+        val tele = EnergyTelemetry.read(config, source, system.memory.sources, now)
+        val state = EnergyModel.compute(config, tele, system.memory, now, wall)
+        system.telemetry = tele
+        system.state = state
+        system.cellDeltaMv = cellDelta(config, source, tele)
+        system.estimator?.update(state.battery.soc.live, state.battery.power.live, wall)
+        val namespace = key(system)
+        if (namespace != null) {
+            if (state.link == EnergyState.Link.OK) system.recorder.record(EnergyRecorder.values(state), wall) else system.recorder.breakAll(wall)
+            flush(system, namespace, now)
+            maintain(system, namespace, now, wall, state)
+            backfill(system, namespace, wall)
+        }
+        val hour = Calendar.getInstance().apply { timeInMillis = wall }.get(Calendar.HOUR_OF_DAY)
+        system.alerts.evaluate(state, config, system.cellDeltaMv, system.nightForecast?.reserveShort, now, EnergyAlertEngine.quiet(config.alerts, hour))
+            .forEach { fire(system, namespace, it, wall) }
+        system.advice = EnergyForecast.advice(state, config, system.nightForecast, tele.of(EnergyRoles.PV_FORECAST).live)
+        commands?.let { cmd ->
+            cmd.tick()
+            system.automation.due(config, state, instance, now, wall, device = device).forEach { due ->
+                val refused = cmd.execute(config, due.control, due.rule.value, "автоматика: ${due.rule.name}", automated = true)
+                system.automation.fired(due.rule, now)
+                // «Уже установлено» — не ошибка: правило добилось своего раньше.
+                if (refused != null && refused != "Уже установлено") {
+                    journal(namespace, wall, "automation", 1, "Автоматика: «${due.rule.name}» не выполнено", refused)
+                    fire(system, namespace, EnergyAlertEngine.Fired(EnergyEvent.AUTOMATION, "Автоматика: действие не выполнено", "", "${due.rule.name}: $refused",
+                        journal = false, sound = false, voice = false, push = config.alerts.rule(EnergyEvent.AUTOMATION).let { it.enabled && it.push }), wall)
+                }
+            }
+        }
+    }
+
+    /** Разброс ячеек: по списку ячеек каждого блока, иначе по датчикам «минимум / максимум». Блоки не смешиваются. */
+    private fun cellDelta(config: EnergyConfig, source: EnergyInputs, tele: EnergyTelemetry): Double? {
+        val deltas = config.batteries.mapIndexedNotNull { i, battery ->
+            val cells = battery.cells.mapNotNull { EnergyTelemetry.source(EnergyRoles.Kind.VOLTAGE, EnergyConfig.Source(it), source).live }
+            if (cells.size >= 2 && cells.size == battery.cells.size) (cells.max() - cells.min()) * 1_000
+            else {
+                val lo = tele.of(EnergyRoles.bat(i + 1, "cell_min")).live
+                val hi = tele.of(EnergyRoles.bat(i + 1, "cell_max")).live
+                if (lo != null && hi != null) (hi - lo) * 1_000 else null
+            }
+        }
+        return deltas.maxOrNull()
+    }
+
+    // ---- История ----
+
+    /** Первый проход после запуска или смены сервера: обученная ёмкость, энергия за сегодня, незакрытое отключение. */
+    private fun load(system: Plant) {
+        val namespace = key(system)
+        if (system.estimator == null) {
+            system.estimator = EnergyBatteryEstimator(system.config.capacityKwh, system.config.battery)
+            system.memory.estimator = { soc, average, idle -> system.estimator?.estimate(soc, average, idle) }
+        }
+        if (namespace == null || system.loadedFor == namespace) return
+        system.loadedFor = namespace
+        val db = db() ?: return
+        val config = system.config
+        val day = system.recorder.dayOf(wallClock())
+        io.execute {
+            try {
+                val saved = db.get(namespace, KV_ESTIMATOR)
+                val today = db.energy(namespace, day, day).mapValues { it.value.first }
+                val outage = db.openEpisode(namespace, EnergyEvent.GRID_LOST.key)
+                main.post {
+                    if (system.loadedFor != namespace) return@post
+                    system.estimator = EnergyBatteryEstimator.restore(saved, config.capacityKwh, config.battery)
+                    system.estimatorSaved = system.estimator?.windows ?: 0
+                    system.recorder.loadToday(day, today)
+                    // Отключение началось до перезапуска и ещё длится: время начала — из журнала.
+                    if (outage != null) {
+                        system.outageEpisode = outage.episode
+                        if (system.memory.gridTracker.outageSince == null) system.memory.gridTracker.outageSince = outage.ts
+                    }
+                    onChanged?.invoke(system.id)
+                }
+            } catch (e: RuntimeException) { Log.w(TAG, "История «Энергоцентра» не прочитана: ${e.javaClass.simpleName}") }
+        }
+    }
+
+    private fun flush(system: Plant, namespace: String, now: Long, force: Boolean = false) {
+        if (system.recorder.pending == 0 || (!force && now - system.flushedAt < FLUSH_MS)) return
+        system.flushedAt = now
+        val batch = system.recorder.drain()
+        val db = db() ?: return
+        io.execute {
+            try { db.write(namespace, batch.samples, batch.minutes, batch.energy) }
+            catch (e: RuntimeException) { Log.w(TAG, "История «Энергоцентра» не записана: ${e.javaClass.simpleName}") }   // место кончилось или база занята
+        }
+    }
+
+    private fun maintain(system: Plant, namespace: String, now: Long, wall: Long, state: EnergyState) {
+        val estimator = system.estimator
+        val db = db() ?: return
+        if (estimator != null && estimator.windows != system.estimatorSaved) {
+            val first = system.estimatorSaved >= 0
+            system.estimatorSaved = estimator.windows
+            val saved = estimator.save()
+            io.execute { try { db.put(namespace, KV_ESTIMATOR, saved) } catch (_: RuntimeException) {} }
+            if (first) estimator.learnedKwh?.let { journal(namespace, wall, "system", 0, "Ёмкость АКБ уточнена: ${EnergyText.kwh(it)}", "участков обучения: ${estimator.windows}") }
+        }
+        if (now - system.maintainedAt >= MAINTAIN_MS || system.maintainedAt == 0L) {
+            system.maintainedAt = now
+            val keep = system.config.history
+            io.execute {
+                try {
+                    db.rollHours(namespace, wall - 3 * EnergyStore.HOUR_MS, wall - wall % EnergyStore.HOUR_MS)
+                    db.retain(namespace, wall, keep)
+                } catch (_: RuntimeException) {}
+            }
+        }
+        if (now - system.forecastAt >= FORECAST_MS || system.forecastAt == 0L) {
+            system.forecastAt = now
+            forecast(system, namespace, wall, state)
+        }
+    }
+
+    private fun forecast(system: Plant, namespace: String, wall: Long, state: EnergyState) {
+        val db = db() ?: return
+        val config = system.config
+        val soc = state.battery.soc.live ?: return
+        val capacity = system.estimator?.capacityKwh ?: config.capacityKwh
+        val gridAvailable = state.grid.status == EnergyState.GridStatus.PRESENT || state.grid.status == EnergyState.GridStatus.FAULTY
+        val offset = java.util.TimeZone.getDefault().getOffset(wall).toLong()
+        val hour = Calendar.getInstance().apply { timeInMillis = wall }.get(Calendar.HOUR_OF_DAY)
+        io.execute {
+            try {
+                val since = wall - 14 * EnergyStore.DAY_MS
+                val house = db.hourlyProfile(namespace, EnergyRecorder.HOUSE, since, offset)
+                val pv = db.hourlyProfile(namespace, EnergyRecorder.PV, since, offset)
+                // «До утра» считается для отключения сети: сколько продержимся без неё.
+                val night = EnergyForecast.simulate(soc, capacity, config.battery, house, pv, hour, EnergyForecast.hoursToMorning(hour, config.smart.morningHour), false, wall)
+                val day = EnergyForecast.simulate(soc, capacity, config.battery, house, pv, hour, 24, gridAvailable, wall)
+                main.post { system.nightForecast = night; system.dayForecast = day; onChanged?.invoke(system.id) }
+            } catch (_: RuntimeException) {}
+        }
+    }
+
+    /**
+     * Пробел в истории мощности, пока панель не работала, восполняется из истории HA: по одному запросу, отрезками до
+     * шести часов, не дальше суток назад. Свои точки не затираются; восстановленные помечены.
+     */
+    private fun backfill(system: Plant, namespace: String, wall: Long) {
+        if (system.backfilled || system.state?.link != EnergyState.Link.OK) return
+        val read = reader ?: return
+        val db = db() ?: return
+        system.backfilled = true
+        val config = system.config
+        val jobs = listOf(EnergyRecorder.PV to EnergyRoles.PV_POWER, EnergyRecorder.GRID to EnergyRoles.GRID_POWER,
+            EnergyRecorder.HOUSE to EnergyRoles.HOUSE_POWER, EnergyRecorder.BATTERY to EnergyRoles.BAT_POWER, EnergyRecorder.SOC to EnergyRoles.BAT_SOC)
+            .mapNotNull { (series, role) -> config.role(role).sources.firstOrNull()?.takeIf { it.entityId.isNotBlank() && it.attribute.isBlank() }?.let { Triple(series, role, it) } }
+        if (jobs.isEmpty()) return
+        val source = inputs()
+        io.execute {
+            val queue = ArrayDeque<() -> Unit>()
+            fun next() = main.post { queue.removeFirstOrNull()?.invoke() }
+            jobs.forEach { (series, role, entity) ->
+                val last = try { db.lastSample(namespace, series) } catch (_: RuntimeException) { null } ?: return@forEach   // истории ещё нет — восполнять нечего
+                var from = maxOf(last + 1_000L, wall - BACKFILL_MAX_MS)
+                if (wall - from < BACKFILL_MIN_GAP_MS) return@forEach
+                val unit = entity.unit.ifBlank { source.attributes(entity.entityId)?.optString("unit_of_measurement").orEmpty() }
+                val kind = if (role == EnergyRoles.BAT_SOC) EnergyRoles.Kind.PERCENT else EnergyRoles.Kind.POWER
+                while (from < wall) {
+                    val start = from
+                    val end = minOf(wall, start + BACKFILL_CHUNK_MS)
+                    queue += {
+                        if (instance?.let { EnergyStore.system(it, system.id) } != namespace) queue.clear()
+                        else read("history/history_during_period", JSONObject().put("start_time", iso(start)).put("end_time", iso(end))
+                            .put("entity_ids", org.json.JSONArray().put(entity.entityId)).put("minimal_response", true).put("no_attributes", true)
+                            .put("significant_changes_only", false)) { result ->
+                            val states = (result as? JSONObject)?.optJSONArray(entity.entityId)
+                            if (states != null) io.execute { try { restore(db, namespace, series, kind, unit, entity.invert, states, start, end) } catch (_: RuntimeException) {} }
+                            main.postDelayed({ next() }, BACKFILL_PAUSE_MS)
+                        }
+                    }
+                    from = end
+                }
+            }
+            next()
+        }
+    }
+
+    private fun restore(db: EnergyStore, namespace: String, series: String, kind: EnergyRoles.Kind, unit: String, invert: Boolean,
+                        states: org.json.JSONArray, start: Long, end: Long) {
+        // В истории HA значение действует до следующей записи; «unavailable» рвёт ряд.
+        val recorder = EnergyRecorder(maxHoldMs = BACKFILL_CHUNK_MS)
+        for (i in 0 until states.length()) {
+            val item = states.optJSONObject(i) ?: continue
+            val seconds = if (item.has("lc")) item.optDouble("lc") else item.optDouble("lu")
+            if (!seconds.isFinite()) continue
+            val ts = (seconds * 1000).toLong().coerceIn(start, end)
+            val value = EnergyTelemetry.parse(kind, item.optString("s"), unit, invert).live
+            recorder.record(mapOf(series to value), ts, only = series)
+        }
+        recorder.tick(end)
+        recorder.flushOpenMinutes()
+        val batch = recorder.drain()
+        db.write(namespace, batch.samples.map { it.copy(restored = true) }, batch.minutes, batch.energy)
+    }
+
+    private fun iso(ms: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+        .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(ms))
+
+    // ---- Оповещения и журнал ----
+
+    private fun fire(system: Plant, namespace: String?, fired: EnergyAlertEngine.Fired, wall: Long) {
+        if (fired.journal) {
+            val severity = if (fired.recovery) 0 else if (fired.event.critical) 2 else 1
+            if (fired.event == EnergyEvent.GRID_LOST && !fired.recovery) {
+                // Начало отключения — эпизод: возврат сети закроет его и даст длительность.
+                val since = system.memory.gridTracker.outageSince
+                if (system.outageEpisode.isEmpty()) {
+                    system.outageEpisode = "grid:${since ?: wall}"
+                    journal(namespace, since ?: wall, fired.event.key, severity, if (fired.startup && since == null) "Сети нет (начало неизвестно)" else fired.title,
+                        fired.detail, system.outageEpisode)
+                }
+            } else if (fired.event == EnergyEvent.GRID_LOST) {
+                val episode = system.outageEpisode
+                system.outageEpisode = ""
+                journal(namespace, wall, EnergyEvent.GRID_BACK.key, 0, fired.title, "")
+                if (namespace != null && episode.isNotEmpty()) db()?.let { db -> io.execute { try { db.closeEpisode(namespace, episode, wall) } catch (_: RuntimeException) {} } }
+            } else journal(namespace, wall, fired.event.key, severity, if (fired.startup) "${fired.title} (уже было при запуске)" else fired.title, fired.detail)
+        }
+        if ((fired.sound || fired.voice) && fired.phrase.isNotBlank() || fired.sound) {
+            PanelAlerts.energy(if (fired.voice) fired.phrase.takeIf { it.isNotBlank() } else null, EnergyAlertEngine.shared(fired.event), fired.sound,
+                night = system.config.alerts.rule(fired.event).night)
+        }
+        if (fired.push) system.config.alerts.pushService.takeIf { it.startsWith("notify.") }?.let { service ->
+            notify?.invoke(service.removePrefix("notify."), "Энергоцентр: ${fired.title}", fired.detail.ifBlank { fired.phrase }.ifBlank { fired.title })
+        }
+        onChanged?.invoke(system.id)
+    }
+
+    private fun journal(namespace: String?, ts: Long, type: String, severity: Int, title: String, detail: String, episode: String = "") {
+        namespace ?: return
+        val db = db() ?: return
+        io.execute { try { db.addEvent(namespace, ts, type, severity, title, detail, episode) } catch (_: RuntimeException) {} }
+    }
+
+    private fun commandChanged(systemId: String, control: EnergyControlConfig, status: EnergyCommands.Status) {
+        val system = systems[systemId]
+        if (system != null && status.phase != EnergyCommands.Phase.SENDING && status.phase != EnergyCommands.Phase.WAITING) {
+            val value = commands?.label(control, status.target) ?: status.target
+            val severity = if (status.phase == EnergyCommands.Phase.DONE) 0 else 1
+            journal(key(system), wallClock(), "command", severity, "${control.label}: $value — ${status.phase.title.lowercase()}",
+                listOf(status.initiator, status.reason).filter { it.isNotBlank() }.joinToString("; "))
+        }
+        onChanged?.invoke(systemId)
+    }
+
+    /** Запись в журнал от экрана (смена режима автоматики, остановка автоматики). */
+    fun note(systemId: String, title: String, detail: String = "", severity: Int = 0) {
+        val system = systems[systemId] ?: return
+        journal(key(system), wallClock(), "system", severity, title, detail)
+    }
+
+    // ---- Запросы экранов (ответ — в главном потоке) ----
+
+    fun series(systemId: String, series: String, from: Long, to: Long, maxPoints: Int, done: (List<EnergyStore.Point>) -> Unit) =
+        query(systemId, emptyList(), done) { db, namespace -> db.series(namespace, series, from, to, maxPoints) }
+
+    fun events(systemId: String, minSeverity: Int, before: Long, limit: Int, done: (List<EnergyStore.Event>) -> Unit) =
+        query(systemId, emptyList(), done) { db, namespace -> db.events(namespace, minSeverity, before, limit) }
+
+    fun energy(systemId: String, fromDay: Long, toDay: Long, done: (Map<String, Pair<Double, Long>>) -> Unit) =
+        query(systemId, emptyMap(), done) { db, namespace -> db.energy(namespace, fromDay, toDay) }
+
+    fun earliest(systemId: String, done: (Long?) -> Unit) = query(systemId, null, done) { db, namespace -> db.earliest(namespace) }
+
+    /** CSV периода в файл [file]; ответ — число строк или null при ошибке. */
+    fun exportCsv(systemId: String, from: Long, to: Long, file: File, done: (Int?) -> Unit) = query(systemId, null, done) { db, namespace ->
+        file.parentFile?.mkdirs()
+        file.bufferedWriter(Charsets.UTF_8).use { out ->
+            out.write("﻿")
+            db.exportCsv(namespace, from, to, out) { series -> EnergyRecorder.SERIES.firstOrNull { it.key == series }?.let { it.title to it.unit } ?: (series to "") }
+        }
+    }
+
+    private fun <T> query(systemId: String, empty: T, done: (T) -> Unit, work: (EnergyStore, String) -> T) {
+        val system = systems[systemId]
+        val namespace = system?.let(::key)
+        val db = db()
+        if (system == null || namespace == null || db == null) { done(empty); return }
+        // Недописанное — сначала в базу: график и итоги видят последние минуты.
+        flush(system, namespace, clock(), force = true)
+        io.execute {
+            val result = try { work(db, namespace) } catch (e: RuntimeException) { Log.w(TAG, "Запрос истории: ${e.javaClass.simpleName}"); empty }
+            main.post { done(result) }
+        }
+    }
+
+    /** Удалить всю историю системы (по явной команде владельца под PIN). */
+    fun clearHistory(systemId: String, done: () -> Unit) {
+        val system = systems[systemId] ?: return done()
+        val namespace = key(system) ?: return done()
+        val db = db() ?: return done()
+        system.recorder.drain()
+        system.estimator?.reset()
+        system.estimatorSaved = 0
+        io.execute { try { db.clear(namespace) } catch (_: RuntimeException) {}; main.post { system.loadedFor = null; done() } }
+    }
+
+    fun resetLearning(systemId: String) {
+        val system = systems[systemId] ?: return
+        system.estimator?.reset()
+        note(systemId, "Обучение ёмкости АКБ сброшено")
+        onChanged?.invoke(systemId)
+    }
+
+    /** Энергия за сегодня, кВт·ч, по ключам [EnergyRecorder.ENERGY]; пусто — истории ещё нет. */
+    fun today(systemId: String): Map<String, Double> = systems[systemId]?.let { s -> EnergyRecorder.ENERGY.keys.mapNotNull { k -> s.recorder.today(k)?.let { k to it } }.toMap() }.orEmpty()
+
+    /** Панель закрывается: недописанное — в базу. */
+    fun release() {
+        main.removeCallbacks(heartbeat)
+        main.removeCallbacks(runDirty)
+        val now = clock()
+        systems.values.forEach { system -> key(system)?.let { flush(system, it, now, force = true) } }
+    }
+
+    /** Память удалённых энергосистем не копится (плитки в демонстрации память панели не занимают). */
+    fun retain(systemIds: Set<String>) { systems.keys.retainAll(systemIds) }
+
+    companion object {
+        private const val TAG = "EnergyCenter"
+        /** Ключ сервера HA текущего подключения панели — редактору, чтобы запомнить, для какого сервера разрешена автоматика. */
+        @Volatile var currentInstance: String? = null
+            private set
+
+        /**
+         * Случайный номер этой установки приложения — только чтобы отличить «свой» планшет от копии его настроек на другом.
+         * Хранится отдельно (`energy_center_device`), в копии и на другой планшет не переносится, никуда не отправляется.
+         */
+        fun deviceId(context: Context): String {
+            val prefs = context.applicationContext.getSharedPreferences("energy_center_device", Context.MODE_PRIVATE)
+            prefs.getString("id", null)?.takeIf { it.isNotBlank() }?.let { return it }
+            return java.util.UUID.randomUUID().toString().also { prefs.edit().putString("id", it).apply() }
+        }
+        const val MIN_PROCESS_MS = 1_000L
+        const val HEARTBEAT_MS = 10_000L
+        const val FLUSH_MS = 30_000L
+        const val MAINTAIN_MS = 10 * 60_000L
+        const val FORECAST_MS = 30 * 60_000L
+        const val BACKFILL_MAX_MS = 24 * 3_600_000L
+        const val BACKFILL_CHUNK_MS = 6 * 3_600_000L
+        const val BACKFILL_MIN_GAP_MS = 5 * 60_000L
+        const val BACKFILL_PAUSE_MS = 2_000L
+        const val KV_ESTIMATOR = "battery_estimator"
+        private val sharedIo: Executor by lazy { Executors.newSingleThreadExecutor { Thread(it, "energy-center-io").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } } }
+        private val NO_INPUTS = object : EnergyInputs {
+            override val connected = false
+            override val synced = false
+            override fun state(id: String): String? = null
+            override fun attributes(id: String): JSONObject? = null
+            override fun stale(id: String) = false
+        }
+    }
+}

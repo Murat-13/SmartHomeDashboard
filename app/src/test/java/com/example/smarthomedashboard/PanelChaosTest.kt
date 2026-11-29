@@ -290,7 +290,7 @@ class PanelChaosTest(private val shard: Int) {
 /** Плитки всех типов: исходные настройки — как создают редакторы, затем случайная порча полей и значений. */
 internal object ChaosTiles {
     private val types = listOf("button", "group", "sensor", "battery", "weather", "clock", BatteryModernConfig.TYPE,
-        PowerModernConfig.TYPE, InverterModernConfig.TYPE, HomeClimateConfig.TYPE, DoorbellConfig.TYPE, GateTileConfig.TYPE, "unknown_type")
+        PowerModernConfig.TYPE, InverterModernConfig.TYPE, HomeClimateConfig.TYPE, DoorbellConfig.TYPE, GateTileConfig.TYPE, EnergyConfig.TYPE, "unknown_type")
 
     fun generate(rnd: Random): List<TileEntity> = (0 until rnd.nextInt(1, 9)).map { i ->
         val type = types[rnd.nextInt(types.size)]
@@ -375,6 +375,14 @@ internal object ChaosTiles {
                 person = id("binary_sensor", i + 1, rnd), motion = id("binary_sensor", i + 2, rnd), lock = id("lock", i, rnd),
                 light = id("light", i, rnd), quickReply = id("select", i, rnd), autoLight = rnd.nextBoolean())
                 .writeTo(DoorbellConfig.newTileConfig(size.toString()))
+            // «Энергоцентр»: любая топология, роли с основным и резервным источником, управление, правило, иногда демонстрация.
+            EnergyConfig.TYPE -> EnergyConfig(mpptCount = rnd.nextInt(0, 9), gridPhases = if (rnd.nextBoolean()) 3 else 1,
+                batteries = (0 until rnd.nextInt(1, 4)).map { EnergyConfig.Battery("b$it", "АКБ $it", "LiFePO₄", rnd.nextInt(0, 30).toDouble(), listOf(id("sensor", i, rnd), id("sensor", i + 1, rnd))) },
+                demo = EnergyConfig.Demo(rnd.nextInt(6) == 0, "V${rnd.nextInt(1, 30)}")).let { c ->
+                c.copy(roles = c.catalog().filter { rnd.nextInt(4) > 0 }.associate { it.id to EnergyConfig.Role(it.id, listOf(EnergyConfig.Source(id("sensor", i, rnd)), EnergyConfig.Source(id("sensor", i + 3, rnd)))) },
+                    controls = listOf(EnergyControlConfig("c", EnergyControlConfig.Kind.PRIORITY, "Приоритет", id("select", i, rnd))),
+                    rules = listOf(EnergyRuleConfig("r", "Правило", armed = true, controlId = "c", value = "x")))
+            }.writeTo(EnergyConfig.newTileConfig(size.toString()))
             // Проход может быть не выбран, удалён или испорчен — плитка не должна падать.
             GateTileConfig.TYPE -> GateTileConfig.newTileConfig(size.toString(), listOf("gate_1", "", "missing")[rnd.nextInt(3)])
             else -> size.put("entity_id", id("sensor", i, rnd)).toString()

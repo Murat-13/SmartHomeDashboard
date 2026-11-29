@@ -347,6 +347,9 @@ internal object PanelMotion {
             listeners.toList().forEach { it.motionChanged() }
         }
 
+    /** Сколько схем сейчас слушает затемнение (для проверки, что слушатели не копятся). */
+    internal val count get() = listeners.size
+
     fun add(listener: Listener) { listeners += listener }
     fun remove(listener: Listener) { listeners -= listener }
 }

@@ -38,6 +38,7 @@ class EditorChaosTest {
         InverterModernConfig.TYPE to InverterModernEditorActivity::class.java,
         HomeClimateConfig.TYPE to HomeClimateEditorActivity::class.java,
         GateTileConfig.TYPE to GateTileEditorActivity::class.java,
+        EnergyConfig.TYPE to EnergyCenterEditorActivity::class.java,
     )
 
     @Test fun damagedTilesOpenInEveryEditorAndSurviveRecreation() {

@@ -300,7 +300,9 @@ class EnergyCenterVisualTest {
         assertTrue(card.flow.boundState!!.demo)
         assertEquals(EnergyState.GridStatus.ABSENT, card.flow.boundState!!.grid.status)
         shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
-        assertEquals(0, asked)
+        // Панель зовётся раз в секунду (раскрытая карточка показывает тот же шаг), но данные дома при этом не читаются.
+        assertTrue("обращений: $asked", asked in 2..4)
+        asked = 0
         // Обычный режим: состояние даёт панель, раз в 15 с плитка просит пересчитать подписи со временем.
         card.bind(EnergyConfig()) { state("V02").copy(demo = false) }
         assertFalse(card.flow.boundState!!.demo)

@@ -121,6 +121,8 @@ internal data class EnergyConfig(
         val localExecutor: Boolean = false,
         /** Ключ сервера HA, на котором автоматика была разрешена; другой сервер — снова выключено. */
         val armedInstance: String = "",
+        /** Планшет, на котором автоматику разрешили: копия настроек на другом планшете команды не дублирует. */
+        val armedDevice: String = "",
         val morningHour: Int = 7,
         /** Тариф, руб/кВт·ч: 0 — экономия не считается. */
         val tariffDay: Double = 0.0,
@@ -191,7 +193,7 @@ internal data class EnergyConfig(
         json.put("controls", JSONArray().also { array -> controls.forEach { array.put(it.toJson()) } })
         json.put("rules", JSONArray().also { array -> rules.forEach { array.put(it.toJson()) } })
         json.put("smart", JSONObject().put("mode", smart.mode.key).put("local_executor", smart.localExecutor)
-            .put("armed_instance", smart.armedInstance).put("morning_hour", smart.morningHour)
+            .put("armed_instance", smart.armedInstance).put("armed_device", smart.armedDevice).put("morning_hour", smart.morningHour)
             .put("tariff_day", smart.tariffDay).put("tariff_night", smart.tariffNight)
             .put("night_from", smart.nightFromHour).put("night_to", smart.nightToHour))
         json.put("history", JSONObject().put("raw_days", history.rawDays).put("minute_days", history.minuteDays)
@@ -212,7 +214,7 @@ internal data class EnergyConfig(
      * Настройки после переноса на другой планшет или сервер HA: автоматика и локальный исполнитель выключены,
      * правила сняты с охраны — пока владелец не включит заново (docs/energy-center.md, «Перенос»).
      */
-    fun disarmed(): EnergyConfig = copy(smart = smart.copy(mode = SmartMode.OBSERVE, localExecutor = false, armedInstance = ""),
+    fun disarmed(): EnergyConfig = copy(smart = smart.copy(mode = SmartMode.OBSERVE, localExecutor = false, armedInstance = "", armedDevice = ""),
         rules = rules.map { it.copy(armed = false) })
 
     companion object {
@@ -302,7 +304,8 @@ internal data class EnergyConfig(
                 rules = json.optJSONArray("rules")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(EnergyRuleConfig::fromJson) } }
                     .orEmpty().distinctBy { it.id },
                 smart = Smart(SmartMode.of(smartJson?.optString("mode")), smartJson?.optBoolean("local_executor", false) ?: false,
-                    smartJson?.optString("armed_instance").orEmpty(), (smartJson?.optInt("morning_hour", 7) ?: 7).coerceIn(0, 23),
+                    smartJson?.optString("armed_instance").orEmpty(), smartJson?.optString("armed_device").orEmpty(),
+                    (smartJson?.optInt("morning_hour", 7) ?: 7).coerceIn(0, 23),
                     num(smartJson, "tariff_day", 0.0, 0.0), num(smartJson, "tariff_night", 0.0, 0.0),
                     (smartJson?.optInt("night_from", 23) ?: 23).coerceIn(0, 23), (smartJson?.optInt("night_to", 7) ?: 7).coerceIn(0, 23)),
                 history = Retention((historyJson?.optInt("raw_days", 7) ?: 7).coerceIn(1, 60), (historyJson?.optInt("minute_days", 35) ?: 35).coerceIn(1, 400),
@@ -321,6 +324,28 @@ internal data class EnergyConfig(
             if (!json.has("widget_height")) json.put("widget_height", DEFAULT_HEIGHT)
             if (!json.has(KEY)) json.put(KEY, EnergyConfig().toJson())
             return json.toString()
+        }
+
+        /** Настройки не «на охране»: импорт их не трогает. */
+        private fun armed(config: EnergyConfig) = config.smart.mode != SmartMode.OBSERVE || config.smart.localExecutor || config.rules.any { it.armed }
+
+        /**
+         * Список плиток из файла копии или с другого планшета: у «Энергоцентра» автоматика выключается и правила снимаются с
+         * разрешения — пока владелец не включит заново на этом планшете. Если снимать нечего, текст возвращается как был.
+         */
+        fun disarmTiles(tilesJson: String): String {
+            val array = try { JSONArray(tilesJson) } catch (_: Exception) { return tilesJson }
+            var changed = false
+            for (i in 0 until array.length()) {
+                val tile = array.optJSONObject(i) ?: continue
+                if (tile.optString("type") != TYPE) continue
+                val text = tile.optString("config")
+                val config = from(text)
+                if (config.readOnly || !armed(config)) continue
+                tile.put("config", config.disarmed().writeTo(text))
+                changed = true
+            }
+            return if (changed) array.toString() else tilesJson
         }
 
         fun entityIds(tiles: List<TileEntity>): Set<String> =

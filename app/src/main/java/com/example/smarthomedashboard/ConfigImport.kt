@@ -92,6 +92,8 @@ internal object ConfigImport {
         val tiles = if (json.has("tiles_json")) {
             (json.get("tiles_json") as? String ?: throw JSONException("Неверный тип списка плиток"))
                 .also { validateTiles(it) }
+                // «Энергоцентр»: автоматика из копии или с другого планшета сама не включается (docs/energy-center.md, «Перенос»).
+                .let(EnergyConfig::disarmTiles)
         } else null
         val skipped = json.keys().asSequence().any { it !in ConfigBackup.ALLOWED_KEYS }
 

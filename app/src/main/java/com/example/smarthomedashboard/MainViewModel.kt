@@ -30,8 +30,20 @@ class MainViewModel : ViewModel() {
     internal fun inverterTracker(tileId: String) = inverterTrackers.getOrPut(tileId) { InverterLookTracker() }
     internal fun retainInverterTrackers(tileIds: Set<String>) { inverterTrackers.keys.retainAll(tileIds) }
 
+    /** Открытая вкладка раскрытого «Энергоцентра» по id плитки: переживает поворот и повторное раскрытие. */
+    internal val energyTabs = HashMap<String, EnergyExpandedCard.Tab>()
+
     /** Расчёты плиток «Энергоцентр» (docs/energy-center.md): память энергосистем переживает пересоздание UI. */
-    internal val energy = EnergyHub()
+    internal val energy = EnergyHub().also { hub ->
+        hub.inputs = { EnergyInputs.from(_uiState.value.haSession, devices) }
+        hub.reader = { type, params, result -> webSocket?.read(type, params, result = result) ?: result(null) }
+        hub.notify = { service, title, message -> callService("notify", service, "", EnergyCommands.notifyData(title, message)) }
+        hub.commands = EnergyCommands(
+            send = { domain, service, id, data, result -> callService(domain, service, id, data, result) },
+            inputs = { EnergyInputs.from(_uiState.value.haSession, devices) },
+            foreignPending = { id -> commands.pendingFor(id) != null },
+            generation = { webSocket?.connectionGeneration ?: generation })
+    }
 
     // Открытая Modern-группа остаётся открытой после поворота и изменения размера окна.
     internal var openModernGroup: String? = null
@@ -95,7 +107,7 @@ class MainViewModel : ViewModel() {
                 }.also { identifyHandler.postDelayed(it, delay) }
                 return@read
             }
-            PowerHistoryRecorder.instanceKey(config)?.let(history::setInstance)
+            PowerHistoryRecorder.instanceKey(config)?.let { key -> history.setInstance(key); energy.setInstance(key) }
         }
     }
 
@@ -230,6 +242,7 @@ class MainViewModel : ViewModel() {
                     cancelIdentify()
                     commands.disconnected()
                     powerHistory?.onDisconnected()
+                    energy.onDisconnected()
                     _uiState.update { it.copy(connectionStatus = ConnectionStatus.Disconnected, haSession = HaSession()) }
                 }
             },
@@ -338,12 +351,14 @@ class MainViewModel : ViewModel() {
         devices.applySnapshot(states)
         // Снимок после (пере)подключения — не доказательство, что реле снова на связи: без догоняющих команд групп.
         states.forEach { commands.entityChanged(it.entityId, fromEvent = false) }
+        energy.onSnapshot()
         publishDevices()
     }
 
     fun onEntityStateChanged(eid: String, st: String, attrs: JSONObject? = null) {
         devices.entityChanged(eid, st, attrs)
         commands.entityChanged(eid)
+        energy.onEntity(eid)
         publishDevices()
     }
 
@@ -383,6 +398,7 @@ class MainViewModel : ViewModel() {
         detachUi()
         disconnectWebSocket()
         powerHistory?.takeIf { it.owner === this }?.owner = null
+        energy.release()
         super.onCleared()
     }
 

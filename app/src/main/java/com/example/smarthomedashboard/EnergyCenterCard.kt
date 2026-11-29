@@ -30,7 +30,8 @@ internal class EnergyCenterCard(context: Context) : FrameLayout(context), Modern
         override fun run() {
             if (!attached) return
             val current = config
-            if (current?.demo?.enabled == true) showDemo(current) else refresh?.invoke()
+            // В демонстрации панель тоже зовётся: раскрытая карточка показывает тот же шаг сценария.
+            refresh?.invoke() ?: current?.takeIf { it.demo.enabled }?.let(::showDemo)
             schedule()
         }
     }
@@ -104,24 +105,4 @@ internal class EnergyCenterCard(context: Context) : FrameLayout(context), Modern
             return tile to handle
         }
     }
-}
-
-/**
- * Владелец расчётов «Энергоцентра» в панели: память каждой энергосистемы (выбор источников, выдержки сети, средняя
- * мощность АКБ) — одна на [EnergyConfig.systemId], сколько бы плиток её ни показывало. Только главный поток; живёт во
- * ViewModel панели и не держит экранов.
- */
-internal class EnergyHub {
-    private val memories = HashMap<String, EnergyMemory>()
-
-    fun memory(systemId: String): EnergyMemory = memories.getOrPut(systemId) { EnergyMemory() }
-
-    fun state(config: EnergyConfig, inputs: EnergyInputs, now: Long = SystemClock.elapsedRealtime(),
-              wallNow: Long = System.currentTimeMillis()): EnergyState {
-        val memory = memory(config.systemId)
-        return EnergyModel.compute(config, EnergyTelemetry.read(config, inputs, memory.sources, now), memory, now, wallNow)
-    }
-
-    /** Память удалённых энергосистем не копится. */
-    fun retain(systemIds: Set<String>) { memories.keys.retainAll(systemIds) }
 }

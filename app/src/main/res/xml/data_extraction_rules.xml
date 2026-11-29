@@ -29,6 +29,9 @@
         <exclude domain="file" path="crashes/" />
         <exclude domain="sharedpref" path="camera_tls.xml" />
         <exclude domain="file" path="doorbell_phrases/" />
+        <exclude domain="database" path="energy_center.db" />
+        <exclude domain="database" path="energy_center.db-journal" />
+        <exclude domain="sharedpref" path="energy_center_device.xml" />
         <exclude domain="database" path="recording_index.db" />
         <exclude domain="database" path="recording_index.db-journal" />
     </cloud-backup>
@@ -55,6 +58,9 @@
         <exclude domain="file" path="crashes/" />
         <exclude domain="sharedpref" path="camera_tls.xml" />
         <exclude domain="file" path="doorbell_phrases/" />
+        <exclude domain="database" path="energy_center.db" />
+        <exclude domain="database" path="energy_center.db-journal" />
+        <exclude domain="sharedpref" path="energy_center_device.xml" />
         <exclude domain="database" path="recording_index.db" />
         <exclude domain="database" path="recording_index.db-journal" />
     </device-transfer>
