@@ -297,7 +297,8 @@ internal class DoorbellVideoView(context: Context) : FrameLayout(context), Panel
         if (next != source) {
             source = next
             // Новая плитка той же камеры (страницу перелистнули и вернулись): вместо чёрного — её последний кадр, пока не пойдёт видео.
-            if (bitmapMissing() && next.rtsp.isNotBlank()) RecentFrames[next.rtsp]?.let { snapshot.setImageBitmap(it) }
+            // С кадром переходит и его время: подпись «Нет видео с …» не должна выдавать давний кадр за только что снятый.
+            if (bitmapMissing() && next.rtsp.isNotBlank()) RecentFrames[next.rtsp]?.let { snapshot.setImageBitmap(it.bitmap); lastFrameAt = it.at }
             failures = 0
             useHa = next.rtsp.isBlank()
             ownTrial = false
@@ -1300,7 +1301,7 @@ internal class DoorbellVideoView(context: Context) : FrameLayout(context), Panel
         val bitmap = try { texture.getBitmap(w, h) } catch (_: Exception) { null } ?: return
         snapshot.setImageBitmap(bitmap)
         lastFrameAt = System.currentTimeMillis()
-        source?.rtsp?.takeIf { it.isNotBlank() }?.let { RecentFrames[it] = bitmap }
+        source?.rtsp?.takeIf { it.isNotBlank() }?.let { RecentFrames.put(it, bitmap, lastFrameAt ?: System.currentTimeMillis()) }
     }
 
     /** Кадр заполняет плитку без искажений (обрезка по краям, как у снимка). */
@@ -1861,13 +1862,24 @@ internal object LiveCatchUp {
     }
 }
 
-/** Последние кадры камер (по адресу потока) — подложка для новой плитки той же камеры; только главный поток, несколько камер. */
+/**
+ * Последние кадры камер (по адресу потока) — подложка для новой плитки той же камеры (страницу перелистнули и вернулись);
+ * только главный поток, несколько камер. Кадр старше [MAX_AGE_MS] не отдаётся: камера, пропавшая давно, не показывает
+ * картинку часовой давности как недавнюю.
+ */
 internal object RecentFrames {
+    class Frame(val bitmap: android.graphics.Bitmap, val at: Long)
     private const val MAX = 4
-    private val frames = object : LinkedHashMap<String, android.graphics.Bitmap>(MAX, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, android.graphics.Bitmap>?) = size > MAX
+    const val MAX_AGE_MS = 5 * 60_000L
+    @Volatile internal var now: () -> Long = System::currentTimeMillis
+    private val frames = object : LinkedHashMap<String, Frame>(MAX, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Frame>?) = size > MAX
     }
-    operator fun get(rtsp: String): android.graphics.Bitmap? = frames[rtsp]
-    operator fun set(rtsp: String, frame: android.graphics.Bitmap) { frames[rtsp] = frame }
+    operator fun get(rtsp: String): Frame? {
+        val frame = frames[rtsp] ?: return null
+        if (now() - frame.at > MAX_AGE_MS) { frames.remove(rtsp); return null }
+        return frame
+    }
+    fun put(rtsp: String, bitmap: android.graphics.Bitmap, at: Long) { frames[rtsp] = Frame(bitmap, at) }
     fun clear() = frames.clear()
 }
