@@ -347,6 +347,9 @@ class GatesTest {
             assertEquals(why, GateHub.op("g5")?.detail)
             idle(120_000)
             assertEquals("держится, пока не коснутся", GateHub.Phase.UNCONFIRMED, GateHub.op("g5")?.phase)
+            // Журнал пишется своим потоком (GateLog.io): ждём запись, а не читаем наугад — на CI она не успевала.
+            val logged = System.currentTimeMillis() + 5_000
+            while (GateLog.list(context).none { it.result.endsWith(why) } && System.currentTimeMillis() < logged) Thread.sleep(10)
             assertEquals("исход неизвестен: $why", GateLog.list(context).maxBy { it.atMs }.result)
             val button = HoldButton(context, "Ворота", R.drawable.ic_gate_lock)
             GateButtons.paint(button, GateHub.gate("g5")!!, Gate.Action.STEP, primary = true, roomy = true)

@@ -370,12 +370,23 @@ class GateDirectTest {
 
     /** Устройство ответило «нужен пароль» (команда не выполнена) и пропало до повтора с паролем — исход ясен. */
     @Test fun refusedWithoutPasswordThenGoneIsFailed() {
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(401)
-                .setHeader("WWW-Authenticate", "Digest qop=\"auth\", realm=\"r\", nonce=\"n\", algorithm=SHA-256")
-                .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.SHUTDOWN_SERVER_AFTER_RESPONSE)
-        }
-        assertEquals(GateDirect.Result(false, "устройство не отвечает"), GateDirect.send(device(), Gate.Action.OPEN, "пароль"))
+        // Свой одноразовый сервер: слушающий сокет закрывается до ответа, поэтому повтор с паролем точно не соединится.
+        // С MockWebServer (SHUTDOWN_SERVER_AFTER_RESPONSE) повтор иногда успевал соединиться до остановки — тест плавал на CI.
+        val listener = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        val port = listener.localPort
+        val device = Thread {
+            listener.accept().use { socket ->
+                listener.close()
+                val input = socket.getInputStream().bufferedReader()
+                while (input.readLine().orEmpty().isNotEmpty()) Unit
+                socket.getOutputStream().write(("HTTP/1.1 401 Unauthorized\r\n" +
+                    "WWW-Authenticate: Digest qop=\"auth\", realm=\"r\", nonce=\"n\", algorithm=SHA-256\r\n" +
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray())
+            }
+        }.apply { isDaemon = true; start() }
+        val gate = relay().let { it.copy(direct = it.direct!!.copy(host = "127.0.0.1:$port")) }
+        assertEquals(GateDirect.Result(false, "устройство не отвечает"), GateDirect.send(gate, Gate.Action.OPEN, "пароль"))
+        device.join(5_000)
     }
 
     @Test fun unclearDirectCommandIsUnconfirmedAndNotRepeated() {
