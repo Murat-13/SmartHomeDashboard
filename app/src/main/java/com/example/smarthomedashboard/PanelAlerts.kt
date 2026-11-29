@@ -310,6 +310,36 @@ internal object PanelAlerts {
     }
 
     /**
+     * Событие «Энергоцентра» (docs/energy-center.md): пороги, задержки и повторы — у [EnergyAlertEngine]; здесь общая очередь
+     * голоса, громкость и тихие часы панели. [shared] — то же событие, что у старых плиток («сеть пропала», «низкий заряд»…):
+     * общий перерыв между повторами не даёт ему прозвучать дважды, и выключатель этого события в настройках голоса действует.
+     * [phrase] null — только сигнал. [night] — событие разрешено на ночь: звучит обычной громкостью и в тихие часы.
+     */
+    fun energy(phrase: String?, shared: AlertEvent?, tone: Boolean, night: Boolean) {
+        if (app == null || !enabled || SafeStart.active) return
+        val s = settings()
+        if (shared != null && monitor.external(Alert(shared, phrase.orEmpty()), s, android.os.SystemClock.uptimeMillis()) == null) return
+        val minute = java.util.Calendar.getInstance().let { it.get(java.util.Calendar.HOUR_OF_DAY) * 60 + it.get(java.util.Calendar.MINUTE) }
+        val volume = if (night) s.volumePercent.coerceIn(0, 100) / 100f else s.volumeAt(minute)
+        if (volume <= 0f || (phrase == null && !tone)) return
+        sayEnergy(phrase, tone, volume)
+    }
+
+    private fun sayEnergy(phrase: String?, tone: Boolean, volume: Float) {
+        val context = app ?: return
+        // Во время разговора по домофону фраза ушла бы в микрофон: звучит после него, как остальные уведомления панели.
+        if (PanelBusy.talking) {
+            if (held.size >= HELD_MAX) held.removeFirst()
+            held.addLast { sayEnergy(phrase, tone, volume) }
+            PanelBusy.onTalkEnd = { main.post(sayHeld) }
+            main.removeCallbacks(sayHeld); main.postDelayed(sayHeld, HELD_CHECK_MS)
+            return
+        }
+        val voice = announcer ?: VoiceAnnouncer(context).also { announcer = it }
+        voice.speak(VoiceAnnouncer.Sound(phrase, if (tone) VoiceAnnouncer.resource(context, R.raw.alert_chime) else null, volume, "energy_center"))
+    }
+
+    /**
      * Уведомления, пришедшие во время разговора: фраза из динамика планшета ушла бы в микрофон — человек у калитки услышал бы
      * «сеть пропала» или «запись остановлена». Звучат, когда разговор закончен (решение владельца 25.11.2026; второй аудит, NEW-RUN-1).
      */
