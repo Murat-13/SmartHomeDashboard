@@ -1309,6 +1309,8 @@ internal class EchoLoop(
     private val engine: EchoEngine = EchoCore.engine(BLOCK, parts, rate, preset, gateFloor, minGain, profile)
 ) {
     private val n = engine.block
+    /** Работает ли контур на движке WebRTC — для журнала и тестов. */
+    internal val onWebrtc get() = engine is WebRtcEcho
     private val finder = DelayFinder(n, rate, ref, minDelayMs, maxDelayMs, loudRms, wave)
     private val pending = DoubleArray(n)
     private var filled = 0
@@ -1665,7 +1667,20 @@ internal class EchoLoop(
  * Эхоподавление одного разговора: оба контура и их опоры. Работает при 16 кГц с обеих сторон (домофон Reolink по своему
  * протоколу); иначе разговор остаётся с прежней защитой [EchoGate].
  */
-internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
+internal class DuplexEcho(
+    rate: Int = RATE,
+    private val key: String = "",
+    /**
+     * Выбран ли WebRTC для этого разговора. Читается один раз: раньше каждый контур спрашивал общий выбор в момент своего
+     * создания, и самопроверка звука, начатая в ту же минуту, могла дать разговору «половину» одного движка и половину другого.
+     */
+    webrtc: Boolean = EchoCore.webrtcActive(rate)
+) {
+    /**
+     * Микрофон идёт через WebRTC целиком (срез гула, эхо, шум, автоусиление): выбран он. Тогда петля комнаты стоит первой —
+     * после автоусиления путь эха для неё «дышал» бы вместе с усилением.
+     */
+    val webrtcFull = webrtc && rate == RATE && WebRtcApm.available
     /** Что реально ушло в домофон (после кодека) — опора дальнего контура. */
     val sent = RefTap(rate)
     /** Что записано в динамик планшета — опора ближнего контура. */
@@ -1673,10 +1688,14 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
     /** Дальний контур: наш голос, вернувшийся в звуке улицы (через 0,3–3 с). */
     val far = EchoLoop("свой голос с улицы", sent, rate, FAR_MIN_MS, FAR_MAX_MS, FAR_PARTS, FAR_PRESET,
         gateFloor = FAR_GATE_FLOOR, unsureOpen = FAR_UNSURE_OPEN, spectralCaution = true, softRelock = true,
-        profile = WebRtcEcho.Profile.STREET)
+        profile = WebRtcEcho.Profile.STREET,
+        engine = EchoCore.engine(EchoLoop.BLOCK, FAR_PARTS, rate, FAR_PRESET, FAR_GATE_FLOOR, profile = WebRtcEcho.Profile.STREET,
+            webrtc = webrtcFull))
     /** Ближний контур: звук улицы из динамика планшета в его микрофоне (до 0,7 с — запас динамика и микрофона). */
     val near = EchoLoop("улица в микрофоне", played, rate, 0, NEAR_MAX_MS, NEAR_PARTS, NEAR_PRESET, followClock = false,
-        loudRms = NEAR_LOUD_RMS, gateFloor = NEAR_GATE_FLOOR, unsureGain = NEAR_UNSURE_GAIN, profile = WebRtcEcho.Profile.MICROPHONE)
+        loudRms = NEAR_LOUD_RMS, gateFloor = NEAR_GATE_FLOOR, unsureGain = NEAR_UNSURE_GAIN, profile = WebRtcEcho.Profile.MICROPHONE,
+        engine = EchoCore.engine(EchoLoop.BLOCK, NEAR_PARTS, rate, NEAR_PRESET, NEAR_GATE_FLOOR, profile = WebRtcEcho.Profile.MICROPHONE,
+            webrtc = webrtcFull))
     /**
      * Петля одной комнаты: наш голос из динамика домофона по воздуху возвращается в микрофон планшета и снова уходит в домофон
      * («вот-вот начнётся завязка, звон» — показ 26.11.2026, домофон и планшет в одной комнате; на записи — через 0,44 с). Опора —
@@ -1691,11 +1710,6 @@ internal class DuplexEcho(rate: Int = RATE, private val key: String = "") {
     /** Блок микрофона между двумя его контурами — для проверочной записи. */
     @Volatile var afterNear: ((DoubleArray) -> Unit)? = null
 
-    /**
-     * Микрофон идёт через WebRTC целиком (срез гула, эхо, шум, автоусиление): выбран он. Тогда петля комнаты стоит первой —
-     * после автоусиления путь эха для неё «дышал» бы вместе с усилением.
-     */
-    val webrtcFull = EchoCore.webrtcActive(rate)
     /** Контур, через который идёт микрофон: он отдаёт звук, очищенный обоими (второй встроен в первый). */
     val mic: EchoLoop = if (webrtcFull) room else near
 

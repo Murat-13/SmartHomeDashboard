@@ -896,7 +896,7 @@ internal class DoorbellTalk(
         if (!s.wideband || TalkDebug.flag(context, "no_aec") || tablet?.mode == TalkTablet.Mode.TURNS) return
         val host = runCatching { java.net.URI(url.trim()).host }.getOrNull().orEmpty()
         // Движок — по выбору владельца; для сравнения на проверках его на один разговор подменяют файлы-переключатели.
-        EchoCore.webrtc = when {
+        val webrtc = when {
             TalkDebug.flag(context, "engine_own") -> false
             TalkDebug.flag(context, "engine_webrtc") -> true
             else -> TalkTablet.webrtc(context)
@@ -904,7 +904,7 @@ internal class DoorbellTalk(
         TalkDebug.guestAt = 0
         TalkDebug.guest = TalkDebug.injected(context, "inject_guest", "guest.pcm", TalkDebug.GUEST_RMS)
         if (TalkDebug.guest != null) Log.i(TAG, "Звук с улицы: проверочный режим — подмешивается речь из файла")
-        val d = DuplexEcho(key = host)
+        val d = DuplexEcho(key = host, webrtc = webrtc)
         Log.i(TAG, "Эхоподавление: движок " + if (d.webrtcFull) "WebRTC (срез гула, эхо, шум, автоусиление)" else "свой")
         queueTrim = QueueTrim() // счёт убранного — у каждого канала свой
         d.far.log = { Log.i(TAG, it) }

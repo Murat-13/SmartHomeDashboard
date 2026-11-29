@@ -362,9 +362,11 @@ internal object EchoCore {
     /** WebRTC выбран и доступен (библиотека загрузилась, частота его). */
     fun webrtcActive(rate: Int) = webrtc && rate == 16_000 && WebRtcApm.available
 
+    /** Движок контура; [webrtc] — выбран ли WebRTC для этого разговора (по умолчанию — общий выбор [webrtc]). */
     fun engine(block: Int, parts: Int, rate: Int, preset: Double, gateFloor: Double, minGain: Double = Suppressor.FLOOR,
-               profile: WebRtcEcho.Profile = WebRtcEcho.Profile.ECHO): EchoEngine =
-        if (webrtcActive(rate)) WebRtcEcho(block, profile) else KotlinEcho(block, parts, rate, preset, gateFloor, minGain)
+               profile: WebRtcEcho.Profile = WebRtcEcho.Profile.ECHO, webrtc: Boolean = webrtcActive(rate)): EchoEngine =
+        if (webrtc && rate == 16_000 && WebRtcApm.available) WebRtcEcho(block, profile)
+        else KotlinEcho(block, parts, rate, preset, gateFloor, minGain)
 
     /** Настройки нового вычитания (для доводки на проверках). */
     @Volatile var tuning: DualSubtractor.Tuning = DualSubtractor.Tuning()

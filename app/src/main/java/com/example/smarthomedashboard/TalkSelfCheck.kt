@@ -254,7 +254,8 @@ internal object TalkSelfCheck {
         val other = TalkSignal.voice((to - from) / RATE.toDouble(), SEED + 1, PITCH * 1.35, rms(take.pre, from, to).coerceAtLeast(200.0), pause = 0.5)
         val mixed = take.pre.copyOf()
         for (i in from until minOf(to, from + other.size)) mixed[i] = (mixed[i] + other[i - from]).coerceIn(-32_768.0, 32_767.0).toInt().toShort()
-        val duplex = DuplexEcho()
+        // Проверка меряет сам планшет своим движком: с автоусилением WebRTC «насколько стало тише» не сравнить.
+        val duplex = DuplexEcho(webrtc = false)
         var written = 0
         val buf = ShortArray(FRAME)
         val out = ShortArray(mixed.size)
@@ -291,9 +292,6 @@ internal object TalkSelfCheck {
         if (busy) return false
         stopped = false
         val app = context.applicationContext
-        // Проверка меряет сам планшет (динамик, микрофон, эхо между ними) своим движком: с автоусилением WebRTC
-        // «насколько стало тише» не сравнить. Движок разговора выбирается заново при его начале.
-        EchoCore.webrtc = false
         running = Thread({
             val result = try { check(TabletRig(app), System.currentTimeMillis(), progress) { stopped } }
                 catch (e: RuntimeException) { Log.w(TAG, "Проверка: ${e.javaClass.simpleName}"); Result(Verdict.NO_MIC, null, "Проверить не получилось") }
@@ -309,7 +307,7 @@ internal object TalkSelfCheck {
         override val volume get() = audio?.let { it.getStreamVolume(AudioManager.STREAM_VOICE_CALL) to it.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) }
 
         override fun take(signal: ShortArray, system: Boolean, cancelled: () -> Boolean): Take? {
-            val duplex = DuplexEcho().apply { active = true }
+            val duplex = DuplexEcho(webrtc = false).apply { active = true }
             val pre = ShortArray(signal.size + 2 * RATE); val post = ShortArray(pre.size); val refAt = LongArray(pre.size / FRAME)
             var preAt = 0; var postAt = 0; var peak = 0
             val mic = MicCapture({ _, _ -> }, {})
