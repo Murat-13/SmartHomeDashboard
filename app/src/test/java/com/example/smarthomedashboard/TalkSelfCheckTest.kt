@@ -61,7 +61,8 @@ class TalkSelfCheckTest {
         assertEquals("одной попытки хватило", 1, room.takes.size)
         val p = r.profile!!
         assertEquals(TalkTablet.Mode.OWN, p.mode); assertEquals(1f, p.gain, 0f)
-        assertTrue("${p.reductionDb} дБ", p.reductionDb >= 25)
+        // Порог понижен намеренно (25 → 20, граница «хорошо»): подавитель режет не глубже 10 дБ ([DuplexEcho.NEAR_MIN_GAIN]).
+        assertTrue("${p.reductionDb} дБ", p.reductionDb >= TalkSelfCheck.GOOD_DB)
         assertTrue("голос проходит: ${p.voicePercent} %", p.voicePercent in 40..100)
     }
 

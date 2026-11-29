@@ -1694,7 +1694,7 @@ internal class DuplexEcho(
     /** Ближний контур: звук улицы из динамика планшета в его микрофоне (до 0,7 с — запас динамика и микрофона). */
     val near = EchoLoop("улица в микрофоне", played, rate, 0, NEAR_MAX_MS, NEAR_PARTS, NEAR_PRESET, followClock = false,
         loudRms = NEAR_LOUD_RMS, gateFloor = NEAR_GATE_FLOOR, unsureGain = NEAR_UNSURE_GAIN, profile = WebRtcEcho.Profile.MICROPHONE,
-        engine = EchoCore.engine(EchoLoop.BLOCK, NEAR_PARTS, rate, NEAR_PRESET, NEAR_GATE_FLOOR, profile = WebRtcEcho.Profile.MICROPHONE,
+        engine = EchoCore.engine(EchoLoop.BLOCK, NEAR_PARTS, rate, NEAR_PRESET, NEAR_GATE_FLOOR, minGain = NEAR_MIN_GAIN, profile = WebRtcEcho.Profile.MICROPHONE,
             webrtc = webrtcFull))
     /**
      * Петля одной комнаты: наш голос из динамика домофона по воздуху возвращается в микрофон планшета и снова уходит в домофон
@@ -1744,6 +1744,13 @@ internal class DuplexEcho(
         const val NEAR_MAX_MS = 700
         const val ROOM_MIN_MS = 150
         const val ROOM_PRESET = 0.0
+        /**
+         * Подавитель остатка «улица в микрофоне» ослабляет не больше чем на 10 дБ. Без предела при одновременной речи он вырезал
+         * голос хозяина вместе с улицей: у домофона почти пропадало 24–39 % четвертей секунды его речи, а эха гостя убиралось всего
+         * на ≈ 4 дБ больше (ночные проверочные записи 27.11.2026, прогон [MicChainReplayTest] 29.11.2026). С пределом — 7–15 %,
+         * эхо гостя громче примерно на 1 дБ. Жалоба владельца 29.11: «гость у домофона слышит хозяина крайне хреново».
+         */
+        const val NEAR_MIN_GAIN = 0.3
         /** Подавитель остатка в петле комнаты ослабляет не больше чем на 4,5 дБ: голос хозяина он задеть не должен. */
         const val ROOM_MIN_GAIN = 0.6
         /** Длина модели: 6 блоков = 96 мс (динамик и микрофон домофона в одном корпусе), 8 блоков = 128 мс (комната). */

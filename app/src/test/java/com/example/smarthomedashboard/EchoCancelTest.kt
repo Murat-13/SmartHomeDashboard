@@ -24,7 +24,8 @@ class EchoCancelTest {
      */
     private companion object {
         const val FAR_ECHO_DB = 15.0
-        const val NEAR_ECHO_DB = 22.0
+        /** Понижено намеренно (22 → 16): подавитель «улица в микрофоне» режет не глубже 10 дБ — иначе пропадал голос хозяина ([DuplexEcho.NEAR_MIN_GAIN]). */
+        const val NEAR_ECHO_DB = 16.0
     }
 
     private val r = EchoSim.RATE
