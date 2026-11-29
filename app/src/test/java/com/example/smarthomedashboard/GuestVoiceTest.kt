@@ -9,7 +9,7 @@ import kotlin.math.log10
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Голос гостя для динамика планшета ([GuestVoice]): гул и шум улицы тише, тихая речь громче, громкая — не режет ухо. */
+/** Голос гостя для динамика планшета ([GuestVoice]): гул и шум улицы тише, речь не громче, чем пришла, громкая — не режет ухо. */
 class GuestVoiceTest {
     private val r = 16_000
 
@@ -30,8 +30,8 @@ class GuestVoiceTest {
     private fun rms(x: DoubleArray, from: Int, to: Int): Double { var s = 0.0; for (i in from until to) s += x[i] * x[i]; return sqrt(s / (to - from)) }
     private fun db(x: Double) = 20 * log10(x)
 
-    /** Речь гостя на −34 дБ поверх шума улицы с гулом 60 Гц: речь громче, гул и шум между словами — заметно тише к речи. */
-    @Test fun quietGuestIsLiftedAndRumbleAndNoiseAreCut() {
+    /** Речь гостя на −34 дБ поверх шума улицы с гулом 60 Гц: речь не громче и почти не тише, гул и шум между словами — заметно тише к речи. */
+    @Test fun rumbleAndNoiseAreCutAndGuestIsNotMadeLouder() {
         val voice = EchoSim.voice(16.0, 3, 160.0, 650.0).also { for (i in 0 until 6 * r) it[i] = 0.0 }
         val hum = DoubleArray(voice.size) { 900 * sin(2 * PI * 60 * it / r) }
         val noise = EchoSim.noise(voice.size, 80.0, 7)
@@ -39,7 +39,7 @@ class GuestVoiceTest {
         val out = run(input)
         val speechIn = rms(voice, 10 * r, 15 * r); val speechOut = rms(out, 10 * r, 15 * r)
         val pauseIn = rms(input, 3 * r, 5 * r); val pauseOut = rms(out, 3 * r, 5 * r)
-        assertTrue("речь громче на ${db(speechOut / speechIn)} дБ", db(speechOut / speechIn) > 6)
+        assertTrue("речь изменилась на ${db(speechOut / speechIn)} дБ", db(speechOut / speechIn) in -4.0..1.0)
         val better = db((speechOut / pauseOut) / (rms(input, 10 * r, 15 * r) / pauseIn))
         assertTrue("гул и шум к речи тише на $better дБ", better > 10)
     }
@@ -54,7 +54,7 @@ class GuestVoiceTest {
 
     /**
      * Домофон в одной комнате с планшетом: сыгранное снова приходит в микрофон домофона через [delayMs] и тише на [loopDb]
-     * дБ. После последнего слова круг затихает — прибавка громкости не превращает его в свист.
+     * дБ. После последнего слова круг затихает — обработка его не поддерживает.
      */
     private fun loopAfterSpeech(loopDb: Double, delayMs: Int): Pair<Double, Double> {
         val g = GuestVoice(r)

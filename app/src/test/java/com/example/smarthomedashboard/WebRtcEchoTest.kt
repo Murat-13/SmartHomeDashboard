@@ -52,7 +52,9 @@ class WebRtcEchoTest {
         val noiseIn = EchoSim.power(input, 3 * r, 5 * r); val noiseOut = EchoSim.power(out, 3 * r, 5 * r)
         assertTrue("речь усилена в ${speechOut / speechIn} раз по мощности", speechOut > 4 * speechIn)
         val better = EchoSim.db((speechOut / noiseOut) / (speechIn / noiseIn))
-        assertTrue("шум к речи тише на $better дБ", better > 6)
+        // Порог снижен с 6 до 4 дБ намеренно (29.11.2026): шумоподавление средней степени вместо «очень высокой» — меньше
+        // пропадает голос хозяина ([WebRtcEcho.Profile.MICROPHONE]); на этой модели — 6 дБ.
+        assertTrue("шум к речи тише на $better дБ", better > 4)
     }
 
     /**
@@ -78,7 +80,7 @@ class WebRtcEchoTest {
         val noiseIn = EchoSim.power(input, 3 * r, 5 * r); val noiseOut = EchoSim.power(out, 3 * r, 5 * r)
         assertTrue("речь усилена в ${speechOut / speechIn} раз по мощности", speechOut > 4 * speechIn)
         assertTrue("шум к речи тише на ${EchoSim.db((speechOut / noiseOut) / (speechIn / noiseIn))} дБ",
-            EchoSim.db((speechOut / noiseOut) / (speechIn / noiseIn)) > 6)
+            EchoSim.db((speechOut / noiseOut) / (speechIn / noiseIn)) > 4)
     }
 
     /** Без опоры (сдвиг не найден) звук проходит с той же задержкой, что у своего движка, — блок. */
