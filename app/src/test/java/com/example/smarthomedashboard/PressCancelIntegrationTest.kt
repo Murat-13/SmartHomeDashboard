@@ -206,6 +206,43 @@ class PressCancelIntegrationTest {
         assertTrue(calls().isEmpty())
     }
 
+    /**
+     * Страница встала, а превью ещё прикрывает подгонку свежих карточек: касание уже нажимает плитку новой страницы (раньше
+     * пропадало до ≈ 0,75 с).
+     */
+    @Test fun tapRightAfterPageStopsReachesNewPage() {
+        open()
+        manager.saveTiles(manager.loadTiles() + TileEntity("second", "button", "bottom_panel", "Вторая", 300, 350, 1, 1,
+            config = """{"entity_id":"light.second"}""", page = 1))
+        invoke("refreshBottomPanel")
+        invoke("setupSystemPanel")
+        val second = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        val secondUp = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        val x = 900f; val y = 600f; val dx = -700f
+        multi(MotionEvent.ACTION_DOWN, x to y)
+        multi(second, x to y, x to y + 60f)
+        multi(MotionEvent.ACTION_MOVE, x + dx / 2 to y, x + dx / 2 to y + 60f)
+        multi(MotionEvent.ACTION_MOVE, x + dx to y, x + dx to y + 60f)
+        multi(secondUp, x + dx to y, x + dx to y + 60f)
+        multi(MotionEvent.ACTION_UP, x + dx to y)
+        val runner = ArchitectureTestAccess.getField<SpringMotion.Runner>(activity, "pageRunner")
+        val peek = get<FrameLayout?>("pagePeek")!!
+        // Анимации в тестах выключены — страница встаёт сразу (движение пружины проверяет NavigationGestureTest).
+        var waited = 0
+        while (runner.running && waited < 2_000) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS); waited += 16 }
+        assertTrue(calls().isEmpty())
+        assertEquals(1, page())
+        assertEquals("превью ещё прикрывает страницу", View.VISIBLE, peek.visibility)
+        layoutCards()
+        val tile = panel.findViewWithTag<View>("second")
+        val at = IntArray(2).also { tile.getLocationInWindow(it) }
+        multi(MotionEvent.ACTION_DOWN, at[0] + 10f to at[1] + 10f)
+        multi(MotionEvent.ACTION_UP, at[0] + 10f to at[1] + 10f)
+        advance(50)
+        assertEquals("light.second", calls().singleOrNull()?.optJSONObject("target")?.optString("entity_id")
+            ?: calls().singleOrNull()?.optJSONObject("service_data")?.optString("entity_id"))
+    }
+
     @Test fun groupCancelBeforeThresholdNeverExpandsOrSendsCommandEvenAfterStrayUp() {
         open()
         val before = prefs()

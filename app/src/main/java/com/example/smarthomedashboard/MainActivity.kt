@@ -551,8 +551,14 @@ class MainActivity : AppCompatActivity() {
                 touchEvent = null
                 return true
             }
-            // Превью страницы ещё прикрывает новую (доли секунды): его кнопки не нажимаются.
-            if (pagePeek?.visibility == View.VISIBLE) return true
+            // Пока страница едет, касание не нажимает плитки. Когда она встала, превью ещё до ≈ 0,75 с прикрывает подгонку
+            // свежих карточек, но страница под ним уже настоящая и отвечает: раньше касания в это время пропадали.
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) swallowGesture = pagePeek?.visibility == View.VISIBLE && pageRunner.running
+            if (swallowGesture) {
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) swallowGesture = false
+                touchEvent = null
+                return true
+            }
             if (side.isOpen) return side.handleTouch(event) || super.dispatchTouchEvent(event)
             if (side.edgeTap(event, panelController::hasTileAt)) return true
             if (swipe.onTouch(event)) return true
@@ -796,6 +802,8 @@ class MainActivity : AppCompatActivity() {
         bottomPanel.invalidate()
     }
     private var peekWait = 0
+    /** Касание началось, пока страница ехала: оно не доходит до плиток до отпускания пальца. */
+    private var swallowGesture = false
 
     /** Точки страниц видны во время листания и ~2 с после; при одной странице не показываются. */
     private fun showDots(highlight: Int) {
