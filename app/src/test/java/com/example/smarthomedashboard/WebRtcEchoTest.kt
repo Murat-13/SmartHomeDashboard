@@ -55,6 +55,32 @@ class WebRtcEchoTest {
         assertTrue("шум к речи тише на $better дБ", better > 6)
     }
 
+    /**
+     * Пока сдвиг эха не найден (тихо у калитки), микрофон тоже идёт через шумоподавление и автоусиление: раньше до захвата
+     * голос проходил сырым, а после — громче и чище скачком.
+     */
+    @Test fun microphoneIsCleanedBeforeEchoIsFound() {
+        assumeTrue("нет библиотеки WebRTC (SHD_APM_LIB)", WebRtcApm.available)
+        val voice = EchoSim.voice(16.0, 1, 130.0, 400.0).also { for (i in 0 until 6 * r) it[i] = 0.0 }
+        val input = EchoSim.mix(voice, EchoSim.noise(voice.size, 60.0, 5))
+        val engine = WebRtcEcho(EchoLoop.BLOCK, WebRtcEcho.Profile.MICROPHONE)
+        val out = DoubleArray(input.size)
+        val block = DoubleArray(EchoLoop.BLOCK); val got = DoubleArray(EchoLoop.BLOCK)
+        var at = 0
+        while (at + EchoLoop.BLOCK <= input.size) {
+            System.arraycopy(input, at, block, 0, EchoLoop.BLOCK)
+            engine.bypass(block, 1.0, got)
+            System.arraycopy(got, 0, out, at, EchoLoop.BLOCK)
+            at += EchoLoop.BLOCK
+        }
+        engine.release()
+        val speechIn = EchoSim.power(input, 10 * r, 15 * r); val speechOut = EchoSim.power(out, 10 * r, 15 * r)
+        val noiseIn = EchoSim.power(input, 3 * r, 5 * r); val noiseOut = EchoSim.power(out, 3 * r, 5 * r)
+        assertTrue("речь усилена в ${speechOut / speechIn} раз по мощности", speechOut > 4 * speechIn)
+        assertTrue("шум к речи тише на ${EchoSim.db((speechOut / noiseOut) / (speechIn / noiseIn))} дБ",
+            EchoSim.db((speechOut / noiseOut) / (speechIn / noiseIn)) > 6)
+    }
+
     /** Без опоры (сдвиг не найден) звук проходит с той же задержкой, что у своего движка, — блок. */
     @Test fun bypassKeepsLatency() {
         assumeTrue("нет библиотеки WebRTC (SHD_APM_LIB)", WebRtcApm.available)

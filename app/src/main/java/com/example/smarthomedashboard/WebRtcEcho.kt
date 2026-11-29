@@ -36,6 +36,9 @@ internal class WebRtcEcho(override val block: Int, private val profile: Profile 
      * вариант») микрофон идёт через него целиком: срез гула, эхо, шум, автоусиление по речи; звук улицы — эхо.
      */
     class Profile(val noise: Int, val highPass: Boolean, val gain: Boolean) {
+        /** Модуль меняет звук и без эха (шум, гул, громкость): тогда и без опоры звук идёт через него. */
+        val cleans get() = noise > 0 || highPass || gain
+
         companion object {
             val ECHO = Profile(0, false, false)
             /** Микрофон планшета: всё. */
@@ -57,6 +60,7 @@ internal class WebRtcEcho(override val block: Int, private val profile: Profile 
     private val frame = ShortArray(WebRtcApm.FRAME)
     private val ref = ShortArray(WebRtcApm.FRAME)
     private val shorts = ShortArray(block)
+    private val silence = DoubleArray(block)
     private val numbers = DoubleArray(3)
     private var blocks = 0
     private var erle = 0.0
@@ -115,6 +119,14 @@ internal class WebRtcEcho(override val block: Int, private val profile: Profile 
     }
 
     @Synchronized override fun bypass(capture: DoubleArray, gain: Double, out: DoubleArray) {
+        if (handle != 0L && profile.cleans) {
+            // Сдвиг ещё не найден, но голос хозяина всё равно идёт через срез гула, шумоподавление и автоусиление — с пустой
+            // опорой: иначе до захвата эха (тихо у калитки, гость молчит) голос шёл без них, а после захвата громкость и тембр
+            // менялись скачком. Приглушение поиска — после модуля, чтобы автоусиление не поднимало его обратно.
+            process(capture, silence, out)
+            if (gain != 1.0) for (i in 0 until block) out[i] *= gain
+            return
+        }
         outQueue.push(toShorts(capture, gain), block, Int.MAX_VALUE)
         echoOnly = false; echoDominant = false
         emit(out)
