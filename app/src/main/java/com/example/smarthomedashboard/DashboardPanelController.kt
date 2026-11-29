@@ -429,6 +429,7 @@ internal class DashboardPanelController(
         // Состояния удалённых плиток «Электропитание Modern» не накапливаются.
         viewModel.retainPowerTrackers(tileManager.getAllTiles().filter { it.type == PowerModernConfig.TYPE }.mapTo(HashSet()) { it.id })
         viewModel.retainInverterTrackers(tileManager.getAllTiles().filter { it.type == InverterModernConfig.TYPE }.mapTo(HashSet()) { it.id })
+        viewModel.energy.retain(tileManager.getAllTiles().filter { it.type == EnergyConfig.TYPE }.mapTo(HashSet()) { energyConfigs.of(it).systemId })
 
         // Сенсоры
         tilesOnScreen("grid", page, part).forEach { tile ->
@@ -707,8 +708,9 @@ internal class DashboardPanelController(
     private val powerConfigs = ParsedTileConfig { PowerModernConfig.from(it) }
     private val climateConfigs = ParsedTileConfig { HomeClimateConfig.from(it) }
     private val inverterConfigs = ParsedTileConfig { InverterModernConfig.from(it) }
+    private val energyConfigs = ParsedTileConfig { EnergyConfig.from(it) }
     private val parsedConfigs = listOf(iconConfigs, buttonEntities, groupEntries, livePower, childPower,
-        batteryConfigs, powerConfigs, climateConfigs, inverterConfigs)
+        batteryConfigs, powerConfigs, climateConfigs, inverterConfigs, energyConfigs)
 
     private fun modernEntries(tile: TileEntity): List<ModernGroupPanel.Entry> = groupEntries.of(tile)
 
@@ -1125,7 +1127,7 @@ internal class DashboardPanelController(
     /** Modern-плитки (АКБ, Электропитание, Часы · Погода · Климат): общие раскрытие, resize, перемещение и редактирование. */
     private fun isModern(type: String) =
         type == BatteryModernConfig.TYPE || type == PowerModernConfig.TYPE || type == HomeClimateConfig.TYPE ||
-            type == InverterModernConfig.TYPE || DoorbellConfig.isVideo(type) || type == GateTileConfig.TYPE
+            type == InverterModernConfig.TYPE || DoorbellConfig.isVideo(type) || type == GateTileConfig.TYPE || type == EnergyConfig.TYPE
 
     private fun createModernBatteryView(tile: TileEntity, savedWidth: Int, savedHeight: Int): View {
         // «Часы · Погода · Климат» — всегда 2:1 внутри сохранённого прямоугольника; config не переписывается.
@@ -1140,6 +1142,7 @@ internal class DashboardPanelController(
             PowerModernConfig.TYPE -> PowerModernCard.createTile(activity, tile.id, width, height, isEditMode)
             HomeClimateConfig.TYPE -> HomeClimateCompactView.createTile(activity, tile.id, width, height, isEditMode)
             InverterModernConfig.TYPE -> InverterModernCard.createTile(activity, tile.id, width, height, isEditMode)
+            EnergyConfig.TYPE -> EnergyCenterCard.createTile(activity, tile.id, width, height, isEditMode)
             DoorbellConfig.TYPE -> DoorbellCard.createTile(activity, tile.id, width, height, isEditMode)
             DoorbellConfig.CAMERA_TYPE -> DoorbellCard.createTile(activity, tile.id, width, height, isEditMode, camera = true)
             GateTileConfig.TYPE -> GateTileCard.createTile(activity, tile.id, width, height, isEditMode)
@@ -1183,6 +1186,10 @@ internal class DashboardPanelController(
         }
         if (tile.type == InverterModernConfig.TYPE) {
             renderInverter(tile, view, readings, animate)
+            return
+        }
+        if (tile.type == EnergyConfig.TYPE) {
+            renderEnergy(tile, view)
             return
         }
         if (DoorbellConfig.isVideo(tile.type)) {
@@ -1301,6 +1308,17 @@ internal class DashboardPanelController(
         view.getLocationInWindow(location)
         return android.graphics.RectF(location[0].toFloat(), location[1].toFloat(),
             location[0] + view.width.toFloat(), location[1] + view.height.toFloat())
+    }
+
+    /** «Энергоцентр»: состояние считает [EnergyHub] (одна память на энергосистему), плитка только показывает. */
+    private fun renderEnergy(tile: TileEntity, view: FrameLayout?) {
+        val config = energyConfigs.of(tile)
+        val inputs = EnergyInputs.from(viewModel.uiState.value.haSession, viewModel.devices)
+        val card = view?.findViewWithTag<EnergyCenterCard>("ec_compact")
+        if (card != null) {
+            card.refresh = { tileManager.getAllTiles().find { it.id == tile.id }?.let { renderModern(it, viewForTile(it.id) as? FrameLayout, true) } }
+            card.bind(config) { viewModel.energy.state(config, inputs) }
+        }
     }
 
     /** Отложенные проверки подтверждения цвета «Инвертора»: не больше одной на плитку. */
@@ -1554,6 +1572,8 @@ internal class DashboardPanelController(
             collapseChildButtons()
             modernGroup.close()
         }
+        // «Энергоцентр»: раскрытие — этап 3 (docs/energy-center.md); пока касание ничего не делает.
+        if (tile.type == EnergyConfig.TYPE) return
         if (tile.type == HomeClimateConfig.TYPE) {
             // Та же механика: рост из плитки к центру, blur панели, автосворачивание, закрытие тапом.
             val target = expandedTarget(tile) ?: return

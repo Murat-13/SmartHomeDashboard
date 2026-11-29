@@ -30,6 +30,9 @@ class MainViewModel : ViewModel() {
     internal fun inverterTracker(tileId: String) = inverterTrackers.getOrPut(tileId) { InverterLookTracker() }
     internal fun retainInverterTrackers(tileIds: Set<String>) { inverterTrackers.keys.retainAll(tileIds) }
 
+    /** Расчёты плиток «Энергоцентр» (docs/energy-center.md): память энергосистем переживает пересоздание UI. */
+    internal val energy = EnergyHub()
+
     // Открытая Modern-группа остаётся открытой после поворота и изменения размера окна.
     internal var openModernGroup: String? = null
     /** Текущая страница панели (0 — главная); переживает пересоздание экрана, но не перезапуск. */

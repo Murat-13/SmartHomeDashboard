@@ -951,6 +951,7 @@ class MainActivity : AppCompatActivity() {
                 BatteryModernConfig.TYPE -> BatteryModernEditorActivity::class.java
                 PowerModernConfig.TYPE -> PowerModernEditorActivity::class.java
                 InverterModernConfig.TYPE -> InverterModernEditorActivity::class.java
+                EnergyConfig.TYPE -> EnergyCenterEditorActivity::class.java
                 DoorbellConfig.TYPE, DoorbellConfig.CAMERA_TYPE -> DoorbellEditorActivity::class.java
                 HomeClimateConfig.TYPE -> HomeClimateEditorActivity::class.java
                 GateTileConfig.TYPE -> GateTileEditorActivity::class.java

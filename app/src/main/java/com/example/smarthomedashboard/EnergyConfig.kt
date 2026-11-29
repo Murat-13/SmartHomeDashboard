@@ -1,0 +1,451 @@
+package com.example.smarthomedashboard
+
+import com.example.smarthomedashboard.data.TileEntity
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Настройки плитки «Энергоцентр» (`type = energy_center`, docs/energy-center.md). Хранятся в `tile.config` под ключом
+ * [KEY]; размер и прочие ключи config не трогаются. Ни одной зашитой модели оборудования или entity_id: каждая роль —
+ * источники Home Assistant, выбранные владельцем (первый — основной, остальные — резервные по порядку).
+ *
+ * Неизвестные поля блока сохраняются как были ([raw]); блок более новой версии читается, но не переписывается
+ * ([readOnly]) — редактор об этом говорит и не сохраняет.
+ */
+internal data class EnergyConfig(
+    /** Одна энергосистема — один [systemId]: запись истории, оповещения и команды не дублируются у двух плиток. */
+    val systemId: String = DEFAULT_SYSTEM,
+    val inverterName: String = "Инвертор",
+    /** Необязательная подпись под названием: модель и/или номинал. */
+    val inverterModel: String = "",
+    /** Номинал инвертора, Вт; 0 — не задан (загрузка в процентах тогда только с датчика). */
+    val ratedPowerW: Double = 0.0,
+    val mpptCount: Int = 2,
+    val gridPhases: Int = 1,
+    val batteries: List<Battery> = listOf(Battery()),
+    val battery: BatteryRules = BatteryRules(),
+    val grid: GridRules = GridRules(),
+    val roles: Map<String, Role> = emptyMap(),
+    val display: Display = Display(),
+    val alerts: EnergyAlertConfig = EnergyAlertConfig(),
+    val controls: List<EnergyControlConfig> = emptyList(),
+    val rules: List<EnergyRuleConfig> = emptyList(),
+    val smart: Smart = Smart(),
+    val history: Retention = Retention(),
+    val demo: Demo = Demo(),
+    val readOnly: Boolean = false,
+    val raw: String = "{}"
+) {
+    /** Источник значения роли: состояние сущности HA или её атрибут. */
+    data class Source(val entityId: String, val attribute: String = "", val unit: String = "", val invert: Boolean = false)
+
+    data class Role(
+        val id: String,
+        val sources: List<Source> = emptyList(),
+        /** Значение, введённое вручную (только для ролей, где это уместно): показывается с пометкой и ничего не подтверждает. */
+        val manual: Double? = null,
+        val label: String = "",
+        val decimals: Int? = null,
+        val hidden: Boolean = false
+    ) {
+        val configured get() = sources.any { it.entityId.isNotBlank() } || manual != null
+    }
+
+    data class Battery(
+        val id: String = "b1",
+        val name: String = "АКБ",
+        val chemistry: String = "LiFePO₄",
+        /** Паспортная ёмкость, кВт·ч; 0 — не задана (тогда показывается только заряд в процентах). */
+        val capacityKwh: Double = 0.0,
+        /** Напряжения ячеек — сущности HA в порядке номеров; число ячеек любое. */
+        val cells: List<String> = emptyList()
+    )
+
+    enum class Estimation(val key: String, val title: String) {
+        SOC("soc", "Заряд × ёмкость"), INTEGRAL("integral", "Счёт энергии по мощности"), ADAPTIVE("adaptive", "Адаптивный (с обучением ёмкости)");
+        companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } ?: ADAPTIVE }
+    }
+
+    data class BatteryRules(
+        /** Резерв, %: ниже него энергия в «До резерва» не считается. Это расчёт панели, в инвертор не пишется. */
+        val reservePct: Double = 30.0,
+        val targetPct: Double = 100.0,
+        val etaCharge: Double = 1.0,
+        val etaDischarge: Double = 1.0,
+        val estimation: Estimation = Estimation.ADAPTIVE,
+        /** Мощность по модулю не больше порога — «Ожидание», точки не бегут. */
+        val idleW: Double = 15.0
+    )
+
+    /** Пороги внешней сети. Значения по умолчанию — для сети 230 В 50 Гц; меняются в редакторе. */
+    data class GridRules(
+        val nominalV: Double = 230.0,
+        /** Напряжение ниже — «сети нет» (если нет отдельного датчика наличия). */
+        val absentBelowV: Double = 90.0,
+        val lowWarnV: Double = 200.0,
+        val lowCritV: Double = 180.0,
+        val highWarnV: Double = 245.0,
+        val highCritV: Double = 255.0,
+        val hysteresisV: Double = 3.0,
+        val nominalHz: Double = 50.0,
+        val warnHz: Double = 1.0,
+        val critHz: Double = 2.5,
+        /** Возврат сети подтверждается столько секунд (пропажа — сразу). */
+        val returnConfirmSec: Int = 5,
+        /** Основной источник возвращается после стольких секунд исправной работы. */
+        val primaryRecoverSec: Int = 30
+    )
+
+    enum class Fps(val key: String, val title: String, val limit: Int) {
+        AUTO("auto", "Авто", 30), F15("15", "15 кадров/с", 15), F30("30", "30 кадров/с", 30), F60("60", "60 кадров/с", 60),
+        OFF("off", "Без движения", 0);
+        companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } ?: AUTO }
+    }
+
+    data class Display(
+        val fps: Fps = Fps.AUTO,
+        val weather: Boolean = true,
+        /** Простая фраза под статусом сети: «Дом питается от солнца» (для детей и родителей). */
+        val hint: Boolean = true,
+        val batteryLabel: String = ""
+    )
+
+    enum class SmartMode(val key: String, val title: String) {
+        OBSERVE("observe", "Наблюдение"), ADVISE("advise", "Рекомендации"), AUTO("auto", "Автоматически");
+        companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } ?: OBSERVE }
+    }
+
+    data class Smart(
+        val mode: SmartMode = SmartMode.OBSERVE,
+        /** Этот планшет исполняет локальные правила. После переноса настроек — всегда false, пока владелец не включит. */
+        val localExecutor: Boolean = false,
+        /** Ключ сервера HA, на котором автоматика была разрешена; другой сервер — снова выключено. */
+        val armedInstance: String = "",
+        val morningHour: Int = 7,
+        /** Тариф, руб/кВт·ч: 0 — экономия не считается. */
+        val tariffDay: Double = 0.0,
+        val tariffNight: Double = 0.0,
+        val nightFromHour: Int = 23,
+        val nightToHour: Int = 7
+    )
+
+    data class Retention(val rawDays: Int = 7, val minuteDays: Int = 35, val hourDays: Int = 365, val dayYears: Int = 5,
+                         val eventDays: Int = 365, val limitMb: Int = 200)
+
+    data class Demo(val enabled: Boolean = false, val scenario: String = "V01")
+
+    fun role(id: String): Role = roles[id] ?: Role(id)
+    fun withRole(role: Role): EnergyConfig = copy(roles = roles + (role.id to role))
+    val capacityKwh: Double get() = batteries.sumOf { it.capacityKwh.coerceAtLeast(0.0) }
+
+    /** Роли, которые есть у этой топологии (число MPPT, АКБ и фаз задаёт владелец). */
+    fun catalog(): List<EnergyRoles.Def> = EnergyRoles.catalog(mpptCount, batteries.size, gridPhases)
+
+    /** Сущности HA, от которых зависит плитка: все источники ролей, ячейки, управление и правила. */
+    val entityIds: Set<String> get() = LinkedHashSet<String>().also { ids ->
+        roles.values.forEach { role -> role.sources.forEach { if (it.entityId.isNotBlank()) ids += it.entityId.trim() } }
+        batteries.forEach { battery -> battery.cells.forEach { if (it.isNotBlank()) ids += it.trim() } }
+        controls.forEach { control -> listOf(control.entityId, control.readbackEntity).forEach { if (it.isNotBlank()) ids += it.trim() } }
+        rules.forEach { rule -> if (rule.haAutomation.isNotBlank()) ids += rule.haAutomation.trim() }
+    }
+
+    fun toJson(): JSONObject {
+        val json = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+        json.put("version", VERSION)
+        json.put("system_id", systemId)
+        json.put("inverter", JSONObject().put("name", inverterName).put("model", inverterModel).put("rated_w", ratedPowerW))
+        json.put("topology", JSONObject().put("mppt", mpptCount).put("grid_phases", gridPhases)
+            .put("batteries", JSONArray().also { array ->
+                batteries.forEach { b ->
+                    array.put(JSONObject().put("id", b.id).put("name", b.name).put("chemistry", b.chemistry)
+                        .put("capacity_kwh", b.capacityKwh).put("cells", JSONArray(b.cells)))
+                }
+            }))
+        json.put("battery", JSONObject().put("reserve_pct", battery.reservePct).put("target_pct", battery.targetPct)
+            .put("eta_charge", battery.etaCharge).put("eta_discharge", battery.etaDischarge)
+            .put("estimation", battery.estimation.key).put("idle_w", battery.idleW))
+        json.put("grid", JSONObject().put("nominal_v", grid.nominalV).put("absent_below_v", grid.absentBelowV)
+            .put("low_warn_v", grid.lowWarnV).put("low_crit_v", grid.lowCritV).put("high_warn_v", grid.highWarnV)
+            .put("high_crit_v", grid.highCritV).put("hysteresis_v", grid.hysteresisV).put("nominal_hz", grid.nominalHz)
+            .put("warn_hz", grid.warnHz).put("crit_hz", grid.critHz).put("return_confirm_s", grid.returnConfirmSec)
+            .put("primary_recover_s", grid.primaryRecoverSec))
+        json.put("roles", JSONObject().also { obj ->
+            roles.values.filter { it.configured || it.label.isNotBlank() || it.hidden || it.decimals != null }.forEach { role ->
+                obj.put(role.id, JSONObject().apply {
+                    put("sources", JSONArray().also { array ->
+                        role.sources.filter { it.entityId.isNotBlank() }.forEach { s ->
+                            array.put(JSONObject().put("entity_id", s.entityId.trim()).put("attribute", s.attribute)
+                                .put("unit", s.unit).put("invert", s.invert))
+                        }
+                    })
+                    role.manual?.let { put("manual", it) }
+                    put("label", role.label)
+                    role.decimals?.let { put("decimals", it) }
+                    put("hidden", role.hidden)
+                })
+            }
+        })
+        json.put("display", JSONObject().put("fps", display.fps.key).put("weather", display.weather).put("hint", display.hint)
+            .put("battery_label", display.batteryLabel))
+        json.put("alerts", alerts.toJson())
+        json.put("controls", JSONArray().also { array -> controls.forEach { array.put(it.toJson()) } })
+        json.put("rules", JSONArray().also { array -> rules.forEach { array.put(it.toJson()) } })
+        json.put("smart", JSONObject().put("mode", smart.mode.key).put("local_executor", smart.localExecutor)
+            .put("armed_instance", smart.armedInstance).put("morning_hour", smart.morningHour)
+            .put("tariff_day", smart.tariffDay).put("tariff_night", smart.tariffNight)
+            .put("night_from", smart.nightFromHour).put("night_to", smart.nightToHour))
+        json.put("history", JSONObject().put("raw_days", history.rawDays).put("minute_days", history.minuteDays)
+            .put("hour_days", history.hourDays).put("day_years", history.dayYears).put("event_days", history.eventDays)
+            .put("limit_mb", history.limitMb))
+        json.put("demo", JSONObject().put("enabled", demo.enabled).put("scenario", demo.scenario))
+        return json
+    }
+
+    /** Блок [KEY] записывается в config плитки; остальные ключи остаются как были. Блок новой версии не трогается. */
+    fun writeTo(config: String): String {
+        val json = try { JSONObject(config) } catch (_: Exception) { JSONObject() }
+        if (readOnly) return json.toString()
+        return json.put(KEY, toJson()).toString()
+    }
+
+    /**
+     * Настройки после переноса на другой планшет или сервер HA: автоматика и локальный исполнитель выключены,
+     * правила сняты с охраны — пока владелец не включит заново (docs/energy-center.md, «Перенос»).
+     */
+    fun disarmed(): EnergyConfig = copy(smart = smart.copy(mode = SmartMode.OBSERVE, localExecutor = false, armedInstance = ""),
+        rules = rules.map { it.copy(armed = false) })
+
+    companion object {
+        const val TYPE = "energy_center"
+        const val KEY = "energy_center"
+        const val VERSION = 1
+        const val DEFAULT_TITLE = "Энергоцентр"
+        const val DEFAULT_SYSTEM = "main"
+        const val DEFAULT_WIDTH = 960
+        const val DEFAULT_HEIGHT = 540
+        const val MAX_MPPT = 8
+        const val MAX_BATTERIES = 6
+
+        /** Нет блока или он повреждён — пустой шаблон; запись только при сохранении. */
+        fun from(config: String): EnergyConfig {
+            val json = try { JSONObject(config).optJSONObject(KEY) } catch (_: Exception) { null } ?: return EnergyConfig()
+            return fromJson(json)
+        }
+
+        fun fromJson(json: JSONObject): EnergyConfig {
+            fun num(obj: JSONObject?, key: String, default: Double, min: Double = Double.NEGATIVE_INFINITY, max: Double = Double.POSITIVE_INFINITY) =
+                (obj?.optDouble(key, default) ?: default).takeIf { it.isFinite() && it in min..max } ?: default
+            val inverter = json.optJSONObject("inverter")
+            val topology = json.optJSONObject("topology")
+            val batteryJson = json.optJSONObject("battery")
+            val gridJson = json.optJSONObject("grid")
+            val displayJson = json.optJSONObject("display")
+            val smartJson = json.optJSONObject("smart")
+            val historyJson = json.optJSONObject("history")
+            val demoJson = json.optJSONObject("demo")
+            val batteries = topology?.optJSONArray("batteries")?.let { array ->
+                (0 until array.length()).mapNotNull { i ->
+                    val b = array.optJSONObject(i) ?: return@mapNotNull null
+                    Battery(
+                        id = b.optString("id").ifBlank { "b${i + 1}" },
+                        name = b.optString("name").ifBlank { if (i == 0) "АКБ" else "АКБ ${i + 1}" },
+                        chemistry = b.optString("chemistry"),
+                        capacityKwh = num(b, "capacity_kwh", 0.0, 0.0, 100_000.0),
+                        cells = b.optJSONArray("cells")?.let { c -> (0 until c.length()).map { c.optString(it).trim() }.filter { it.isNotEmpty() } }.orEmpty()
+                    )
+                }.distinctBy { it.id }.take(MAX_BATTERIES)
+            }?.takeIf { it.isNotEmpty() } ?: listOf(Battery())
+            val roles = LinkedHashMap<String, Role>()
+            json.optJSONObject("roles")?.let { obj ->
+                obj.keys().forEach { id ->
+                    val r = obj.optJSONObject(id) ?: return@forEach
+                    val sources = r.optJSONArray("sources")?.let { array ->
+                        (0 until array.length()).mapNotNull { i ->
+                            val s = array.optJSONObject(i) ?: return@mapNotNull null
+                            val entity = s.optString("entity_id").trim()
+                            if (entity.isEmpty()) null else Source(entity, s.optString("attribute").trim(), s.optString("unit").trim(), s.optBoolean("invert", false))
+                        }
+                    }.orEmpty()
+                    val manual = if (r.has("manual") && !r.isNull("manual")) r.optDouble("manual").takeIf { it.isFinite() } else null
+                    roles[id] = Role(id, sources, manual, r.optString("label"),
+                        if (r.has("decimals") && !r.isNull("decimals")) r.optInt("decimals").coerceIn(0, 4) else null, r.optBoolean("hidden", false))
+                }
+            }
+            val reserve = num(batteryJson, "reserve_pct", 30.0, 0.0, 100.0)
+            val target = num(batteryJson, "target_pct", 100.0, 0.0, 100.0).coerceAtLeast(reserve)
+            val defaults = GridRules()
+            return EnergyConfig(
+                systemId = json.optString("system_id").ifBlank { DEFAULT_SYSTEM },
+                inverterName = inverter?.optString("name")?.takeIf { it.isNotBlank() } ?: "Инвертор",
+                inverterModel = inverter?.optString("model").orEmpty(),
+                ratedPowerW = num(inverter, "rated_w", 0.0, 0.0, 10_000_000.0),
+                mpptCount = (topology?.optInt("mppt", 2) ?: 2).coerceIn(0, MAX_MPPT),
+                gridPhases = if ((topology?.optInt("grid_phases", 1) ?: 1) == 3) 3 else 1,
+                batteries = batteries,
+                battery = BatteryRules(reserve, target,
+                    num(batteryJson, "eta_charge", 1.0, 0.01, 1.0), num(batteryJson, "eta_discharge", 1.0, 0.01, 1.0),
+                    Estimation.of(batteryJson?.optString("estimation")), num(batteryJson, "idle_w", 15.0, 0.0, 10_000.0)),
+                grid = GridRules(
+                    num(gridJson, "nominal_v", defaults.nominalV, 1.0, 100_000.0), num(gridJson, "absent_below_v", defaults.absentBelowV, 0.0, 100_000.0),
+                    num(gridJson, "low_warn_v", defaults.lowWarnV, 0.0), num(gridJson, "low_crit_v", defaults.lowCritV, 0.0),
+                    num(gridJson, "high_warn_v", defaults.highWarnV, 0.0), num(gridJson, "high_crit_v", defaults.highCritV, 0.0),
+                    num(gridJson, "hysteresis_v", defaults.hysteresisV, 0.0, 100.0), num(gridJson, "nominal_hz", defaults.nominalHz, 1.0, 1_000.0),
+                    num(gridJson, "warn_hz", defaults.warnHz, 0.0), num(gridJson, "crit_hz", defaults.critHz, 0.0),
+                    (gridJson?.optInt("return_confirm_s", defaults.returnConfirmSec) ?: defaults.returnConfirmSec).coerceIn(0, 3_600),
+                    (gridJson?.optInt("primary_recover_s", defaults.primaryRecoverSec) ?: defaults.primaryRecoverSec).coerceIn(0, 3_600)),
+                roles = roles,
+                display = Display(Fps.of(displayJson?.optString("fps")), displayJson?.optBoolean("weather", true) ?: true,
+                    displayJson?.optBoolean("hint", true) ?: true, displayJson?.optString("battery_label").orEmpty()),
+                alerts = EnergyAlertConfig.fromJson(json.optJSONObject("alerts")),
+                controls = json.optJSONArray("controls")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(EnergyControlConfig::fromJson) } }
+                    .orEmpty().distinctBy { it.id },
+                rules = json.optJSONArray("rules")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(EnergyRuleConfig::fromJson) } }
+                    .orEmpty().distinctBy { it.id },
+                smart = Smart(SmartMode.of(smartJson?.optString("mode")), smartJson?.optBoolean("local_executor", false) ?: false,
+                    smartJson?.optString("armed_instance").orEmpty(), (smartJson?.optInt("morning_hour", 7) ?: 7).coerceIn(0, 23),
+                    num(smartJson, "tariff_day", 0.0, 0.0), num(smartJson, "tariff_night", 0.0, 0.0),
+                    (smartJson?.optInt("night_from", 23) ?: 23).coerceIn(0, 23), (smartJson?.optInt("night_to", 7) ?: 7).coerceIn(0, 23)),
+                history = Retention((historyJson?.optInt("raw_days", 7) ?: 7).coerceIn(1, 60), (historyJson?.optInt("minute_days", 35) ?: 35).coerceIn(1, 400),
+                    (historyJson?.optInt("hour_days", 365) ?: 365).coerceIn(1, 3_660), (historyJson?.optInt("day_years", 5) ?: 5).coerceIn(1, 30),
+                    (historyJson?.optInt("event_days", 365) ?: 365).coerceIn(1, 3_660), (historyJson?.optInt("limit_mb", 200) ?: 200).coerceIn(10, 5_000)),
+                demo = Demo(demoJson?.optBoolean("enabled", false) ?: false, demoJson?.optString("scenario")?.takeIf { it.isNotBlank() } ?: "V01"),
+                readOnly = json.optInt("version", VERSION) > VERSION,
+                raw = json.toString()
+            )
+        }
+
+        /** Config новой плитки: 16:9 и пустой шаблон; посторонние ключи и уже заданный размер сохраняются. */
+        fun newTileConfig(existing: String = "{}"): String {
+            val json = try { JSONObject(existing) } catch (_: Exception) { JSONObject() }
+            if (!json.has("button_size")) json.put("button_size", DEFAULT_WIDTH)
+            if (!json.has("widget_height")) json.put("widget_height", DEFAULT_HEIGHT)
+            if (!json.has(KEY)) json.put(KEY, EnergyConfig().toJson())
+            return json.toString()
+        }
+
+        fun entityIds(tiles: List<TileEntity>): Set<String> =
+            tiles.filter { it.type == TYPE }.flatMapTo(LinkedHashSet()) { from(it.config).entityIds }
+    }
+}
+
+/** Каталог ролей «Энергоцентра»: что измеряется, в чём и к какому узлу схемы относится. */
+internal object EnergyRoles {
+    enum class Kind(val unit: String) {
+        POWER("Вт"), VOLTAGE("В"), CURRENT("А"), FREQUENCY("Гц"), ENERGY("кВт·ч"), PERCENT("%"), TEMPERATURE("°C"),
+        APPARENT("ВА"), BINARY(""), TEXT(""), NUMBER("")
+    }
+
+    enum class Node(val title: String) { GRID("Внешняя сеть"), HOUSE("Дом"), INVERTER("Инвертор"), PV("Солнце"), BATTERY("АКБ"), WEATHER("Погода") }
+
+    data class Def(val id: String, val node: Node, val kind: Kind, val label: String,
+                   /** Значение можно ввести вручную (оценка с пометкой). */
+                   val manual: Boolean = false, val hint: String = "")
+
+    const val GRID_PRESENT = "grid_present"
+    const val GRID_POWER = "grid_power"
+    const val GRID_VOLTAGE = "grid_voltage"
+    const val GRID_CURRENT = "grid_current"
+    const val GRID_FREQUENCY = "grid_frequency"
+    const val GRID_IMPORT = "grid_energy_import"
+    const val GRID_EXPORT = "grid_energy_export"
+    const val HOUSE_POWERED = "house_powered"
+    const val HOUSE_POWER = "house_power"
+    const val HOUSE_VOLTAGE = "house_voltage"
+    const val HOUSE_CURRENT = "house_current"
+    const val HOUSE_FREQUENCY = "house_frequency"
+    const val HOUSE_APPARENT = "house_apparent"
+    const val HOUSE_ENERGY = "house_energy"
+    const val HOUSE_LIGHT = "house_light"
+    const val BYPASS = "bypass_external"
+    const val INV_MODE = "inv_mode"
+    const val INV_ONLINE = "inv_online"
+    const val INV_FAULT = "inv_fault"
+    const val INV_WARNING = "inv_warning"
+    const val INV_TEMPERATURE = "inv_temperature"
+    const val INV_LOAD = "inv_load_percent"
+    const val PV_POWER = "pv_power"
+    const val PV_ENERGY = "pv_energy"
+    const val BAT_POWER = "bat_power"
+    const val BAT_VOLTAGE = "bat_voltage"
+    const val BAT_CURRENT = "bat_current"
+    const val BAT_SOC = "bat_soc"
+    const val BAT_TEMPERATURE = "bat_temperature"
+    const val BAT_SOH = "bat_soh"
+    const val BAT_CYCLES = "bat_cycles"
+    const val BAT_CELL_MIN = "bat_cell_min"
+    const val BAT_CELL_MAX = "bat_cell_max"
+    const val BAT_CHARGE_ENERGY = "bat_energy_charge"
+    const val BAT_DISCHARGE_ENERGY = "bat_energy_discharge"
+    const val BAT_FAULT = "bat_fault"
+    const val WEATHER = "weather"
+    const val SUN = "sun"
+    const val PV_FORECAST = "pv_forecast"
+
+    fun pv(index: Int, what: String) = "pv${index}_$what"
+    /** Роль отдельного блока АКБ (со второго; первый и общая шина — без номера). */
+    fun bat(index: Int, what: String) = if (index <= 1) "bat_$what" else "bat${index}_$what"
+    fun phase(base: String, phase: Int) = if (phase <= 1) base else "${base}_l$phase"
+    /** Мощность одной фазы трёхфазной сети (общая — [GRID_POWER]). */
+    fun phasePower(phase: Int) = "grid_power_p$phase"
+
+    fun catalog(mppt: Int, batteries: Int, phases: Int): List<Def> = buildList {
+        add(Def(GRID_PRESENT, Node.GRID, Kind.BINARY, "Сеть есть (датчик)", hint = "Независимый датчик или контакт: «вкл» — сеть есть. Без него наличие сети определяется по напряжению."))
+        for (p in 1..phases) {
+            val suffix = if (phases == 3) " L$p" else ""
+            add(Def(phase(GRID_VOLTAGE, p), Node.GRID, Kind.VOLTAGE, "Сеть — напряжение$suffix"))
+            if (phases == 3) add(Def(phasePower(p), Node.GRID, Kind.POWER, "Сеть — мощность$suffix"))
+            add(Def(phase(GRID_CURRENT, p), Node.GRID, Kind.CURRENT, "Сеть — ток$suffix"))
+        }
+        add(Def(GRID_POWER, Node.GRID, Kind.POWER, if (phases == 3) "Сеть — мощность, всего" else "Сеть — мощность",
+            hint = "Плюс — берём из сети, минус — отдаём. Если у датчика наоборот — включите «обратный знак»." +
+                if (phases == 3) " Если не задана — сумма фаз." else ""))
+        add(Def(GRID_FREQUENCY, Node.GRID, Kind.FREQUENCY, "Сеть — частота"))
+        add(Def(GRID_IMPORT, Node.GRID, Kind.ENERGY, "Сеть — счётчик взятого"))
+        add(Def(GRID_EXPORT, Node.GRID, Kind.ENERGY, "Сеть — счётчик отданного"))
+
+        add(Def(HOUSE_POWERED, Node.HOUSE, Kind.BINARY, "Дом под напряжением (датчик)", hint = "Без него питание дома определяется по напряжению выхода."))
+        add(Def(HOUSE_POWER, Node.HOUSE, Kind.POWER, "Дом — мощность"))
+        add(Def(HOUSE_VOLTAGE, Node.HOUSE, Kind.VOLTAGE, "Дом — напряжение"))
+        add(Def(HOUSE_CURRENT, Node.HOUSE, Kind.CURRENT, "Дом — ток"))
+        add(Def(HOUSE_FREQUENCY, Node.HOUSE, Kind.FREQUENCY, "Дом — частота"))
+        add(Def(HOUSE_APPARENT, Node.HOUSE, Kind.APPARENT, "Дом — полная мощность"))
+        add(Def(HOUSE_ENERGY, Node.HOUSE, Kind.ENERGY, "Дом — счётчик энергии"))
+        add(Def(HOUSE_LIGHT, Node.HOUSE, Kind.BINARY, "Свет в окне", hint = "Любой свет в доме: горит — окно на картинке светится."))
+        add(Def(BYPASS, Node.HOUSE, Kind.BINARY, "Ручной байпас включён", hint = "Только датчик положения настоящего переключателя в обход инвертора."))
+
+        add(Def(INV_MODE, Node.INVERTER, Kind.TEXT, "Режим работы"))
+        add(Def(INV_ONLINE, Node.INVERTER, Kind.BINARY, "Инвертор на связи"))
+        add(Def(INV_FAULT, Node.INVERTER, Kind.TEXT, "Авария"))
+        add(Def(INV_WARNING, Node.INVERTER, Kind.TEXT, "Предупреждение"))
+        add(Def(INV_TEMPERATURE, Node.INVERTER, Kind.TEMPERATURE, "Температура инвертора"))
+        add(Def(INV_LOAD, Node.INVERTER, Kind.PERCENT, "Загрузка инвертора"))
+
+        add(Def(PV_POWER, Node.PV, Kind.POWER, "Солнце — мощность, всего", hint = "Если не задана — сумма входов."))
+        add(Def(PV_ENERGY, Node.PV, Kind.ENERGY, "Солнце — счётчик выработки"))
+        for (i in 1..mppt) {
+            add(Def(pv(i, "power"), Node.PV, Kind.POWER, "P$i — мощность"))
+            add(Def(pv(i, "voltage"), Node.PV, Kind.VOLTAGE, "P$i — напряжение"))
+            add(Def(pv(i, "current"), Node.PV, Kind.CURRENT, "P$i — ток"))
+        }
+        add(Def(PV_FORECAST, Node.PV, Kind.ENERGY, "Прогноз выработки на завтра", hint = "Готовый датчик прогноза из HA, если есть."))
+
+        for (i in 1..batteries) {
+            val name = if (batteries == 1) "АКБ" else if (i == 1) "АКБ 1 / общая шина" else "АКБ $i"
+            add(Def(bat(i, "soc"), Node.BATTERY, Kind.PERCENT, "$name — заряд"))
+            add(Def(bat(i, "power"), Node.BATTERY, Kind.POWER, "$name — мощность", hint = "Плюс — заряд, минус — разряд. Если не задана — напряжение × ток."))
+            add(Def(bat(i, "voltage"), Node.BATTERY, Kind.VOLTAGE, "$name — напряжение"))
+            add(Def(bat(i, "current"), Node.BATTERY, Kind.CURRENT, "$name — ток"))
+            add(Def(bat(i, "temperature"), Node.BATTERY, Kind.TEMPERATURE, "$name — температура"))
+            add(Def(bat(i, "soh"), Node.BATTERY, Kind.PERCENT, "$name — здоровье (BMS)"))
+            add(Def(bat(i, "cycles"), Node.BATTERY, Kind.NUMBER, "$name — циклы"))
+            add(Def(bat(i, "cell_min"), Node.BATTERY, Kind.VOLTAGE, "$name — ячейка, минимум"))
+            add(Def(bat(i, "cell_max"), Node.BATTERY, Kind.VOLTAGE, "$name — ячейка, максимум"))
+            add(Def(bat(i, "fault"), Node.BATTERY, Kind.TEXT, "$name — защита BMS"))
+        }
+        add(Def(BAT_CHARGE_ENERGY, Node.BATTERY, Kind.ENERGY, "АКБ — счётчик заряда"))
+        add(Def(BAT_DISCHARGE_ENERGY, Node.BATTERY, Kind.ENERGY, "АКБ — счётчик разряда"))
+
+        add(Def(WEATHER, Node.WEATHER, Kind.TEXT, "Погода", hint = "Сущность weather.* из HA."))
+        add(Def(SUN, Node.WEATHER, Kind.TEXT, "Солнце над горизонтом", hint = "Обычно sun.sun."))
+    }
+}

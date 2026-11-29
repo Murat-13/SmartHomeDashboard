@@ -1,0 +1,213 @@
+package com.example.smarthomedashboard
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** События «Энергоцентра», о которых можно оповещать (docs/energy-center.md, «Оповещения»). */
+internal enum class EnergyEvent(val key: String, val title: String, val critical: Boolean, val threshold: Double? = null,
+                                val unit: String = "", val defaultOn: Boolean = true) {
+    GRID_LOST("grid_lost", "Внешняя сеть пропала", true),
+    GRID_BACK("grid_back", "Внешняя сеть вернулась", false),
+    GRID_QUALITY("grid_quality", "Напряжение или частота сети вне нормы", false),
+    SOC_LOW("soc_low", "Низкий заряд АКБ", false, 30.0, "%"),
+    SOC_CRITICAL("soc_critical", "Критически низкий заряд АКБ", true, 10.0, "%"),
+    OVERLOAD("overload", "Перегрузка инвертора", true, 90.0, "%"),
+    INV_HOT("inv_hot", "Перегрев инвертора", true, 70.0, "°C"),
+    BAT_HOT("bat_hot", "Перегрев АКБ", true, 50.0, "°C"),
+    CELL_IMBALANCE("cell_imbalance", "Разбаланс ячеек", false, 100.0, "мВ", defaultOn = false),
+    FAULT("fault", "Авария инвертора или защита BMS", true),
+    DATA_LOST("data_lost", "Потеря данных", false, defaultOn = false),
+    RESERVE_SHORT("reserve_short", "Резерва может не хватить до утра", false, defaultOn = false),
+    SOURCE_SWITCH("source_switch", "Переход на резервный датчик или расхождение датчиков", false, defaultOn = false),
+    HOUSE_DARK("house_dark", "Дом обесточен", true),
+    AUTOMATION("automation", "Автоматика: ошибка действия", false);
+
+    companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } }
+}
+
+/** Как оповещать об одном событии. Визуальная отметка и журнал — всегда; звук, голос и телефон — по выбору. */
+internal data class EnergyAlertRule(
+    val enabled: Boolean,
+    val sound: Boolean = true,
+    val voice: Boolean = true,
+    val push: Boolean = false,
+    val threshold: Double? = null,
+    /** Событие должно держаться столько секунд, прежде чем прозвучит (на картинке видно сразу). */
+    val delaySec: Int = 0,
+    /** Повтор, пока событие длится; 0 — один раз. */
+    val repeatMin: Int = 0,
+    /** Звучать в тихие часы. */
+    val night: Boolean = false
+)
+
+internal data class EnergyAlertConfig(
+    val rules: Map<EnergyEvent, EnergyAlertRule> = emptyMap(),
+    val quietFromHour: Int = 23,
+    val quietToHour: Int = 7,
+    /** Служба HA для уведомления на телефон, например `notify.mobile_app_…`; пусто — не отправлять. */
+    val pushService: String = ""
+) {
+    fun rule(event: EnergyEvent): EnergyAlertRule = rules[event]
+        ?: EnergyAlertRule(enabled = event.defaultOn, threshold = event.threshold, night = event.critical,
+            delaySec = if (event == EnergyEvent.GRID_LOST || event == EnergyEvent.FAULT || event == EnergyEvent.HOUSE_DARK) 0 else 30)
+
+    fun with(event: EnergyEvent, rule: EnergyAlertRule) = copy(rules = rules + (event to rule))
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("quiet_from", quietFromHour)
+        put("quiet_to", quietToHour)
+        put("push_service", pushService)
+        put("events", JSONObject().also { obj ->
+            rules.forEach { (event, r) ->
+                obj.put(event.key, JSONObject().put("enabled", r.enabled).put("sound", r.sound).put("voice", r.voice).put("push", r.push)
+                    .put("delay_s", r.delaySec).put("repeat_min", r.repeatMin).put("night", r.night)
+                    .apply { r.threshold?.let { put("threshold", it) } })
+            }
+        })
+    }
+
+    companion object {
+        fun fromJson(json: JSONObject?): EnergyAlertConfig {
+            json ?: return EnergyAlertConfig()
+            val rules = LinkedHashMap<EnergyEvent, EnergyAlertRule>()
+            json.optJSONObject("events")?.let { obj ->
+                obj.keys().forEach { key ->
+                    val event = EnergyEvent.of(key) ?: return@forEach
+                    val r = obj.optJSONObject(key) ?: return@forEach
+                    rules[event] = EnergyAlertRule(
+                        enabled = r.optBoolean("enabled", event.defaultOn), sound = r.optBoolean("sound", true),
+                        voice = r.optBoolean("voice", true), push = r.optBoolean("push", false),
+                        threshold = if (r.has("threshold")) r.optDouble("threshold").takeIf { it.isFinite() } else event.threshold,
+                        delaySec = r.optInt("delay_s", 0).coerceIn(0, 3_600), repeatMin = r.optInt("repeat_min", 0).coerceIn(0, 1_440),
+                        night = r.optBoolean("night", event.critical))
+                }
+            }
+            return EnergyAlertConfig(rules, json.optInt("quiet_from", 23).coerceIn(0, 23), json.optInt("quiet_to", 7).coerceIn(0, 23),
+                json.optString("push_service").trim())
+        }
+    }
+}
+
+/** Защита одной команды (решение 6): свободно, подтверждение, PIN или запрет. */
+internal enum class EnergyPolicy(val key: String, val title: String) {
+    FREE("free", "Без подтверждения"), CONFIRM("confirm", "С подтверждением"), PIN("pin", "Подтверждение и PIN"), FORBIDDEN("forbidden", "Запрещено");
+    companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } ?: PIN }
+}
+
+/**
+ * Одна функция управления: сущность HA, которой отдаётся команда, и где читать факт. Панель — не драйвер инвертора:
+ * что умеет сущность (варианты `select`, пределы `number`), берётся из её атрибутов в HA.
+ */
+internal data class EnergyControlConfig(
+    val id: String,
+    val kind: Kind,
+    val label: String,
+    val entityId: String,
+    /** Где читать фактическое значение; пусто — та же сущность. */
+    val readbackEntity: String = "",
+    val policy: EnergyPolicy = EnergyPolicy.PIN,
+    /** Свои пределы уже́, чем у сущности (null — как в HA). */
+    val min: Double? = null,
+    val max: Double? = null,
+    /** Русские подписи вариантов: «SBU» → «Солнце → АКБ → Сеть». */
+    val optionLabels: Map<String, String> = emptyMap(),
+    val timeoutSec: Int = 20
+) {
+    enum class Kind(val key: String, val title: String, val group: String) {
+        PRIORITY("priority", "Приоритет питания", "mode"),
+        CHARGE_SOURCE("charge_source", "Источник заряда", "charge_source"),
+        CHARGE_CURRENT("charge_current", "Ток заряда", "charge"),
+        RESERVE("reserve", "Резерв АКБ в инверторе", "reserve"),
+        TARGET_SOC("target_soc", "Цель заряда", "charge"),
+        DAY_NIGHT("day_night", "Режим день / ночь", "mode"),
+        FORCE_CHARGE("force_charge", "Заряд от сети", "charge"),
+        LOAD("load", "Необязательная нагрузка", "load"),
+        HA_AUTOMATION("ha_automation", "Автоматизация Home Assistant", "automation"),
+        CUSTOM("custom", "Своя функция", "custom");
+        companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } ?: CUSTOM }
+    }
+
+    val readback get() = readbackEntity.ifBlank { entityId }
+    val domain get() = entityId.substringBefore('.', "")
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind.key).put("label", label).put("entity_id", entityId)
+        .put("readback", readbackEntity).put("policy", policy.key).put("timeout_s", timeoutSec)
+        .apply { min?.let { put("min", it) }; max?.let { put("max", it) } }
+        .put("option_labels", JSONObject().also { obj -> optionLabels.forEach { (k, v) -> obj.put(k, v) } })
+
+    companion object {
+        /** Домены, которыми панель умеет управлять. Остальные сущности для команд не принимаются. */
+        val DOMAINS = setOf("select", "input_select", "number", "input_number", "switch", "input_boolean", "automation", "script")
+
+        fun fromJson(json: JSONObject): EnergyControlConfig? {
+            val id = json.optString("id").takeIf { it.isNotBlank() } ?: return null
+            val labels = json.optJSONObject("option_labels")?.let { obj -> obj.keys().asSequence().associateWith { obj.optString(it) } }.orEmpty()
+            fun number(key: String) = if (json.has(key) && !json.isNull(key)) json.optDouble(key).takeIf { it.isFinite() } else null
+            return EnergyControlConfig(id, Kind.of(json.optString("kind")), json.optString("label"), json.optString("entity_id").trim(),
+                json.optString("readback").trim(), EnergyPolicy.of(json.optString("policy")), number("min"), number("max"), labels,
+                json.optInt("timeout_s", 20).coerceIn(5, 600))
+        }
+    }
+}
+
+/**
+ * Правило автоматики. Исполнитель у правила один (решение 2): панель ([Executor.LOCAL]) или сервер HA
+ * ([Executor.HA] — готовая автоматизация `automation.*`, которую панель только включает и выключает).
+ */
+internal data class EnergyRuleConfig(
+    val id: String,
+    val name: String,
+    /** Правило разрешено владельцем под PIN. Новое, импортированное или перенесённое — всегда false. */
+    val armed: Boolean = false,
+    val executor: Executor = Executor.LOCAL,
+    /** Для [Executor.HA]: автоматизация на сервере. */
+    val haAutomation: String = "",
+    /** Окно времени в минутах от полуночи; from == to — весь день; через полночь — допустимо. */
+    val fromMinute: Int = 0,
+    val toMinute: Int = 0,
+    /** Дни недели, бит 0 — понедельник; 0 — каждый день. */
+    val days: Int = 0,
+    val conditions: List<Condition> = emptyList(),
+    /** Что сделать: функция управления и значение. */
+    val controlId: String = "",
+    val value: String = "",
+    val cooldownMin: Int = 30
+) {
+    enum class Executor(val key: String, val title: String) {
+        LOCAL("local", "Этот планшет"), HA("ha", "Сервер Home Assistant");
+        companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } ?: LOCAL }
+    }
+
+    /** Условие по показанию: «заряд АКБ < 40». Все условия правила должны выполняться одновременно. */
+    data class Condition(val what: String, val below: Boolean, val value: Double)
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("armed", armed).put("executor", executor.key)
+        .put("ha_automation", haAutomation).put("from_min", fromMinute).put("to_min", toMinute).put("days", days)
+        .put("control", controlId).put("value", value).put("cooldown_min", cooldownMin)
+        .put("conditions", JSONArray().also { array ->
+            conditions.forEach { array.put(JSONObject().put("what", it.what).put("below", it.below).put("value", it.value)) }
+        })
+
+    companion object {
+        const val SOC = "soc"
+        const val GRID = "grid"
+        const val PV = "pv"
+        const val HOUSE = "house"
+        val SUBJECTS = linkedMapOf(SOC to "Заряд АКБ, %", PV to "Солнце, Вт", HOUSE to "Дом, Вт", GRID to "Сеть есть (1) / нет (0)")
+
+        fun fromJson(json: JSONObject): EnergyRuleConfig? {
+            val id = json.optString("id").takeIf { it.isNotBlank() } ?: return null
+            val conditions = json.optJSONArray("conditions")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    val c = a.optJSONObject(i) ?: return@mapNotNull null
+                    val value = c.optDouble("value").takeIf { it.isFinite() } ?: return@mapNotNull null
+                    Condition(c.optString("what"), c.optBoolean("below", true), value).takeIf { it.what in SUBJECTS }
+                }
+            }.orEmpty()
+            return EnergyRuleConfig(id, json.optString("name"), json.optBoolean("armed", false), Executor.of(json.optString("executor")),
+                json.optString("ha_automation").trim(), json.optInt("from_min", 0).coerceIn(0, 1_439), json.optInt("to_min", 0).coerceIn(0, 1_439),
+                json.optInt("days", 0) and 0x7F, conditions, json.optString("control"), json.optString("value"),
+                json.optInt("cooldown_min", 30).coerceIn(1, 1_440))
+        }
+    }
+}

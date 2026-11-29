@@ -108,6 +108,7 @@ class TileSettingsActivity : PinProtectedActivity() {
                 // Источники «АКБ Modern» выбираются по каждому показателю в её редакторе.
                 val isModern = typeAt(position) == BatteryModernConfig.TYPE || typeAt(position) == PowerModernConfig.TYPE ||
                     typeAt(position) == HomeClimateConfig.TYPE || typeAt(position) == InverterModernConfig.TYPE ||
+                    typeAt(position) == EnergyConfig.TYPE ||
                     DoorbellConfig.isVideo(typeAt(position)) || typeAt(position) == GateTileConfig.TYPE
                 btnEditChildren.visibility = if (isGroup) View.VISIBLE else View.GONE
                 btnSelectSensors.visibility = if (isGroup || isModern) View.GONE else View.VISIBLE
@@ -123,6 +124,9 @@ class TileSettingsActivity : PinProtectedActivity() {
                 }
                 if (tileId == null && typeAt(position) == InverterModernConfig.TYPE && etTitle.text.isBlank()) {
                     etTitle.setText(InverterModernConfig.DEFAULT_TITLE)
+                }
+                if (tileId == null && typeAt(position) == EnergyConfig.TYPE && etTitle.text.isBlank()) {
+                    etTitle.setText(EnergyConfig.DEFAULT_TITLE)
                 }
                 if (tileId == null && typeAt(position) == DoorbellConfig.TYPE && etTitle.text.isBlank()) {
                     etTitle.setText(DoorbellConfig.DEFAULT_TITLE)
@@ -266,6 +270,7 @@ class TileSettingsActivity : PinProtectedActivity() {
             DoorbellConfig.TYPE -> 11
             DoorbellConfig.CAMERA_TYPE -> 12
             GateTileConfig.TYPE -> 13
+            EnergyConfig.TYPE -> 14
             else -> 0
         }
         spinnerType.setSelection(typeIndex)
@@ -323,7 +328,7 @@ class TileSettingsActivity : PinProtectedActivity() {
         val container = when (type) {
             "button", "group" -> "bottom_panel"
             "clock", "sensor", "battery", "weather", BatteryModernConfig.TYPE, PowerModernConfig.TYPE, HomeClimateConfig.TYPE,
-            InverterModernConfig.TYPE, DoorbellConfig.TYPE, DoorbellConfig.CAMERA_TYPE, GateTileConfig.TYPE -> "grid"
+            InverterModernConfig.TYPE, DoorbellConfig.TYPE, DoorbellConfig.CAMERA_TYPE, GateTileConfig.TYPE, EnergyConfig.TYPE -> "grid"
             else -> "grid"
         }
 
@@ -407,6 +412,8 @@ class TileSettingsActivity : PinProtectedActivity() {
             DoorbellConfig.CAMERA_TYPE -> DoorbellConfig.newTileConfig(existingConfig.toString(), camera = true)
             // «Калитка или ворота»: кнопка 2:1 и первый проход из списка «Калитки и ворота».
             GateTileConfig.TYPE -> GateTileConfig.newTileConfig(existingConfig.toString(), GateStore.load(this).firstOrNull { it.ready }?.id)
+            // «Энергоцентр»: 16:9 и пустой шаблон; сохранённые настройки не сбрасываются.
+            EnergyConfig.TYPE -> EnergyConfig.newTileConfig(existingConfig.toString())
             else -> existingConfig.toString()
         }
 
@@ -439,6 +446,7 @@ class TileSettingsActivity : PinProtectedActivity() {
         11 -> DoorbellConfig.TYPE
         12 -> DoorbellConfig.CAMERA_TYPE
         13 -> GateTileConfig.TYPE
+        14 -> EnergyConfig.TYPE
         else -> "sensor"
     }
 
@@ -512,6 +520,8 @@ class TileSettingsActivity : PinProtectedActivity() {
                 "Какой проход показывать — в редакторе плитки; сами проходы — в Настройках, «Калитки и ворота»."
             typeAt(spinnerType.selectedItemPosition) == InverterModernConfig.TYPE ->
                 "Датчики инвертора выбираются в редакторе плитки: в режиме редактирования нажмите на плитку."
+            typeAt(spinnerType.selectedItemPosition) == EnergyConfig.TYPE ->
+                "Датчики сети, солнца, АКБ и дома выбираются в редакторе плитки: в режиме редактирования нажмите на плитку."
             typeAt(spinnerType.selectedItemPosition) == HomeClimateConfig.TYPE ->
                 "Погода и комнаты выбираются в редакторе плитки: в режиме редактирования нажмите на плитку."
             typeAt(spinnerType.selectedItemPosition) == BatteryModernConfig.TYPE ||
@@ -614,6 +624,7 @@ class TileSettingsActivity : PinProtectedActivity() {
             else if (original.type == DoorbellConfig.TYPE) 11
             else if (original.type == DoorbellConfig.CAMERA_TYPE) 12
             else if (original.type == GateTileConfig.TYPE) 13
+            else if (original.type == EnergyConfig.TYPE) 14
             else listOf("sensor", "button", "group", "battery", "clock", "weather", BatteryModernConfig.TYPE).indexOf(original.type).coerceAtLeast(0)
         val draft = try {
             saved?.getString("sensor_draft")?.let(SensorTileDraft::restore) ?: SensorTileDraft(original)
