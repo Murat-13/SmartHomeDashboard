@@ -496,6 +496,18 @@ class EnergyCenterLogicTest {
         assertEquals(0, EnergyImport.from(tiles, result.config).taken)
     }
 
+    @Test fun newTileShrinksIntoFreePlaceInsteadOfCoveringNeighbours() {
+        // Страница занята, свободно только окно 520×320 слева вверху: плитка 960×540 встаёт туда в половину размера, 16:9.
+        fun tile(id: String, x: Int, y: Int, w: Int, h: Int) = TileEntity(id, "sensor", "grid", id, x, y, 1, 1, config = """{"button_size":$w,"widget_height":$h}""")
+        val busy = listOf(tile("a", 560, 40, 1340, 1060), tile("b", 20, 380, 520, 720))
+        val full = TilePlacement.place(busy, "grid", EnergyConfig.DEFAULT_WIDTH, EnergyConfig.DEFAULT_HEIGHT, 1920, 1200)
+        assertTrue("без уменьшения плитка легла бы на соседей", full.overlap > 0)
+        val spot = TilePlacement.place(busy, "grid", EnergyConfig.DEFAULT_WIDTH, EnergyConfig.DEFAULT_HEIGHT, 1920, 1200, TilePlacement.VIDEO_SCALES)
+        assertEquals(0L, spot.overlap)
+        assertEquals(480 to 270, spot.width to spot.height)
+        assertTrue(spot.x + spot.width <= 560 && spot.y + spot.height <= 380)
+    }
+
     @Test fun everyRoleEntityIsFoundBySubscriptionScanner() {
         val c = config(EnergyConfig(mpptCount = 3, gridPhases = 3, batteries = listOf(EnergyConfig.Battery(cells = listOf("sensor.cell_1", "sensor.cell_2")), EnergyConfig.Battery("b2", "АКБ 2"))))
             .withRole(EnergyConfig.Role("grid_voltage", listOf(EnergyConfig.Source("s.grid_voltage"), EnergyConfig.Source("sensor.backup_voltage"))))

@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.View
+import androidx.core.graphics.withClip
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -197,6 +198,9 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
     private fun wireOf(zone: Zone) = when (zone) {
         Zone.PV -> pvWire; Zone.GRID -> gridWire; Zone.HOUSE -> houseWire; Zone.BATTERY -> batWire; else -> bypassWire
     }
+
+    /** Касание схемы обрабатывает её владелец (редактор, раскрытая карточка); для спецвозможностей — обычное нажатие. */
+    override fun performClick(): Boolean = super.performClick()
 
     /** Узел схемы под точкой (координаты View): раскрытая карточка ведёт по касанию к его подробностям. */
     fun zoneAt(x: Float, y: Float): Zone? = when {
@@ -692,9 +696,11 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         val box = min(r.height() * 0.84f, r.width() * 0.34f)
         val left = r.left + r.width() * 0.035f
         val top = r.centerY() - box / 2f
-        tmp.set(left, top, left + box, top + box)
-        canvas.save()
-        canvas.clipRect(tmp)
+        canvas.withClip(left, top, left + box, top + box) { drawSkyInside(this, s, left, top, box) }
+    }
+
+    private fun drawSkyInside(canvas: Canvas, s: EnergyState, left: Float, top: Float, box: Float) {
+        val r = rPv
         val sky = s.sky
         val night = sky.daylight == EnergyState.Daylight.NIGHT
         val low = sky.daylight == EnergyState.Daylight.DAWN || sky.daylight == EnergyState.Daylight.DUSK
@@ -779,7 +785,6 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
             canvas.drawLine(px + skew + (pw - skew) * t, py, px + (pw - skew) * t, py + ph, iconPaint)
         }
         canvas.drawLine(px + skew * 0.5f, py + ph * 0.5f, px + pw - skew * 0.5f, py + ph * 0.5f, iconPaint)
-        canvas.restore()
     }
 
     private fun cloud(canvas: Canvas, cx: Float, cy: Float, size: Float, shade: Int) {
@@ -889,12 +894,9 @@ internal class EnergyFlowView(context: Context) : View(context), ModernHideAware
         glass(canvas, rBody, level, radius, 1f, strong = true)
         if (known && soc > 0.002f) {
             val inner = radius * 0.72f
-            canvas.save()
-            canvas.clipRect(rInner.left, rInner.top, rInner.left + rInner.width() * soc.coerceIn(0f, 1f), rInner.bottom)
             fillPaint.shader = LinearGradientCache.get(rInner.left, rInner.top, rInner.left, rInner.bottom, alpha(level, 150), alpha(level, 70))
-            canvas.drawRoundRect(rInner, inner, inner, fillPaint)
+            canvas.withClip(rInner.left, rInner.top, rInner.left + rInner.width() * soc.coerceIn(0f, 1f), rInner.bottom) { drawRoundRect(rInner, inner, inner, fillPaint) }
             fillPaint.shader = null
-            canvas.restore()
             // Передний край заряда — светлая черта.
             val edge = rInner.left + rInner.width() * soc.coerceIn(0f, 1f)
             strokePaint.strokeWidth = (unit * 0.03f).coerceAtLeast(1f)

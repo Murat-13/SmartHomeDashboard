@@ -460,7 +460,8 @@ class TileSettingsActivity : PinProtectedActivity() {
         // Новая плитка — на ту страницу, с которой её добавили; место ищется только среди её плиток.
         val page = intent.getIntExtra(EXTRA_PAGE, 0).coerceAtLeast(0)
         // Плитка с видео (4:3, полэкрана в высоту) при нехватке места создаётся меньше, а не поверх соседей.
-        val video = type == DoorbellConfig.TYPE || type == DoorbellConfig.CAMERA_TYPE
+        // «Энергоцентр» (16:9, полэкрана) тоже умеет быть меньше: на занятой странице он встаёт в свободное место, а не на соседей.
+        val video = type == DoorbellConfig.TYPE || type == DoorbellConfig.CAMERA_TYPE || type == EnergyConfig.TYPE
         val spot = TilePlacement.place(
             tileManager.getAllTiles().filter { it.page == page }, container, size.width, size.height, windowW, windowH,
             if (video) TilePlacement.VIDEO_SCALES else listOf(1f)

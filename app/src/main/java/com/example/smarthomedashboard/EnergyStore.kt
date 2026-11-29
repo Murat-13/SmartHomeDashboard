@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
 import java.io.Writer
 
 /**
@@ -40,21 +41,26 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
     fun write(system: String, samples: List<Sample>, minutes: List<Bucket>, energy: Map<Pair<Long, String>, Pair<Double, Long>>) {
         if (samples.isEmpty() && minutes.isEmpty() && energy.isEmpty()) return
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.transaction {
             samples.forEach { s ->
                 db.insertWithOnConflict("sample", null, ContentValues().apply {
                     put("sys", system); put("series", s.series); put("ts", s.ts); put("v", s.value); put("q", if (s.restored) 2 else 1)
                 }, if (s.restored) SQLiteDatabase.CONFLICT_IGNORE else SQLiteDatabase.CONFLICT_REPLACE)  // восстановленное из HA не затирает своё
             }
             minutes.forEach { b -> putBucket(db, system, b, MINUTE_MS) }
-            energy.forEach { (key, add) ->
-                db.execSQL("INSERT INTO energy (sys, day, k, kwh, covered) VALUES (?, ?, ?, ?, ?) " +
-                    "ON CONFLICT(sys, day, k) DO UPDATE SET kwh = kwh + excluded.kwh, covered = covered + excluded.covered",
-                    arrayOf<Any>(system, key.first, key.second, add.first, add.second))
+            // Прибавка к суткам: обновить строку, а если её нет — вставить. Без «ON CONFLICT … DO UPDATE»: SQLite в Android 7–9 его не знает.
+            if (energy.isNotEmpty()) {
+                val update = db.compileStatement("UPDATE energy SET kwh = kwh + ?, covered = covered + ? WHERE sys = ? AND day = ? AND k = ?")
+                energy.forEach { (key, add) ->
+                    update.clearBindings()
+                    update.bindDouble(1, add.first); update.bindLong(2, add.second); update.bindString(3, system); update.bindLong(4, key.first); update.bindString(5, key.second)
+                    if (update.executeUpdateDelete() == 0) db.insert("energy", null, ContentValues().apply {
+                        put("sys", system); put("day", key.first); put("k", key.second); put("kwh", add.first); put("covered", add.second)
+                    })
+                }
+                update.close()
             }
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        }
     }
 
     private fun putBucket(db: SQLiteDatabase, system: String, b: Bucket, res: Long) {
@@ -187,8 +193,9 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
         listOf("sample", "bucket", "energy", "event", "kv").forEach { db.delete(it, "sys = ?", arrayOf(system)) }
     }
 
-    fun sizeBytes(): Long = readableDatabase.rawQuery("SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()", null).use {
-        if (it.moveToFirst()) it.getLong(0) else 0L
+    fun sizeBytes(): Long {
+        fun pragma(name: String) = readableDatabase.rawQuery("PRAGMA $name", null).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+        return pragma("page_count") * pragma("page_size")
     }
 
     /**

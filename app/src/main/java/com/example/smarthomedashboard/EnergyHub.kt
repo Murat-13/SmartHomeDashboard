@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.edit
 import org.json.JSONObject
 import java.io.File
 import java.util.Calendar
@@ -94,8 +95,9 @@ internal class EnergyHub {
     private fun db(): EnergyStore? = store ?: app?.let { EnergyStore(it).also { s -> store = s } }
     private fun key(system: Plant): String? = instance?.let { EnergyStore.system(it, system.id) }
 
-    fun memory(systemId: String): EnergyMemory = system(systemId).memory
-    fun system(systemId: String): Plant = systems.getOrPut(systemId) { Plant(systemId) }
+    private fun system(systemId: String): Plant = systems.getOrPut(systemId) { Plant(systemId) }
+    /** Память систем без живой плитки (предпросмотр до первой настройки): в запись и оповещения не попадает. */
+    private val orphans = HashMap<String, EnergyMemory>()
     fun find(systemId: String): Plant? = systems[systemId]
 
     /**
@@ -108,6 +110,7 @@ internal class EnergyHub {
         val live = LinkedHashMap<String, EnergyConfig>()
         configs.filter { !it.demo.enabled }.forEach { live.putIfAbsent(it.systemId, it) }
         systems.keys.retainAll(live.keys)
+        orphans.clear()
         entityIndex.clear()
         live.forEach { (id, config) ->
             val system = system(id)
@@ -154,9 +157,9 @@ internal class EnergyHub {
 
     /** Состояние для плитки: тот же расчёт и та же память, что у записи и оповещений. */
     fun state(config: EnergyConfig, source: EnergyInputs = inputs(), now: Long = clock(), wallNow: Long = wallClock()): EnergyState {
-        val system = system(config.systemId)
-        val tele = EnergyTelemetry.read(config, source, system.memory.sources, now)
-        return EnergyModel.compute(config, tele, system.memory, now, wallNow)
+        val memory = systems[config.systemId]?.memory ?: orphans.getOrPut(config.systemId) { EnergyMemory() }
+        val tele = EnergyTelemetry.read(config, source, memory.sources, now)
+        return EnergyModel.compute(config, tele, memory, now, wallNow)
     }
 
     /** Один проход: показания → состояние → история, оценка АКБ, оповещения, команды и автоматика. */
@@ -274,7 +277,9 @@ internal class EnergyHub {
             val keep = system.config.history
             io.execute {
                 try {
-                    db.rollHours(namespace, wall - 3 * EnergyStore.HOUR_MS, wall - wall % EnergyStore.HOUR_MS)
+                    // Только целые часы: неполный час не заменяет уже посчитанный.
+                    val to = wall - wall % EnergyStore.HOUR_MS
+                    db.rollHours(namespace, to - 3 * EnergyStore.HOUR_MS, to)
                     db.retain(namespace, wall, keep)
                 } catch (_: RuntimeException) {}
             }
@@ -366,6 +371,7 @@ internal class EnergyHub {
         recorder.flushOpenMinutes()
         val batch = recorder.drain()
         db.write(namespace, batch.samples.map { it.copy(restored = true) }, batch.minutes, batch.energy)
+        db.rollHours(namespace, start - start % EnergyStore.HOUR_MS, end - end % EnergyStore.HOUR_MS)
     }
 
     private fun iso(ms: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
@@ -441,7 +447,7 @@ internal class EnergyHub {
     fun exportCsv(systemId: String, from: Long, to: Long, file: File, done: (Int?) -> Unit) = query(systemId, null, done) { db, namespace ->
         file.parentFile?.mkdirs()
         file.bufferedWriter(Charsets.UTF_8).use { out ->
-            out.write("﻿")
+            out.write(0xFEFF)   // метка UTF-8 для таблиц: числом, а не символом в исходнике
             db.exportCsv(namespace, from, to, out) { series -> EnergyRecorder.SERIES.firstOrNull { it.key == series }?.let { it.title to it.unit } ?: (series to "") }
         }
     }
@@ -488,9 +494,6 @@ internal class EnergyHub {
         systems.values.forEach { system -> key(system)?.let { flush(system, it, now, force = true) } }
     }
 
-    /** Память удалённых энергосистем не копится (плитки в демонстрации память панели не занимают). */
-    fun retain(systemIds: Set<String>) { systems.keys.retainAll(systemIds) }
-
     companion object {
         private const val TAG = "EnergyCenter"
         /** Ключ сервера HA текущего подключения панели — редактору, чтобы запомнить, для какого сервера разрешена автоматика. */
@@ -504,7 +507,7 @@ internal class EnergyHub {
         fun deviceId(context: Context): String {
             val prefs = context.applicationContext.getSharedPreferences("energy_center_device", Context.MODE_PRIVATE)
             prefs.getString("id", null)?.takeIf { it.isNotBlank() }?.let { return it }
-            return java.util.UUID.randomUUID().toString().also { prefs.edit().putString("id", it).apply() }
+            return java.util.UUID.randomUUID().toString().also { id -> prefs.edit { putString("id", id) } }
         }
         const val MIN_PROCESS_MS = 1_000L
         const val HEARTBEAT_MS = 10_000L

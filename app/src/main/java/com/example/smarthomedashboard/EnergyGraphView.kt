@@ -67,6 +67,8 @@ internal class EnergyGraphView(context: Context) : View(context) {
         kilo = unit == "Вт" && maxOf(kotlin.math.abs(low), kotlin.math.abs(high)) >= 2_000
         cursor = -1f
         cursorText = ""
+        contentDescription = if (lines.all { it.points.isEmpty() }) "График: данных за период нет" else "График: " + lines.filter { it.points.isNotEmpty() }
+            .joinToString(", ") { line -> "${line.title} от ${number(line.points.minOf { it.min })} до ${number(line.points.maxOf { it.max })} ${if (kilo) "кВт" else unit}" }
         rebuild()
         invalidate()
     }

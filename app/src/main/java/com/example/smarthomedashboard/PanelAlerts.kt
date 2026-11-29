@@ -146,6 +146,17 @@ internal class PanelAlertMonitor {
         return out.filter { allow(it.event, settings, now) }
     }
 
+    /**
+     * Общий перерыв между повторами одного события — без проверки выключателя в настройках голоса: у «Энергоцентра» свои
+     * выключатели событий, но «сеть пропала» у него и у старой плитки не должно прозвучать дважды.
+     */
+    fun cooldown(event: AlertEvent, now: Long): Boolean {
+        val last = lastSpoken[event]
+        if (last != null && now - last < event.cooldownMs) return false
+        lastSpoken[event] = now
+        return true
+    }
+
     /** Событие от плитки домофона (звонок, потеря связи) проходит те же фильтры. */
     fun external(alert: Alert, settings: VoiceAlertSettings, now: Long): Alert? = alert.takeIf { allow(it.event, settings, now) }
 
@@ -312,13 +323,13 @@ internal object PanelAlerts {
     /**
      * Событие «Энергоцентра» (docs/energy-center.md): пороги, задержки и повторы — у [EnergyAlertEngine]; здесь общая очередь
      * голоса, громкость и тихие часы панели. [shared] — то же событие, что у старых плиток («сеть пропала», «низкий заряд»…):
-     * общий перерыв между повторами не даёт ему прозвучать дважды, и выключатель этого события в настройках голоса действует.
+     * общий перерыв между повторами не даёт ему прозвучать дважды; включено ли событие — решают настройки плитки.
      * [phrase] null — только сигнал. [night] — событие разрешено на ночь: звучит обычной громкостью и в тихие часы.
      */
     fun energy(phrase: String?, shared: AlertEvent?, tone: Boolean, night: Boolean) {
         if (app == null || !enabled || SafeStart.active) return
         val s = settings()
-        if (shared != null && monitor.external(Alert(shared, phrase.orEmpty()), s, android.os.SystemClock.uptimeMillis()) == null) return
+        if (shared != null && !monitor.cooldown(shared, android.os.SystemClock.uptimeMillis())) return
         val minute = java.util.Calendar.getInstance().let { it.get(java.util.Calendar.HOUR_OF_DAY) * 60 + it.get(java.util.Calendar.MINUTE) }
         val volume = if (night) s.volumePercent.coerceIn(0, 100) / 100f else s.volumeAt(minute)
         if (volume <= 0f || (phrase == null && !tone)) return
