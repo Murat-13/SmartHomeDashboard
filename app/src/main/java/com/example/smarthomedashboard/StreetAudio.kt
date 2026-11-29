@@ -53,6 +53,11 @@ internal class StreetAudio : StreetSource {
     @Volatile var silent = false
     /** Во сколько раз убавить звук улицы в динамике планшета ([TalkTablet]); 1 — как пришёл. */
     @Volatile var gain = 1f
+    /** Голос гостя через [GuestVoice] (срез гула, шумоподавление, выравнивание громкости); false — как пришёл (сравнение). */
+    @Volatile var enhance = true
+    /** Среднее усиление голоса гостя за последний приём — для журнала. */
+    @Volatile var guestGain = 1.0
+        private set
     /** Писать звук в проверочную запись разговора ([TalkDebug]); у прослушивания мелодии ([DoorChime]) — нет. */
     @Volatile var debug = true
     /**
@@ -225,6 +230,12 @@ internal class StreetAudio : StreetSource {
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, aac.sampleRate, aac.channels).apply {
             setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(aac.config))
             setInteger(MediaFormat.KEY_IS_ADTS, 0)
+            // Выравнивание громкости и сжатие декодера Android (по умолчанию «шумная обстановка», цель −16 дБ) выключены: при
+            // метаданных в потоке они сжимали и «качали» голос гостя, а громкость задаёт [GuestVoice].
+            setInteger(MediaFormat.KEY_AAC_DRC_TARGET_REFERENCE_LEVEL, -1)
+            setInteger(MediaFormat.KEY_AAC_DRC_BOOST_FACTOR, 0)
+            setInteger(MediaFormat.KEY_AAC_DRC_ATTENUATION_FACTOR, 0)
+            if (android.os.Build.VERSION.SDK_INT >= 28) setInteger(MediaFormat.KEY_AAC_DRC_EFFECT_TYPE, -1)
         }
         return MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply { configure(format, null, null, 0); start() }
     }
@@ -275,6 +286,7 @@ internal class StreetAudio : StreetSource {
         var buffering = true
         var refused = 0
         val trim = Playout.Trim(rate, chunk)
+        val voice = if (silent || !enhance) null else GuestVoice(rate).apply { log = { Log.i(TAG, "Звук с улицы: $it") } }
         try {
             while (alive(run)) {
                 val excess = Playout.excess(fifo.size, rate)
@@ -289,16 +301,19 @@ internal class StreetAudio : StreetSource {
                     val n = fifo.pop(buf, chunk)
                     if (n < chunk) buf.fill(0, n, chunk)
                     val g = gain
-                    if (g != 1f) for (i in 0 until n) buf[i] = (buf[i] * g).toInt().toShort()
                     if (debug) TalkDebug.write("street_raw", buf, chunk, rate)
                     // Наш голос, вернувшийся из микрофона домофона (его подавление эха не справляется), — тишина.
                     val muted = System.nanoTime() < mutedUntil
                     if (muted) buf.fill(0)
                     // Пока приглушено (это наш же голос вернулся из домофона), громкость улицы не в счёт: иначе защита
-                    // приняла бы эхо за речь гостя и закрыла бы наш микрофон посреди фразы.
+                    // приняла бы эхо за речь гостя и закрыла бы наш микрофон посреди фразы. Громкость — как пришла (с
+                    // убавкой [gain]), до обработки голоса гостя: пороги защиты от эха рассчитаны на неё.
                     var sum = 0.0
-                    for (i in 0 until chunk) sum += buf[i].toDouble() * buf[i]
+                    for (i in 0 until chunk) sum += buf[i].toDouble() * buf[i] * g * g
                     val rms = kotlin.math.sqrt(sum / chunk)
+                    voice?.process(buf, chunk, adapt = echo?.takeIf { it.active }?.far?.echoDominant != true)
+                    // Убавка самопроверки ([TalkTablet]) — после выравнивания громкости, иначе оно бы её отменило.
+                    if (g != 1f) for (i in 0 until chunk) buf[i] = (buf[i] * g).toInt().toShort()
                     playingRms = maxOf(rms, playingRms * 0.85)
                     if (!muted && rms > LOUD_RMS) lastLoudAt = System.nanoTime()
                 }
@@ -321,6 +336,10 @@ internal class StreetAudio : StreetSource {
                 } else Thread.sleep(20) // разовый отказ записи — не крутиться впустую
             }
         } catch (_: Exception) {}
+        voice?.let {
+            guestGain = it.average
+            if (alive(run) || it.average != GuestVoice.START_GAIN) Log.i(TAG, "Звук с улицы: голос гостя усиливался в среднем ×%.1f".format(it.average))
+        }
     }
 
     /**

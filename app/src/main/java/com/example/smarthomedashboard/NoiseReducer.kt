@@ -13,7 +13,8 @@ import kotlin.math.sin
  *
  * Кадры по 8 мс с перекрытием вдвое (шаг 4 мс); задержка постоянная — [LATENCY] отсчётов (8 мс при 16 кГц).
  */
-internal class NoiseReducer {
+internal class NoiseReducer(floorDb: Double = FLOOR_DB) {
+    private val floor = Math.pow(10.0, -floorDb / 20.0)
     private val fft = Fft(FRAME)
     private val window = DoubleArray(FRAME) { sin(PI * (it + 0.5) / FRAME) }
     private val bins = FRAME / 2 + 1
@@ -61,7 +62,7 @@ internal class NoiseReducer {
             val snr = if (noise[b] > 0) p / noise[b] else 1e6
             // Оценка «речь к шуму» по прошлому кадру и нынешнему (decision-directed): усиление не скачет от кадра к кадру.
             val prior = SMOOTH * gainPrev[b] * gainPrev[b] * snrPrev[b] + (1 - SMOOTH) * max(snr - 1.0, 0.0)
-            val g = max(prior / (1.0 + prior), FLOOR)
+            val g = max(prior / (1.0 + prior), floor)
             gain[b] = g; gainPrev[b] = g; snrPrev[b] = snr
             kept += g * g * p; all += p
         }
@@ -101,7 +102,6 @@ internal class NoiseReducer {
         const val LATENCY = FRAME
         /** Шум ослабляется не больше чем на 15 дБ: глубже — слышны «булькающие» остатки и теряются тихие согласные. */
         const val FLOOR_DB = 15.0
-        private val FLOOR = Math.pow(10.0, -FLOOR_DB / 20.0)
         private const val SMOOTH = 0.96
         private const val POWER_SMOOTH = 0.8
         private const val PARTS = 8

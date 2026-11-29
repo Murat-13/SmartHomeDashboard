@@ -766,6 +766,8 @@ internal class DoorbellTalk(
         TalkSelfCheck.cancel()
         tablet = TalkTablet.profile(context)
         (street as? StreetAudio)?.gain = tablet?.gain ?: 1f
+        // Проверочный файл `talk_debug/no_guest_voice` — голос гостя без обработки, для сравнения.
+        (street as? StreetAudio)?.enhance = !TalkDebug.flag(context, "no_guest_voice")
         playing = false
         callStarted = clock()
         lastVoiceAt = callStarted

@@ -199,6 +199,16 @@ class EchoReplayTest {
         if (sent != null && street != null && street.rate == DuplexEcho.RATE) {
             replay("дальний контур (свой голос в звуке улицы)", { DuplexEcho().let { it.far to it.sent } }, sent, street, track(dir, "street_aec"), guest)
         }
+        // Домофон в одной комнате с планшетом: то, что сыграл динамик планшета, снова в микрофоне домофона (`TALK_STREET_LOOP`).
+        val playedOut = track(dir, "street")
+        if (System.getenv("TALK_STREET_LOOP") != null && playedOut != null && street != null && street.rate == DuplexEcho.RATE) {
+            replay("уличная петля (сыгранное планшетом в микрофоне домофона)", {
+                val tap = RefTap(DuplexEcho.RATE)
+                EchoLoop("уличная петля", tap, DuplexEcho.RATE, 100, DuplexEcho.FAR_MAX_MS, DuplexEcho.NEAR_PARTS, 0.0,
+                    gateFloor = 1.0, unsureGain = 1.0, searchGain = 1.0, wave = true, minGain = DuplexEcho.ROOM_MIN_GAIN,
+                    engine = KotlinEcho(EchoLoop.BLOCK, DuplexEcho.NEAR_PARTS, DuplexEcho.RATE, 0.0, 1.0, DuplexEcho.ROOM_MIN_GAIN)) to tap
+            }, playedOut, street, null, null)
+        }
         val cleaned = track(dir, "mic_aec")
         if (sent != null && cleaned != null && cleaned.rate == DuplexEcho.RATE) {
             replay("петля комнаты (свой голос из домофона в микрофоне)", { DuplexEcho().let { it.room to it.sent } }, sent, cleaned, track(dir, "mic_room"), null)
