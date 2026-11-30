@@ -1388,22 +1388,24 @@ internal class DashboardPanelController(
         val (_, config) = currentEnergy(tileId) ?: return
         val commands = viewModel.energy.commands ?: return
         modernExpansion.touch()
-        commands.blocked(config, control, value)?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show(); return }
-        fun send() {
+        // Намерение фиксирует то, что покажет диалог (EC-AUD-023): после согласия сверяется с текущими настройками и связью.
+        val (intent, refused) = commands.prepare(config, control, value)
+        if (intent == null) { Toast.makeText(activity, refused ?: "Нельзя отправить", Toast.LENGTH_LONG).show(); return }
+        fun send(pinVerified: Boolean) {
             // Только из открытой карточки этой плитки и по свежим настройкам: пока шёл диалог, всё могло измениться.
             if (!modernExpansion.isOpen || modernExpansion.tileId != tileId) return
             val (_, fresh) = currentEnergy(tileId) ?: return
-            val known = fresh.controls.firstOrNull { it.id == control.id } ?: control.takeIf { it.kind == EnergyControlConfig.Kind.HA_AUTOMATION } ?: return
-            commands.execute(fresh, known, value, "вручную с панели")?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() }
+            commands.commit(intent, fresh, pinVerified, "вручную с панели")?.let { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() }
             energyChanged(fresh.systemId)
         }
         val from = commands.label(control, commands.current(control))
         val to = commands.label(control, value)
         val text = "Сейчас: $from.\nБудет: $to.\n\nКоманда уйдёт в Home Assistant (${control.entityId}). Оборудование может переключить питание дома."
         when (control.policy) {
-            EnergyPolicy.FREE -> send()
-            EnergyPolicy.CONFIRM -> askEnergy("${control.label}?", text, "Отправить", pin = false, run = ::send)
-            EnergyPolicy.PIN -> askEnergy("${control.label}?", text, "Отправить", pin = true, run = ::send)
+            EnergyPolicy.FREE -> send(pinVerified = false)
+            EnergyPolicy.CONFIRM -> askEnergy("${control.label}?", text, "Отправить", pin = false) { send(pinVerified = false) }
+            // askEnergy с pin выполняет действие только после успешного PIN (или если PIN выключен явно).
+            EnergyPolicy.PIN -> askEnergy("${control.label}?", text, "Отправить", pin = true) { send(pinVerified = true) }
             EnergyPolicy.FORBIDDEN -> Toast.makeText(activity, "Эта команда запрещена в настройках плитки", Toast.LENGTH_LONG).show()
         }
     }

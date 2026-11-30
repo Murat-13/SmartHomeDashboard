@@ -282,6 +282,12 @@ internal class EnergyHub {
                 val saved = db.get(namespace, KV_ESTIMATOR)
                 val today = db.energy(namespace, day, day).mapValues { it.value.first }
                 val outage = db.openEpisode(namespace, EnergyEvent.GRID_LOST.key)
+                val openCommand = db.get(namespace, KV_OPEN_COMMAND)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                if (openCommand != null) {
+                    db.addEvent(namespace, wallClock(), "command", 1, "${openCommand.optString("label")}: ${openCommand.optString("target")} — результат неизвестен",
+                        "панель перезапускалась, пока команда ждала подтверждения; повтора не было")
+                    db.put(namespace, KV_OPEN_COMMAND, null)
+                }
                 main.post {
                     if (system.loadedFor != namespace || system.generation != generation) return@post
                     system.estimator = EnergyBatteryEstimator.restore(saved, config.capacityKwh, config.battery)
@@ -468,6 +474,13 @@ internal class EnergyHub {
 
     private fun commandChanged(systemId: String, control: EnergyControlConfig, status: EnergyCommands.Status) {
         val system = systems[systemId]
+        // Незавершённое намерение — в базу (обезличенно: функция, цель, время): после перезапуска панель скажет, что
+        // результат команды неизвестен, и не повторит её (EC-AUD-019, C).
+        system?.let(::key)?.let { namespace -> db()?.let { db ->
+            val open = status.phase == EnergyCommands.Phase.SENDING || status.phase == EnergyCommands.Phase.WAITING
+            val record = if (open) JSONObject().put("label", control.label).put("target", status.target).put("at", wallClock()).toString() else null
+            io.execute { try { db.put(namespace, KV_OPEN_COMMAND, record) } catch (_: RuntimeException) {} }
+        } }
         if (system != null && status.phase != EnergyCommands.Phase.SENDING && status.phase != EnergyCommands.Phase.WAITING) {
             val value = commands?.label(control, status.target) ?: status.target
             val severity = if (status.phase == EnergyCommands.Phase.DONE) 0 else 1
@@ -572,6 +585,7 @@ internal class EnergyHub {
         const val BACKFILL_MIN_GAP_MS = 5 * 60_000L
         const val BACKFILL_PAUSE_MS = 2_000L
         const val KV_ESTIMATOR = "battery_estimator"
+        const val KV_OPEN_COMMAND = "open_command"
         private val sharedIo: Executor by lazy { Executors.newSingleThreadExecutor { Thread(it, "energy-center-io").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } } }
         private val NO_INPUTS = object : EnergyInputs {
             override val connected = false

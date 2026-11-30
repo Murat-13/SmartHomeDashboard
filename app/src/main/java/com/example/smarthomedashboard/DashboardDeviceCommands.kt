@@ -33,7 +33,9 @@ internal class DashboardDeviceCommands(
     /** Выбор варианта сущности `select` (`select.select_option`): id, вариант, результат. */
     private val sendOption: (String, String, (ServiceCommandResult) -> Unit) -> Boolean = { _, _, _ -> false },
     /** Соединение с HA открыто и авторизовано: условие догоняющей команды группы. */
-    private val connected: () -> Boolean = { true }
+    private val connected: () -> Boolean = { true },
+    /** По сущности ждёт подтверждения команда другого исполнителя («Энергоцентр»): новая не уходит. */
+    private val externalBusy: (String) -> Boolean = { false }
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var nextOperationId = 0L
@@ -61,6 +63,7 @@ internal class DashboardDeviceCommands(
 
     fun toggleSingle(id: String): String? {
         expireOverdue()
+        if (externalBusy(id)) { error(EXTERNAL_BUSY); return null }
         // Индивидуальное нажатие (своя плитка или кнопка в раскрытой группе) важнее общей команды группы:
         // её ожидание для этого реле снимается. Собственное ожидание одиночной кнопки — как раньше, повтор игнорируется.
         if (pending[id]?.groupId != null) remove(id)
@@ -193,6 +196,7 @@ internal class DashboardDeviceCommands(
      */
     fun selectOption(id: String, option: String): Boolean {
         expireOverdue()
+        if (externalBusy(id)) { error(EXTERNAL_BUSY); return false }
         if (id in pending || state.singleStates[id] == option) return false
         val command = begin(id, option, option = true)
         notifyChanged(listOf(id))
@@ -339,6 +343,7 @@ internal class DashboardDeviceCommands(
     }
 
     companion object {
+        const val EXTERNAL_BUSY = "По этой сущности уже ждёт подтверждения команда «Энергоцентра»"
         private const val TAG = "GroupCommands"
         private const val DEADLINE_MS = 20_000L
         /** Ожидание факта от участника общей команды группы; дольше — отметка «не подтверждено» только у него. */

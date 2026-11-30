@@ -74,7 +74,7 @@ class EnergyCenterPanelTest {
 
     private val values = mapOf("grid_voltage" to "230", "grid_power" to "0", "grid_frequency" to "50", "pv_power" to "2840", "pv1_voltage" to "200",
         "pv2_voltage" to "199", "house_power" to "1620", "house_voltage" to "230", "house_frequency" to "50", "bat_power" to "1100", "bat_voltage" to "52.8",
-        "bat_soc" to "78", "inv_mode" to "Solar", "inv_fault" to "0").mapKeys { "sensor.ec_${it.key}" } +
+        "bat_soc" to "78", "inv_mode" to "Solar", "inv_fault" to "0", "bat_fault" to "0").mapKeys { "sensor.ec_${it.key}" } +
         mapOf("select.ec_priority" to "SBU", "sensor.inv_pv_power" to "3200", "sensor.inv_load_power" to "3850")
 
     private fun attributes(id: String) = if (id == "select.ec_priority") JSONObject().put("options", JSONArray(listOf("SBU", "UTI", "SOL"))) else JSONObject()
@@ -107,7 +107,9 @@ class EnergyCenterPanelTest {
             viewModel.energy.commands = EnergyCommands(
                 send = viewModel::callService,
                 inputs = { EnergyInputs.from(viewModel.uiState.value.haSession, viewModel.devices) },
-                writeBlockedReason = null
+                writeBlockedReason = null,
+                state = { id -> viewModel.energy.find(id)?.state },
+                server = { "synthetic" }
             )
         }
         viewModel.energy.io = Executor { it.run() }
@@ -207,6 +209,8 @@ class EnergyCenterPanelTest {
 
     @Test fun commandGoesOutOnlyAfterConfirmationAndIsDoneOnlyAfterReadback() {
         open(allowSyntheticWrites = true)
+        // Состояние системы посчитано (обязательные показания команды известны): первый проход хаба — до секунды.
+        advance(1_100)
         val x = openExpanded()
         x.select(EnergyExpandedCard.Tab.CONTROL); advance(50)
         val option = x.findViewWithTag<View>("ec_x_btn_c_p_o_UTI")
@@ -230,6 +234,11 @@ class EnergyCenterPanelTest {
         x.findViewWithTag<View>("ec_x_btn_c_p_o_SOL").performClick(); advance(50)
         assertEquals(1, calls().size)
         event("select.ec_priority", "UTI")
+        // Факт раньше ответа HA: «выполнено» — только вместе с ответом (EC-AUD-009).
+        assertEquals(EnergyCommands.Phase.WAITING, commands.status("main", priority)!!.phase)
+        val handle = HomeAssistantWebSocket::class.java.getDeclaredMethod("handleMessage", HaInboundMessage::class.java).apply { isAccessible = true }
+        handle.invoke(viewModel.getWebSocket(), HaInboundMessage.parse(JSONObject().put("id", call.getInt("id")).put("type", "result").put("success", true).toString()))
+        advance(50)
         assertEquals(EnergyCommands.Phase.DONE, commands.status("main", priority)!!.phase)
         assertTrue(texts(x).any { it.contains("Выполнено") })
         assertEquals(1, calls().size)

@@ -367,6 +367,9 @@ class EnergyCenterEngineTest {
         }
     }
 
+    /** Синтетическое состояние системы: заряд, сеть и отсутствие аварии известны — обязательные показания команд (этап C). */
+    private val ok: (String) -> EnergyState? = { demoState("V01") }
+    private val server: () -> String? = { "ha1" }
     private val priority = EnergyControlConfig("p", EnergyControlConfig.Kind.PRIORITY, "Приоритет питания", "select.priority", policy = EnergyPolicy.PIN, timeoutSec = 20)
     private val current = EnergyControlConfig("i", EnergyControlConfig.Kind.CHARGE_CURRENT, "Ток заряда", "number.charge", min = 10.0, max = 60.0)
     private fun ha() = Ha(hashMapOf("select.priority" to "SBU", "number.charge" to "30", "switch.force" to "off"),
@@ -378,7 +381,7 @@ class EnergyCenterEngineTest {
         val ha = ha()
         var time = 0L
         val changes = ArrayList<EnergyCommands.Phase>()
-        val cmd = EnergyCommands(ha::send, { ha }, now = { time }, writeBlockedReason = null)
+        val cmd = EnergyCommands(ha::send, { ha }, now = { time }, writeBlockedReason = null, state = ok, server = server)
         cmd.onChange = { _, _, status -> changes += status.phase }
         assertNull(cmd.execute(live, priority, "UTI", "вручную"))
         assertEquals(listOf("select.select_option select.priority {option=UTI}"), ha.calls)
@@ -402,9 +405,12 @@ class EnergyCenterEngineTest {
     @Test fun stateBeforeAckCountsAndLateAckOfOldCommandDoesNot() {
         val ha = ha()
         var time = 0L
-        val cmd = EnergyCommands(ha::send, { ha }, now = { time }, writeBlockedReason = null)
+        val cmd = EnergyCommands(ha::send, { ha }, now = { time }, writeBlockedReason = null, state = ok, server = server)
         cmd.execute(live, priority, "UTI", "вручную")
         ha.states["select.priority"] = "UTI"; cmd.onEntity("select.priority")
+        // Факт раньше ответа HA засчитан, но «выполнено» — только с ответом (EC-AUD-009): отказ после факта — не успех.
+        assertEquals(EnergyCommands.Phase.WAITING, cmd.status("main", priority)!!.phase)
+        ha.results[0](ServiceCommandResult.ACKNOWLEDGED)
         assertEquals(EnergyCommands.Phase.DONE, cmd.status("main", priority)!!.phase)
         cmd.execute(live, priority, "SOL", "вручную")
         // Запоздалый ответ на первую команду новую не завершает.
@@ -423,7 +429,7 @@ class EnergyCenterEngineTest {
 
     @Test fun failuresDisconnectAndNoAutoResend() {
         val ha = ha()
-        val cmd = EnergyCommands(ha::send, { ha }, now = { 0L }, writeBlockedReason = null)
+        val cmd = EnergyCommands(ha::send, { ha }, now = { 0L }, writeBlockedReason = null, state = ok, server = server)
         cmd.execute(live, priority, "UTI", "вручную"); ha.results[0](ServiceCommandResult.REJECTED)
         assertEquals(EnergyCommands.Phase.FAILED, cmd.status("main", priority)!!.phase)
         cmd.execute(live, priority, "UTI", "вручную"); cmd.disconnected()
@@ -441,7 +447,7 @@ class EnergyCenterEngineTest {
 
     @Test fun validationOfValuesPolicyDemoAndConflicts() {
         val ha = ha()
-        val cmd = EnergyCommands(ha::send, { ha }, foreignPending = { it == "switch.force" }, now = { 0L }, writeBlockedReason = null)
+        val cmd = EnergyCommands(ha::send, { ha }, foreignPending = { it == "switch.force" }, now = { 0L }, writeBlockedReason = null, state = ok, server = server)
         assertEquals("Варианта «XXX» у сущности нет", cmd.blocked(live, priority, "XXX"))
         assertEquals("Нужно число", cmd.blocked(live, current, "много"))
         assertTrue(cmd.blocked(live, current, "65")!!.startsWith("Допустимо от 10"))
@@ -462,7 +468,9 @@ class EnergyCenterEngineTest {
         val force = EnergyControlConfig("f", EnergyControlConfig.Kind.FORCE_CHARGE, "Заряд от сети", "switch.force")
         assertTrue(cmd.blocked(live, force, "on")!!.contains("другая команда"))
         // Две функции одной группы («заряд») одновременно не выполняются.
-        val target = EnergyControlConfig("t", EnergyControlConfig.Kind.TARGET_SOC, "Цель заряда", "number.charge")
+        val target = EnergyControlConfig("t", EnergyControlConfig.Kind.TARGET_SOC, "Цель заряда", "number.target")
+        ha.states["number.target"] = "80"
+        ha.attributes["number.target"] = JSONObject().put("min", 0).put("max", 100).put("step", 1).put("unit_of_measurement", "%")
         cmd.execute(live, current, "45", "вручную")
         assertTrue(cmd.blocked(live, target, "50")!!.contains("Сначала дождитесь"))
         assertTrue(ha.calls.none { it.contains("light") } && ha.calls.size == 1)
@@ -470,19 +478,19 @@ class EnergyCenterEngineTest {
 
     @Test fun numberSwitchScriptAndAutomationServices() {
         val ha = ha().apply { states["script.night"] = "off"; states["automation.night"] = "off"; states["input_number.reserve"] = "20"
-            attributes["input_number.reserve"] = JSONObject().put("min", 0).put("max", 100).put("step", 1) }
-        val cmd = EnergyCommands(ha::send, { ha }, now = { 0L }, writeBlockedReason = null)
+            attributes["input_number.reserve"] = JSONObject().put("min", 0).put("max", 100).put("step", 1).put("unit_of_measurement", "%") }
+        val cmd = EnergyCommands(ha::send, { ha }, now = { 0L }, writeBlockedReason = null, state = ok, server = server)
         cmd.execute(live, current, "45", "вручную")
         ha.results.last()(ServiceCommandResult.ACKNOWLEDGED)
         ha.states["number.charge"] = "45.0"; cmd.onEntity("number.charge")
         assertEquals("число сверяется с точностью до шага", EnergyCommands.Phase.DONE, cmd.status("main", current)!!.phase)
         assertEquals("45 A", cmd.label(current, "45.0"))
         cmd.execute(live, EnergyControlConfig("r", EnergyControlConfig.Kind.RESERVE, "Резерв", "input_number.reserve"), "30", "вручную")
-        cmd.execute(live, EnergyControlConfig("s", EnergyControlConfig.Kind.CUSTOM, "Скрипт", "script.night"), "on", "вручную")
-        ha.results.last()(ServiceCommandResult.ACKNOWLEDGED)
+        // Скрипт — запуск без наблюдаемого результата: для энергосистемы закрыт (EC-AUD-010, этап C).
+        assertNotNull(cmd.execute(live, EnergyControlConfig("s", EnergyControlConfig.Kind.CUSTOM, "Скрипт", "script.night"), "on", "вручную"))
         cmd.execute(live, EnergyControlConfig("a", EnergyControlConfig.Kind.HA_AUTOMATION, "Автоматизация", "automation.night"), "on", "вручную")
         assertEquals(listOf("number.set_value number.charge {value=45.0}", "input_number.set_value input_number.reserve {value=30.0}",
-            "script.turn_on script.night {}", "automation.turn_on automation.night {}"), ha.calls)
+            "automation.turn_on automation.night {}"), ha.calls)
         assertEquals("Солнце → АКБ → Сеть (SBU)", cmd.label(priority.copy(optionLabels = mapOf("SBU" to "Солнце → АКБ → Сеть")), "SBU"))
     }
 
@@ -631,7 +639,7 @@ class EnergyCenterEngineTest {
             clock = { mono }; wallClock = { wall }
             inputs = { ha }
             notify = { service, title, message -> notified += "$service|$title|$message" }
-            commands = EnergyCommands(ha::send, { ha }, now = { mono }, writeBlockedReason = null)
+            commands = EnergyCommands(ha::send, { ha }, now = { mono }, writeBlockedReason = null, state = { id -> find(id)?.state }, server = { instance })
         }
         fun set(values: Map<String, String>) { values.forEach { (role, value) -> ha.states["s.$role"] = value } }
         fun pass(seconds: Int) {
@@ -642,7 +650,7 @@ class EnergyCenterEngineTest {
     private fun liveConfig(base: EnergyConfig = EnergyConfig(batteries = listOf(EnergyConfig.Battery(capacityKwh = 15.0)))) =
         base.copy(roles = base.catalog().associate { it.id to EnergyConfig.Role(it.id, listOf(EnergyConfig.Source("s.${it.id}"))) })
     private val day = mapOf("grid_voltage" to "230", "grid_power" to "0", "pv_power" to "3000", "house_power" to "1000", "bat_power" to "2000", "bat_soc" to "60",
-        "house_voltage" to "230", "inv_fault" to "0")
+        "house_voltage" to "230", "inv_fault" to "0", "bat_fault" to "0")
 
     @Test fun hubRecordsOncePerSystemAndSkipsDemoTiles() {
         PanelAlerts.enabled = false

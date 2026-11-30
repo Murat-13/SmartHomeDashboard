@@ -34,7 +34,7 @@ class MainViewModel : ViewModel() {
     internal val energyTabs = HashMap<String, EnergyExpandedCard.Tab>()
 
     /** Расчёты плиток «Энергоцентр» (docs/energy-center.md): память энергосистем переживает пересоздание UI. */
-    internal val energy = EnergyHub().also { hub ->
+    internal val energy: EnergyHub = EnergyHub().also { hub ->
         hub.inputs = { EnergyInputs.from(_uiState.value.haSession, devices) }
         // Плитка «Энергоцентр» появилась, а сервер этой сессии ещё не спрашивали: опознать.
         hub.needInstance = { if (_uiState.value.connectionStatus == ConnectionStatus.Connected && !identifying) identifyServer(generation) }
@@ -44,7 +44,9 @@ class MainViewModel : ViewModel() {
             send = { domain, service, id, data, result -> callService(domain, service, id, data, result) },
             inputs = { EnergyInputs.from(_uiState.value.haSession, devices) },
             foreignPending = { id -> commands.pendingFor(id) != null },
-            generation = { webSocket?.connectionGeneration ?: generation })
+            generation = { webSocket?.connectionGeneration ?: generation },
+            state = { id -> hub.find(id)?.state },
+            server = { hub.instance })
     }
 
     // Открытая Modern-группа остаётся открытой после поворота и изменения размера окна.
@@ -55,14 +57,16 @@ class MainViewModel : ViewModel() {
     internal var currentPart = 0
     /** Раскрытая Modern-карточка на момент пересоздания экрана (поворот): открывается снова (0.9.19). */
     internal var reopenExpansion: String? = null
-    internal val commands = DashboardDeviceCommands(
+    internal val commands: DashboardDeviceCommands = DashboardDeviceCommands(
         devices, { domain, service, id, result -> callService(domain, service, id, onResult = result) }, ::publishDevices,
         render = { id -> commandStateCallback?.invoke(id) },
         cancelRequest = { id -> webSocket?.cancelServiceRequests(id) },
         connectionGeneration = { webSocket?.connectionGeneration ?: generation },
         error = ::publishOperationError,
         sendOption = { id, option, result -> callService("select", "select_option", id, mapOf("option" to option), result) },
-        connected = { _uiState.value.haSession.connected }
+        connected = { _uiState.value.haSession.connected },
+        // Общий арбитр (EC-AUD-006): пока команда «Энергоцентра» ждёт факт по сущности, старая плитка её не трогает.
+        externalBusy = { id -> energy.commands?.busyEntity(id) == true }
     )
 
     private var webSocket: HomeAssistantWebSocket? = null
