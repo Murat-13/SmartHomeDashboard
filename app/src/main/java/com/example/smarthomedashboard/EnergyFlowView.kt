@@ -213,6 +213,10 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     internal fun wireInward(zone: Zone) = wireOf(zone).speed >= 0f
     internal fun wireSpeed(zone: Zone) = abs(wireOf(zone).speed)
     internal fun wireGap(zone: Zone) = wireOf(zone).gap
+    /** Точка, к которой сейчас бегут точки провода (конец пути при движении вперёд, иначе начало). */
+    internal fun wireHeading(zone: Zone): FloatArray = wireOf(zone).let { w ->
+        FloatArray(2).also { w.measure.getPosTan(if (w.speed >= 0f) w.length else 0f, it, null) }
+    }
     internal fun waveShown(zone: Zone) = wireOf(zone).wave > 0.01f
     internal val bypassShown get() = bypassWire.level > 0.01f || bypassWire.wave > 0.01f
     internal val socFill get() = socShown
@@ -310,7 +314,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             segment(houseWire, rInv.centerX(), rInv.bottom, rHouse.centerX(), rHouse.top)
             val by = rInv.bottom - rInv.height() * 0.2f
             val bx = w * 0.085f
-            batWire.path.apply { moveTo(rInv.left, by); lineTo(bx + c, by); quadTo(bx, by, bx, by + c); lineTo(bx, rBat.top) }
+            // Провод АКБ идёт от батареи к инвертору: «к инвертору» (разряд) — вперёд по пути, как у солнца и сети.
+            batWire.path.apply { moveTo(bx, rBat.top); lineTo(bx, by + c); quadTo(bx, by, bx + c, by); lineTo(rInv.left, by) }
             val px = w * 0.915f
             bypassWire.path.apply { moveTo(rGrid.right - c, rGrid.bottom); lineTo(px, rGrid.bottom + c); lineTo(px, rHouse.centerY() - c); quadTo(px, rHouse.centerY(), px - c, rHouse.centerY()); lineTo(rHouse.right, rHouse.centerY()) }
             segment(bypassWire, px, rGrid.bottom + c, px, rHouse.centerY() - c)
@@ -328,10 +333,12 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             houseWire.path.apply { moveTo(rInv.right, hy); lineTo(rHouse.left, hy) }
             segment(houseWire, rInv.right, hy, rHouse.left, hy)
             val my = (rInv.bottom + rBat.top) / 2f
-            val bx = w * 0.30f
+            // Спуск к батарее — правее блока «Внешняя сеть», чтобы провод не казался идущим от неё.
+            val bx = w * 0.38f
+            // От батареи к инвертору: «к инвертору» (разряд) — вперёд по пути, как у солнца и сети.
             batWire.path.apply {
-                moveTo(rInv.centerX(), rInv.bottom); lineTo(rInv.centerX(), my - c * 0.6f); quadTo(rInv.centerX(), my, rInv.centerX() - c * 0.6f, my)
-                lineTo(bx + c * 0.6f, my); quadTo(bx, my, bx, my + c * 0.6f); lineTo(bx, rBat.top)
+                moveTo(bx, rBat.top); lineTo(bx, my + c * 0.6f); quadTo(bx, my, bx + c * 0.6f, my)
+                lineTo(rInv.centerX() - c * 0.6f, my); quadTo(rInv.centerX(), my, rInv.centerX(), my - c * 0.6f); lineTo(rInv.centerX(), rInv.bottom)
             }
             // Ручной байпас: от провода сети под инвертором к проводу дома — мимо корпуса.
             val sx = rGrid.right + (rInv.left - rGrid.right) * 0.35f
@@ -413,10 +420,10 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             val maxW = r.right - x - r.width() * 0.04f
             put(Zone.PV, "Солнце", x, r.top + r.height() * 0.27f, r.height() * 0.15f * k, SECONDARY, maxWidth = maxW)
             val partial = s.pv.power.quality == EnergyQuality.PARTIAL
-            put(Zone.PV, power(s.pv.power), x, r.top + r.height() * 0.62f, r.height() * 0.30f, valueColor(s.pv.power, SUN), bold = true, maxWidth = maxW, minScale = 0.4f)
+            put(Zone.PV, power(s.pv.power), x, r.top + r.height() * 0.62f, r.height() * 0.36f, valueColor(s.pv.power, SUN), bold = true, maxWidth = maxW, minScale = 0.4f)
             if (full || partial) {
                 val line = if (partial) "из ${s.pv.covered} входов из ${s.pv.total}" else channelLine(s.pv)
-                put(Zone.PV, line, x, r.top + r.height() * 0.86f, r.height() * 0.135f * k, TEXT, maxWidth = maxW)
+                put(Zone.PV, line, x, r.top + r.height() * 0.88f, r.height() * 0.17f * k.coerceAtMost(1.1f), TEXT, maxWidth = maxW)
             }
         }
         // Внешняя сеть.
@@ -427,7 +434,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             val tint = if (s.grid.status == EnergyState.GridStatus.ABSENT) RED else SECONDARY
             put(Zone.GRID, "Внешняя сеть", x, r.top + r.height() * 0.27f, r.height() * 0.15f * k, tint, maxWidth = maxW)
             val text = if (s.grid.status == EnergyState.GridStatus.ABSENT) "нет" else power(s.grid.power, signed = (s.grid.power.number ?: 0.0) < 0)
-            put(Zone.GRID, text, x, r.top + r.height() * 0.62f, r.height() * 0.30f, if (s.grid.status == EnergyState.GridStatus.ABSENT) RED else valueColor(s.grid.power, statusColor),
+            put(Zone.GRID, text, x, r.top + r.height() * 0.62f, r.height() * 0.36f, if (s.grid.status == EnergyState.GridStatus.ABSENT) RED else valueColor(s.grid.power, statusColor),
                 bold = true, maxWidth = maxW, minScale = 0.4f)
             val second = when {
                 s.grid.status == EnergyState.GridStatus.ABSENT -> s.grid.outageText
@@ -435,7 +442,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
                 tall && s.grid.frequency.shown -> "${s.grid.voltageLabel} · ${EnergyText.hertz(s.grid.frequency.value)}"
                 else -> s.grid.voltageLabel
             }
-            if (full || s.grid.status == EnergyState.GridStatus.ABSENT) put(Zone.GRID, second, x, r.top + r.height() * 0.86f, r.height() * 0.15f * k, TEXT, maxWidth = maxW)
+            if (full || s.grid.status == EnergyState.GridStatus.ABSENT) put(Zone.GRID, second, x, r.top + r.height() * 0.88f, r.height() * 0.18f * k.coerceAtMost(1.1f), TEXT, maxWidth = maxW)
         }
         // Дом.
         run {
@@ -445,13 +452,13 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             val top = if (tall) r.top else r.top + r.height() * 0.14f
             val hgt = if (tall) r.height() else r.height() * 0.72f
             put(Zone.HOUSE, "Дом", x, top + hgt * 0.27f, hgt * 0.15f * k, SECONDARY, maxWidth = maxW)
-            put(Zone.HOUSE, power(s.house.power), x, top + hgt * 0.62f, hgt * 0.30f, valueColor(s.house.power, HOME), bold = true, maxWidth = maxW, minScale = 0.4f)
+            put(Zone.HOUSE, power(s.house.power), x, top + hgt * 0.62f, hgt * 0.36f, valueColor(s.house.power, HOME), bold = true, maxWidth = maxW, minScale = 0.4f)
             val second = when {
                 s.house.powered == false -> "без питания"
                 tall && s.house.frequency.shown -> "${EnergyText.volts(shown(s.house.voltage))} · ${EnergyText.hertz(s.house.frequency.value)}"
                 else -> EnergyText.volts(shown(s.house.voltage))
             }
-            if (full || s.house.powered == false) put(Zone.HOUSE, second, x, top + hgt * 0.86f, hgt * 0.15f * k, if (s.house.powered == false) RED else TEXT, maxWidth = maxW)
+            if (full || s.house.powered == false) put(Zone.HOUSE, second, x, top + hgt * 0.88f, hgt * 0.18f * k.coerceAtMost(1.1f), if (s.house.powered == false) RED else TEXT, maxWidth = maxW)
         }
         // Инвертор: название на корпусе, режим и (мелко) модель.
         run {
@@ -597,7 +604,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             glass(canvas, rPv, SUN, unit * 0.42f, 1f)
             drawSky(canvas, s)
             glass(canvas, rGrid, statusColor, unit * 0.42f, glow)
-            drawPylon(canvas, rGrid.left + rGrid.width() * 0.06f, rGrid.top + rGrid.height() * 0.16f, rGrid.height() * 0.68f, statusColor)
+            drawPylon(canvas, rGrid.left + rGrid.width() * 0.06f, rGrid.top + rGrid.height() * 0.25f, rGrid.height() * 0.50f, statusColor)
             drawInverter(canvas, s)
             glass(canvas, rHouse, HOME, unit * 0.42f, 1f)
             drawHouse(canvas, s)

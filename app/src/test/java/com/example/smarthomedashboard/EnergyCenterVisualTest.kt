@@ -132,6 +132,11 @@ class EnergyCenterVisualTest {
         assertTrue(v.wireActive(EnergyFlowView.Zone.PV) && v.wireInward(EnergyFlowView.Zone.PV))
         assertTrue(v.wireActive(EnergyFlowView.Zone.HOUSE))
         assertTrue("заряд: точки идут от инвертора к АКБ", v.wireActive(EnergyFlowView.Zone.BATTERY) && !v.wireInward(EnergyFlowView.Zone.BATTERY))
+        // Не по знаку, а по месту: при заряде точки бегут к батарее, спуск провода — правее блока «Внешняя сеть».
+        val toward = v.wireHeading(EnergyFlowView.Zone.BATTERY)
+        val bat = v.zoneRect(EnergyFlowView.Zone.BATTERY)
+        assertEquals("заряд: точки бегут к верху батареи", bat.top, toward[1], 2f)
+        assertTrue("провод АКБ не под блоком сети", toward[0] > v.zoneRect(EnergyFlowView.Zone.GRID).right + 10f)
         assertEquals(0.78f, v.socFill, 1e-4f)
         assertFalse(v.bypassShown)
         // Маркер резерва и край заливки — на одной шкале 0–100.
@@ -150,6 +155,8 @@ class EnergyCenterVisualTest {
         assertFalse(v.waveShown(EnergyFlowView.Zone.GRID) || v.wireActive(EnergyFlowView.Zone.GRID))
         assertTrue(v.wireActive(EnergyFlowView.Zone.HOUSE) && v.waveShown(EnergyFlowView.Zone.HOUSE))
         assertTrue("разряд: точки идут от АКБ к инвертору", v.wireActive(EnergyFlowView.Zone.BATTERY) && v.wireInward(EnergyFlowView.Zone.BATTERY))
+        assertEquals("разряд: точки бегут к низу инвертора", v.zoneRect(EnergyFlowView.Zone.INVERTER).bottom,
+            v.wireHeading(EnergyFlowView.Zone.BATTERY)[1], 2f)
         assertTrue(v.windowLight > 0.9f)
     }
 
