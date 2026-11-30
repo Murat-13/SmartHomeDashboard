@@ -181,7 +181,7 @@ internal class EnergyHub {
             }
             system.mappingEpoch = epoch
             val capacityChanged = system.config.capacityKwh != config.capacityKwh || system.config.battery != config.battery ||
-                system.config.batteries.size != config.batteries.size
+                system.config.batteries.size != config.batteries.size || system.config.batteryFingerprint() != config.batteryFingerprint()
             system.config = config
             if (system.estimator == null || capacityChanged) { system.estimator = null; system.loadedFor = null }
             system.automation.forget(config.rules.mapTo(HashSet()) { it.id })
@@ -268,10 +268,12 @@ internal class EnergyHub {
             maintain(system, namespace, now, wall, state)
             backfill(system, namespace, wall)
         }
-        val hour = Calendar.getInstance().apply { timeInMillis = wall }.get(Calendar.HOUR_OF_DAY)
-        system.alerts.evaluate(state, config, system.cellDeltaMv, system.nightForecast?.reserveShort, now, EnergyAlertEngine.quiet(config.alerts, hour))
+        val hour = Calendar.getInstance(zone).apply { timeInMillis = wall }.get(Calendar.HOUR_OF_DAY)
+        // Оповещение о резерве — только по свежему прогнозу (EC-AUD-015).
+        val freshNight = system.nightForecast?.takeIf { wall - it.computedAt <= 2 * FORECAST_MS }
+        system.alerts.evaluate(state, config, system.cellDeltaMv, freshNight?.reserveShort, now, EnergyAlertEngine.quiet(config.alerts, hour))
             .forEach { fire(system, namespace, it, wall) }
-        system.advice = EnergyForecast.advice(state, config, system.nightForecast, tele.of(EnergyRoles.PV_FORECAST).live)
+        system.advice = EnergyForecast.advice(state, config, freshNight, tele.of(EnergyRoles.PV_FORECAST).live)
         commands?.let { cmd ->
             cmd.tick()
             if (!cmd.canWrite || system.conflict != null || instance == null) return@let
@@ -322,7 +324,7 @@ internal class EnergyHub {
     private fun load(system: Plant) {
         val namespace = key(system)
         if (system.estimator == null) {
-            system.estimator = EnergyBatteryEstimator(system.config.capacityKwh, system.config.battery)
+            system.estimator = EnergyBatteryEstimator(system.config.capacityKwh, system.config.battery, system.config.batteryFingerprint())
             system.memory.estimator = { soc, average, idle -> system.estimator?.estimate(soc, average, idle) }
         }
         if (namespace == null || system.loadedFor == namespace) return
@@ -345,7 +347,7 @@ internal class EnergyHub {
                 }
                 main.post {
                     if (system.loadedFor != namespace || system.generation != generation) return@post
-                    system.estimator = EnergyBatteryEstimator.restore(saved, config.capacityKwh, config.battery)
+                    system.estimator = EnergyBatteryEstimator.restore(saved, config.capacityKwh, config.battery, config.batteryFingerprint())
                     system.estimatorSaved = system.estimator?.windows ?: 0
                     system.recorder.loadToday(day, today)
                     system.automation.load(automation)
@@ -419,20 +421,28 @@ internal class EnergyHub {
     private fun forecast(system: Plant, namespace: String, wall: Long, state: EnergyState) {
         val db = db() ?: return
         val config = system.config
-        val soc = state.battery.soc.live ?: return
+        val soc = state.battery.soc.live
+        if (soc == null) {
+            // Заряд пропал или не подтверждён — прежний прогноз больше не верен: не показывается и не питает оповещения (EC-AUD-015).
+            if (system.nightForecast != null || system.dayForecast != null) { system.nightForecast = null; system.dayForecast = null; onChanged?.invoke(system.id) }
+            return
+        }
         val capacity = system.estimator?.capacityKwh ?: config.capacityKwh
-        val gridAvailable = state.grid.status == EnergyState.GridStatus.PRESENT || state.grid.status == EnergyState.GridStatus.FAULTY
-        val offset = java.util.TimeZone.getDefault().getOffset(wall).toLong()
-        val hour = Calendar.getInstance().apply { timeInMillis = wall }.get(Calendar.HOUR_OF_DAY)
+        // «Сеть неисправна» — не «сеть есть»: прогноз её помощь не считает (EC-AUD-026).
+        val gridAvailable = state.grid.status == EnergyState.GridStatus.PRESENT
+        val zone = zone
+        val pvTomorrow = system.telemetry?.of(EnergyRoles.PV_FORECAST)?.live
         val generation = system.generation
         io.execute {
             try {
                 val since = wall - 14 * EnergyStore.DAY_MS
-                val house = db.hourlyProfile(namespace, EnergyRecorder.HOUSE, since, offset)
-                val pv = db.hourlyProfile(namespace, EnergyRecorder.PV, since, offset)
+                val house = profile(db.hourlyBuckets(namespace, EnergyRecorder.HOUSE, since), zone, wall)
+                val pv = profile(db.hourlyBuckets(namespace, EnergyRecorder.PV, since), zone, wall)
                 // «До утра» считается для отключения сети: сколько продержимся без неё.
-                val night = EnergyForecast.simulate(soc, capacity, config.battery, house, pv, hour, EnergyForecast.hoursToMorning(hour, config.smart.morningHour), false, wall)
-                val day = EnergyForecast.simulate(soc, capacity, config.battery, house, pv, hour, 24, gridAvailable, wall)
+                val night = EnergyForecast.morning(wall, zone, config.smart.morningHour)?.let { end ->
+                    EnergyForecast.simulate(soc, capacity, config.battery, house, pv, wall, end, zone, false, pvTomorrow)
+                }
+                val day = EnergyForecast.simulate(soc, capacity, config.battery, house, pv, wall, wall + EnergyStore.DAY_MS, zone, gridAvailable, pvTomorrow)
                 main.post {
                     // Прогноз прежнего сервера или прежних датчиков не показывается (EC-AUD-015, 017).
                     if (system.generation != generation || key(system) != namespace) return@post
@@ -440,6 +450,27 @@ internal class EnergyHub {
                 }
             } catch (_: RuntimeException) {}
         }
+    }
+
+    /**
+     * Профиль по часам суток в поясе HA (каждый час — своим смещением, переход часов не сдвигает профиль): будни и
+     * выходные отдельно, если у этого часа хватает наблюдений своего типа дня, иначе — все дни (EC-AUD-026).
+     */
+    private fun profile(buckets: List<Pair<Long, Double>>, zone: java.util.TimeZone, now: Long): EnergyForecast.Profile {
+        val c = Calendar.getInstance(zone)
+        fun weekend(ts: Long) = c.apply { timeInMillis = ts }.get(Calendar.DAY_OF_WEEK).let { it == Calendar.SATURDAY || it == Calendar.SUNDAY }
+        val todayWeekend = weekend(now)
+        val all = HashMap<Int, MutableList<Double>>()
+        val same = HashMap<Int, MutableList<Double>>()
+        buckets.forEach { (ts, avg) ->
+            val hour = c.apply { timeInMillis = ts }.get(Calendar.HOUR_OF_DAY)
+            all.getOrPut(hour) { ArrayList() } += avg
+            if (weekend(ts) == todayWeekend) same.getOrPut(hour) { ArrayList() } += avg
+        }
+        return EnergyForecast.Profile(all.mapValues { (hour, list) ->
+            val pick = same[hour]?.takeIf { it.size >= EnergyForecast.MIN_DAYS } ?: list
+            pick.average() to pick.size
+        })
     }
 
     /**

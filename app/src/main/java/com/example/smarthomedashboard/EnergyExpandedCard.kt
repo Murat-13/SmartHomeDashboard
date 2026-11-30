@@ -331,11 +331,12 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
             s.demo -> add(Row(ROW_NOTE, "В демонстрации прогноз не считается.", EnergyFlowView.SECONDARY, "fc_demo"))
             night == null -> add(Row(ROW_NOTE, "Собираем данные: для прогноза нужно не меньше ${EnergyForecast.MIN_DAYS} дней истории и заданная ёмкость АКБ.", EnergyFlowView.SECONDARY, "fc_none"))
             else -> {
-                add(Row(ROW_PAIR, "Если сеть пропадёт — до ${config.smart.morningHour}:00", if (night.reserveShort) "резерв через ≈ ${night.hoursToReserve} ч" else "хватит, минимум ${EnergyText.percent(night.minSoc)}",
-                    if (night.reserveShort) EnergyFlowView.AMBER else EnergyFlowView.GRID, "fc_night"))
-                plant.dayForecast?.let { add(Row(ROW_PAIR, "Через сутки заряд", "≈ " + EnergyText.percent(it.soc.last()), key = "fc_day")) }
-                add(Row(ROW_NOTE, "По привычному расходу и выработке за ${night.days} дн. Это оценка, а не обещание.", EnergyFlowView.SECONDARY, "fc_note"))
-            }
+                // Неполный горизонт — без «хватит» (EC-AUD-014); «осторожно» — диапазон, когда часть часов неизвестна.
+                val text = when (night.reserveShort) {
+                    true -> "резерв ${night.reserveInHours?.let { "через " + EnergyText.about(it * 3_600) } ?: "скоро"}" + if (night.complete) "" else " (оценка неполная)"
+                    false -> "хватит, минимум ${EnergyText.percent(night.minSoc)}"
+                    null -> "недостаточно данных: нет расхода дома за ${night.missingSteps} ч из ${kotlin.math.ceil(night.horizonHours).toInt()}"
+                }
                 add(Row(ROW_PAIR, "Если сеть пропадёт — до ${config.smart.morningHour}:00", text,
                     if (night.reserveShort == false) EnergyFlowView.GRID else EnergyFlowView.AMBER, "fc_night"))
                 plant.dayForecast?.takeIf { it.complete }?.let { add(Row(ROW_PAIR, "Через сутки заряд",

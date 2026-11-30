@@ -184,6 +184,11 @@ internal open class EnergyStore(context: Context, name: String? = DB_NAME) : SQL
         return out
     }
 
+    /** Часовые агрегаты ряда с покрытием не меньше получаса: (начало часа UTC, среднее). Профиль собирает вызывающий по поясу HA. */
+    fun hourlyBuckets(system: String, series: String, since: Long): List<Pair<Long, Double>> =
+        readableDatabase.rawQuery("SELECT ts, av FROM bucket WHERE sys = ? AND series = ? AND res = $HOUR_MS AND ts >= ? AND covered >= ${HOUR_MS / 2} ORDER BY ts",
+            arrayOf(system, series, since.toString())).use { c -> ArrayList<Pair<Long, Double>>().also { while (c.moveToNext()) it += c.getLong(0) to c.getDouble(1) } }
+
     /** Средняя мощность по часам суток за [days] последних дней: профиль для прогноза. Ключ — час 0–23 по смещению [zoneOffsetMs]. */
     fun hourlyProfile(system: String, series: String, since: Long, zoneOffsetMs: Long): Map<Int, Pair<Double, Int>> {
         val out = HashMap<Int, Pair<Double, Int>>()

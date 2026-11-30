@@ -476,7 +476,9 @@ internal object EnergyModel {
             watts > 0 -> EnergyState.Direction.CHARGE
             else -> EnergyState.Direction.DISCHARGE
         }
-        val average = memory.batteryAverage.update(watts?.takeIf { abs(it) > idle }, now) ?: watts
+        // Время до цели или резерва — только по полной мощности АКБ: часть блоков (PARTIAL) или неподтверждённое — без ETA (EC-AUD-025).
+        val full = power.live
+        val average = memory.batteryAverage.update(full?.takeIf { abs(it) > idle }, now) ?: full
         val estimate = memory.estimator?.invoke(soc.live, average, idle)
             ?: EnergyMath.estimate(config.capacityKwh, soc.live, config.battery, average, idle)
         val chemistry = config.batteries.firstOrNull()?.chemistry.orEmpty()

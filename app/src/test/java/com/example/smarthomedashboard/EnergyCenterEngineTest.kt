@@ -609,25 +609,30 @@ class EnergyCenterEngineTest {
     // ---- Прогноз ----
 
     @Test fun forecastNeedsHistoryAndFindsReserveShortage() {
-        val house = (0..23).associateWith { 1_000.0 to 5 }
-        val sun = (8..16).associateWith { 2_500.0 to 5 }
-        assertNull("новый объект: истории мало", EnergyForecast.simulate(60.0, 15.0, rules, (0..23).associateWith { 1_000.0 to 1 }, sun, 20, 12, false, 0))
-        assertNull(EnergyForecast.simulate(60.0, 0.0, rules, house, sun, 20, 12, false, 0))
+        val utc = TimeZone.getTimeZone("UTC")
+        val house = EnergyForecast.Profile((0..23).associateWith { 1_000.0 to 5 })
+        val sun = EnergyForecast.Profile((8..16).associateWith { 2_500.0 to 5 })
+        val evening = 4 * EnergyStore.DAY_MS + 20 * hour
+        val morning = EnergyForecast.morning(evening, utc, 7)!!
+        assertNull("новый объект: истории мало", EnergyForecast.simulate(60.0, 15.0, rules, EnergyForecast.Profile((0..23).associateWith { 1_000.0 to 1 }), sun, evening, morning, utc, false))
+        assertNull(EnergyForecast.simulate(60.0, 0.0, rules, house, sun, evening, morning, utc, false))
         // 20:00, 60 %, 15 кВт·ч, резерв 30 %: до резерва 4,5 кВт·ч — при 1 кВт их хватит на 4,5 ч из 11.
-        val night = EnergyForecast.simulate(60.0, 15.0, rules, house, sun, 20, EnergyForecast.hoursToMorning(20, 7), false, 0)!!
-        assertEquals(11, night.horizonHours)
-        assertEquals(5, night.hoursToReserve)
+        val night = EnergyForecast.simulate(60.0, 15.0, rules, house, sun, evening, morning, utc, false)!!
+        assertEquals(11.0, night.horizonHours, 1e-9)
+        assertEquals(4.5, night.hoursToReserve!!, 1e-9)
         assertEquals(6.5, night.deficitKwh, 1e-6)
         assertEquals(30.0, night.minSoc, 1e-6)
-        assertTrue(night.reserveShort)
+        assertEquals(true, night.reserveShort)
         // Сеть есть — нехватку покрывает она, АКБ не трогаем.
-        val grid = EnergyForecast.simulate(60.0, 15.0, rules, house, sun, 20, 11, true, 0)!!
-        assertFalse(grid.reserveShort)
+        val grid = EnergyForecast.simulate(60.0, 15.0, rules, house, sun, evening, morning, utc, true)!!
+        assertEquals(false, grid.reserveShort)
         assertEquals(60.0, grid.minSoc, 1e-6)
         // Днём солнце заряжает до цели, не выше.
-        val day = EnergyForecast.simulate(60.0, 15.0, rules, house, sun, 8, 8, false, 0)!!
+        val day = EnergyForecast.simulate(60.0, 15.0, rules, house, sun, 4 * EnergyStore.DAY_MS + 8 * hour, 4 * EnergyStore.DAY_MS + 16 * hour, utc, false)!!
         assertEquals(100.0, day.soc.max(), 1e-6)
-        assertEquals(24, EnergyForecast.hoursToMorning(7, 7)); assertEquals(1, EnergyForecast.hoursToMorning(6, 7))
+        // Утренний час — ночной прогноз не нужен; за час до утра — ровно час.
+        assertNull(EnergyForecast.morning(4 * EnergyStore.DAY_MS + 7 * hour + 30 * minute, utc, 7))
+        assertEquals(hour, EnergyForecast.morning(4 * EnergyStore.DAY_MS + 6 * hour, utc, 7)!! - (4 * EnergyStore.DAY_MS + 6 * hour))
         assertTrue(EnergyForecast.advice(demoState("V05"), EnergyConfig(), night, null).first().contains("может не хватить"))
     }
 

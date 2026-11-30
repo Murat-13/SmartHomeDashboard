@@ -15,7 +15,9 @@ import kotlin.math.abs
  * заряжает ради обучения и ничего не пишет в BMS. Состояние сохраняется строкой ([save]) и переживает перезапуск;
  * смена состава АКБ или паспортной ёмкости начинает обучение заново.
  */
-internal class EnergyBatteryEstimator(private val nominalKwh: Double, private val rules: EnergyConfig.BatteryRules) {
+internal class EnergyBatteryEstimator(private val nominalKwh: Double, private val rules: EnergyConfig.BatteryRules,
+                                      /** Отпечаток АКБ и источников ([EnergyConfig.batteryFingerprint]): обучение принадлежит ему (EC-AUD-025). */
+                                      private val fingerprint: String = "") {
     /** Обученная ёмкость, кВт·ч; null — ещё не училась. */
     var learnedKwh: Double? = null
         private set
@@ -102,7 +104,9 @@ internal class EnergyBatteryEstimator(private val nominalKwh: Double, private va
         val delta = socPct - start
         val reversed = (windowSign > 0 && (sign < 0 || delta < -1.0)) || (windowSign < 0 && (sign > 0 || delta > 1.0))
         val atEdge = socPct >= 99.5 || socPct <= 0.5
-        if (reversed || atEdge || (sign == 0 && abs(delta) >= MIN_WINDOW_PCT)) {
+        // Длинный участок в одну сторону тоже учит, не дожидаясь остановки (EC-AUD-025).
+        val long = abs(delta) >= MAX_WINDOW_PCT
+        if (reversed || atEdge || long || (sign == 0 && abs(delta) >= MIN_WINDOW_PCT)) {
             finishWindow(delta, now)
             resetWindow(socPct, now)
         }
@@ -170,11 +174,12 @@ internal class EnergyBatteryEstimator(private val nominalKwh: Double, private va
         resetWindow(null, 0L); lastAt = 0L; lastW = null; drifted = false
     }
 
-    fun save(): String = JSONObject().put("nominal", nominalKwh).put("learned", learnedKwh ?: JSONObject.NULL).put("windows", windows)
+    fun save(): String = JSONObject().put("nominal", nominalKwh).put("fp", fingerprint).put("learned", learnedKwh ?: JSONObject.NULL).put("windows", windows)
         .put("learned_at", lastLearnedAt).put("candidates", JSONArray(candidates)).toString()
 
     companion object {
         const val MIN_WINDOW_PCT = 20.0
+        const val MAX_WINDOW_PCT = 40.0
         const val MIN_COVERAGE = 0.95
         const val MIN_RATIO = 0.4
         const val MAX_RATIO = 1.2
@@ -187,10 +192,12 @@ internal class EnergyBatteryEstimator(private val nominalKwh: Double, private va
         const val SOC_JUMP_PCT = 5.0
 
         /** Восстановить обучение; другая паспортная ёмкость — обучение не переносится. */
-        fun restore(state: String?, nominalKwh: Double, rules: EnergyConfig.BatteryRules): EnergyBatteryEstimator {
-            val estimator = EnergyBatteryEstimator(nominalKwh, rules)
+        fun restore(state: String?, nominalKwh: Double, rules: EnergyConfig.BatteryRules, fingerprint: String = ""): EnergyBatteryEstimator {
+            val estimator = EnergyBatteryEstimator(nominalKwh, rules, fingerprint)
             val json = try { JSONObject(state ?: return estimator) } catch (_: Exception) { return estimator }
             if (abs(json.optDouble("nominal", -1.0) - nominalKwh) > 1e-6) return estimator
+            // Другая АКБ (даже той же ёмкости), другие датчики или КПД — прежнее обучение не подходит.
+            if (json.optString("fp") != fingerprint) return estimator
             json.optJSONArray("candidates")?.let { a -> for (i in 0 until a.length()) a.optDouble(i).takeIf { it.isFinite() && it > 0 }?.let { estimator.candidates += it } }
             estimator.learnedKwh = if (json.isNull("learned")) null else json.optDouble("learned").takeIf { it.isFinite() && it > 0 }
             estimator.windows = json.optInt("windows", 0).coerceAtLeast(0)

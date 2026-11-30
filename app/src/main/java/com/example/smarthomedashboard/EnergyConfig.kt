@@ -85,7 +85,15 @@ internal data class EnergyConfig(
         val etaDischarge: Double = 1.0,
         val estimation: Estimation = Estimation.ADAPTIVE,
         /** Мощность по модулю не больше порога — «Ожидание», точки не бегут. */
-        val idleW: Double = 15.0
+        val idleW: Double = 15.0,
+        /**
+         * КПД инвертора (переменный ток дома ↔ постоянный ток АКБ и солнца): только для прогноза по расходу дома.
+         * [etaCharge]/[etaDischarge] — КПД самой АКБ (энергия на клеммах ↔ внутренняя). Ёмкость — внутренняя (EC-AUD-024).
+         */
+        val etaInverter: Double = 1.0,
+        /** Ограничение мощности заряда и разряда АКБ для прогноза, Вт; 0 — без ограничения. */
+        val maxChargeW: Double = 0.0,
+        val maxDischargeW: Double = 0.0
     )
 
     /** Пороги внешней сети. Значения по умолчанию — для сети 230 В 50 Гц; меняются в редакторе. */
@@ -155,6 +163,17 @@ internal data class EnergyConfig(
     /** Настройки системы из [source], а вид, демонстрация и незнакомые поля — свои. */
     fun withSystemOf(source: EnergyConfig): EnergyConfig = source.copy(display = display, demo = demo, readOnly = readOnly, raw = raw)
 
+    /**
+     * Отпечаток того, на чём учится ёмкость АКБ (EC-AUD-025): состав и паспорт блоков, источники заряда и мощности (с
+     * обратным знаком), КПД. Другой отпечаток — прежнее обучение не наследуется (замена АКБ той же ёмкости, смена датчика).
+     */
+    fun batteryFingerprint(): String = buildString {
+        batteries.forEach { append(it.id).append(':').append(it.capacityKwh).append(':').append(it.chemistry).append(';') }
+        catalog().filter { it.node == EnergyRoles.Node.BATTERY && (it.id.endsWith("_soc") || it.id.endsWith("_power") || it.id.endsWith("_voltage") || it.id.endsWith("_current")) }
+            .forEach { def -> role(def.id).sources.filter { it.entityId.isNotBlank() }.forEach { append(def.id).append('=').append(it.entityId).append('/').append(it.attribute).append('/').append(it.unit).append('/').append(it.invert).append(';') } }
+        append(battery.etaCharge).append('/').append(battery.etaDischarge)
+    }.let { Integer.toHexString(it.hashCode()) + "-" + it.length }
+
     /** Эпоха привязки датчиков: топология и источники ролей. Другая эпоха — другие физические точки (EC-AUD-017). */
     fun mappingEpoch(): String = buildString {
         append(mpptCount).append('|').append(gridPhases).append('|')
@@ -207,7 +226,8 @@ internal data class EnergyConfig(
             }))
         json.put("battery", old("battery").put("reserve_pct", battery.reservePct).put("target_pct", battery.targetPct)
             .put("eta_charge", battery.etaCharge).put("eta_discharge", battery.etaDischarge)
-            .put("estimation", battery.estimation.key).put("idle_w", battery.idleW))
+            .put("estimation", battery.estimation.key).put("idle_w", battery.idleW).put("eta_inverter", battery.etaInverter)
+            .put("max_charge_w", battery.maxChargeW).put("max_discharge_w", battery.maxDischargeW))
         json.put("grid", old("grid").put("nominal_v", grid.nominalV).put("absent_below_v", grid.absentBelowV)
             .put("low_warn_v", grid.lowWarnV).put("low_crit_v", grid.lowCritV).put("high_warn_v", grid.highWarnV)
             .put("high_crit_v", grid.highCritV).put("hysteresis_v", grid.hysteresisV).put("nominal_hz", grid.nominalHz)
@@ -371,7 +391,9 @@ internal data class EnergyConfig(
                 batteries = batteries,
                 battery = BatteryRules(reserve, target,
                     num(batteryJson, "eta_charge", 1.0, 0.01, 1.0), num(batteryJson, "eta_discharge", 1.0, 0.01, 1.0),
-                    Estimation.of(batteryJson?.optString("estimation")), num(batteryJson, "idle_w", 15.0, 0.0, 10_000.0)),
+                    Estimation.of(batteryJson?.optString("estimation")), num(batteryJson, "idle_w", 15.0, 0.0, 10_000.0),
+                    num(batteryJson, "eta_inverter", 1.0, 0.01, 1.0), num(batteryJson, "max_charge_w", 0.0, 0.0, 10_000_000.0),
+                    num(batteryJson, "max_discharge_w", 0.0, 0.0, 10_000_000.0)),
                 grid = GridRules(
                     num(gridJson, "nominal_v", defaults.nominalV, 1.0, 100_000.0), num(gridJson, "absent_below_v", defaults.absentBelowV, 0.0, 100_000.0),
                     num(gridJson, "low_warn_v", defaults.lowWarnV, 0.0), num(gridJson, "low_crit_v", defaults.lowCritV, 0.0),

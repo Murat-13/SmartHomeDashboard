@@ -216,65 +216,137 @@ internal class EnergyAutomation {
 }
 
 /**
- * Прогноз «Энергоцентра» без облака: типичный профиль потребления и выработки по часам суток из собственной истории,
- * затем расчёт заряда АКБ час за часом. Это оценка, а не защита оборудования; при малой истории прогноза нет вовсе.
+ * Прогноз «Энергоцентра» без облака (docs/energy-center-audit-fixes.md, «Этап F»): типичный профиль потребления и
+ * выработки по часам суток (пояс HA, будни и выходные отдельно, если наблюдений хватает) из собственной истории, затем
+ * расчёт энергии АКБ по шагам настоящего времени: первый шаг — остаток текущего часа, последний — до самого конца
+ * горизонта (06:50 → 07:00 — это 10 минут, а не час). Это оценка, а не защита оборудования.
+ *
+ * Каждый шаг знает, был ли расход дома за этот час в профиле. Нет — шаг считается дважды: типично (медиана известных
+ * часов) и осторожно (наибольший известный расход); прогноз неполный и «хватит» не говорит (EC-AUD-014). Энергия выше
+ * цели не обрезается — ограничивается только прирост (EC-AUD-015). Заряд и разряд ограничены мощностью, расход дома (AC)
+ * пересчитывается в энергию АКБ через КПД инвертора и АКБ (EC-AUD-024, 026).
  */
 internal object EnergyForecast {
     class Result(
-        /** Заряд по часам вперёд, %: первый элемент — сейчас. */
+        /** Заряд по шагам, %: первый — сейчас; типичный и осторожный вариант. */
         val soc: List<Double>,
+        val cautiousSoc: List<Double>,
         val minSoc: Double,
-        /** Через сколько часов заряд дойдёт до резерва; null — не дойдёт за горизонт. */
-        val hoursToReserve: Int?,
-        /** Сколько энергии не хватит до резерва за горизонт, кВт·ч. */
+        val cautiousMinSoc: Double,
+        /** Через сколько часов (с дробью) заряд дойдёт до резерва в типичном варианте; null — не дойдёт за горизонт. */
+        val hoursToReserve: Double?,
+        val cautiousHoursToReserve: Double?,
+        /** Сколько энергии не хватит до резерва за горизонт, кВт·ч (типично / осторожно). */
         val deficitKwh: Double,
-        val horizonHours: Int,
-        /** Дней истории в профиле: меньше [MIN_DAYS] — прогноза нет. */
+        val cautiousDeficitKwh: Double,
+        val horizonHours: Double,
+        /** Дней истории в профиле. */
         val days: Int,
         val computedAt: Long,
-        val gridAvailable: Boolean
+        val gridAvailable: Boolean,
+        /** Шагов без расхода дома в профиле: такие считаются осторожно. */
+        val missingSteps: Int,
+        /** Выработка завтра подогнана под внешний прогноз HA. */
+        val pvScaled: Boolean = false
     ) {
-        val reserveShort get() = hoursToReserve != null
+        val complete get() = missingSteps == 0
+        /**
+         * true — до резерва не хватит (по полной траектории или даже осторожно); false — хватит, и это видно по полной
+         * траектории; null — данных мало: обещать нельзя.
+         */
+        val reserveShort: Boolean? get() = when {
+            hoursToReserve != null -> true
+            complete -> false
+            cautiousHoursToReserve != null -> true
+            else -> null
+        }
+        /** Через сколько часов резерв — по тому варианту, который его показал. */
+        val reserveInHours: Double? get() = hoursToReserve ?: cautiousHoursToReserve
+    }
+
+    /** Почасовой профиль: средняя мощность, Вт, и число наблюдений по часу суток 0–23. */
+    class Profile(val hourly: Map<Int, Pair<Double, Int>>) {
+        val days get() = hourly.values.minOfOrNull { it.second } ?: 0
+        val typicalW: Double? get() = hourly.values.map { it.first }.sorted().let { if (it.isEmpty()) null else it[it.size / 2] }
+        val maxW: Double? get() = hourly.values.maxOfOrNull { it.first }
     }
 
     const val MIN_DAYS = 3
+    const val MIN_HOURS = 12
 
     /**
-     * [house], [pv] — средняя мощность, Вт, по часам суток (0–23) с числом дней наблюдений. [startHour] — текущий час.
-     * [gridAvailable] — сеть есть: дефицит тогда покрывает она, заряд ниже резерва не опускается.
+     * [now] и [end] — часы (мс UTC), [zone] — пояс HA. [maxChargeW]/[maxDischargeW] 0 — без ограничения. [pvTomorrowKwh] —
+     * внешний прогноз выработки на завтра (HA), null — нет.
      */
-    fun simulate(socPct: Double, capacityKwh: Double, rules: EnergyConfig.BatteryRules, house: Map<Int, Pair<Double, Int>>, pv: Map<Int, Pair<Double, Int>>,
-                 startHour: Int, horizonHours: Int, gridAvailable: Boolean, now: Long): Result? {
-        if (capacityKwh <= 0 || socPct !in 0.0..100.0 || horizonHours <= 0) return null
-        val days = house.values.minOfOrNull { it.second } ?: 0
-        if (house.size < 20 || days < MIN_DAYS) return null
-        var energy = capacityKwh * socPct / 100.0
+    fun simulate(socPct: Double, capacityKwh: Double, rules: EnergyConfig.BatteryRules, house: Profile, pv: Profile,
+                 now: Long, end: Long, zone: java.util.TimeZone, gridAvailable: Boolean, pvTomorrowKwh: Double? = null): Result? {
+        if (capacityKwh <= 0 || socPct !in 0.0..100.0 || end <= now) return null
+        if (house.hourly.size < MIN_HOURS || house.days < MIN_DAYS) return null
+        val typicalHouse = house.typicalW ?: return null
+        val cautiousHouse = house.maxW ?: return null
         val reserve = capacityKwh * rules.reservePct / 100.0
-        val soc = ArrayList<Double>(horizonHours + 1)
-        soc += socPct
-        var toReserve: Int? = null
-        var deficit = 0.0
-        for (i in 0 until horizonHours) {
-            val hour = (startHour + i) % 24
-            val load = (house[hour]?.first ?: continue).coerceAtLeast(0.0) / 1_000.0
-            val sun = (pv[hour]?.first ?: 0.0).coerceAtLeast(0.0) / 1_000.0
-            val net = sun - load   // кВт·ч за час: плюс — излишек, минус — нехватка
-            if (net >= 0) energy = (energy + net * rules.etaCharge).coerceAtMost(capacityKwh * rules.targetPct / 100.0)
-            else {
-                val need = -net / rules.etaDischarge
-                if (gridAvailable) { /* нехватку покрывает сеть — АКБ не трогаем */ }
-                else {
-                    val available = (energy - reserve).coerceAtLeast(0.0)
-                    if (need > available) { deficit += (need - available) * rules.etaDischarge; if (toReserve == null) toReserve = i + 1 }
-                    energy = (energy - need).coerceAtLeast(minOf(energy, reserve))
+        val targetCap = capacityKwh * rules.targetPct / 100.0
+        val calendar = java.util.Calendar.getInstance(zone)
+        val today = calendar.apply { timeInMillis = now }.get(java.util.Calendar.DAY_OF_YEAR)
+        val pvDay = pv.hourly.values.sumOf { it.first } / 1_000.0
+        val pvScale = if (pvTomorrowKwh != null && pvDay > 0.1) (pvTomorrowKwh / pvDay).coerceIn(0.0, 3.0) else null
+        class Track(var energy: Double, var deficit: Double = 0.0, var toReserve: Double? = null) { val soc = arrayListOf(socPct) }
+        val typical = Track(capacityKwh * socPct / 100.0)
+        val cautious = Track(capacityKwh * socPct / 100.0)
+        var t = now
+        var elapsed = 0.0
+        var missing = 0
+        fun step(track: Track, houseW: Double, pvW: Double, hours: Double) {
+            // Расход дома — переменный ток за инвертором; солнце и АКБ — постоянный ток до него.
+            val netKw = pvW / 1_000.0 - houseW / 1_000.0 / rules.etaInverter
+            if (netKw >= 0) {
+                val chargeKw = if (rules.maxChargeW > 0) minOf(netKw, rules.maxChargeW / 1_000.0) else netKw
+                // Растёт не выше цели; энергия, уже бывшая выше цели, не обрезается.
+                track.energy = minOf(track.energy + chargeKw * hours * rules.etaCharge, maxOf(track.energy, targetCap))
+            } else if (!gridAvailable) {
+                val dischargeKw = if (rules.maxDischargeW > 0) minOf(-netKw, rules.maxDischargeW / 1_000.0) else -netKw
+                val need = dischargeKw * hours / rules.etaDischarge
+                val available = (track.energy - reserve).coerceAtLeast(0.0)
+                if (need > available) {
+                    track.deficit += (need - available) * rules.etaDischarge
+                    if (track.toReserve == null) track.toReserve = elapsed + if (need > 0) hours * available / need else 0.0
                 }
+                track.energy = (track.energy - need).coerceAtLeast(minOf(track.energy, reserve))
             }
-            soc += energy / capacityKwh * 100.0
+            track.soc += track.energy / capacityKwh * 100.0
         }
-        return Result(soc, soc.min(), toReserve, deficit, horizonHours, days, now, gridAvailable)
+        while (t < end) {
+            calendar.timeInMillis = t
+            val hour = calendar.get(java.util.Calendar.HOUR_OF_DAY)
+            val tomorrow = calendar.get(java.util.Calendar.DAY_OF_YEAR) != today
+            calendar.set(java.util.Calendar.MINUTE, 0); calendar.set(java.util.Calendar.SECOND, 0); calendar.set(java.util.Calendar.MILLISECOND, 0)
+            calendar.add(java.util.Calendar.HOUR_OF_DAY, 1)
+            val stepEnd = minOf(calendar.timeInMillis, end)
+            val hours = (stepEnd - t) / 3_600_000.0
+            val known = house.hourly[hour]?.first?.coerceAtLeast(0.0)
+            if (known == null) missing++
+            val pvW = (pv.hourly[hour]?.first ?: 0.0).coerceAtLeast(0.0) * (if (tomorrow && pvScale != null) pvScale else 1.0)
+            step(typical, known ?: typicalHouse, pvW, hours)
+            // Осторожно: неизвестный час — наибольший известный расход и без солнца.
+            step(cautious, known ?: cautiousHouse, if (known == null) 0.0 else pvW, hours)
+            elapsed += hours
+            t = stepEnd
+        }
+        return Result(typical.soc, cautious.soc, typical.soc.min(), cautious.soc.min(), typical.toReserve, cautious.toReserve,
+            typical.deficit, cautious.deficit, elapsed, house.days, now, gridAvailable, missing, pvScale != null)
     }
 
-    /** Часов до ближайшего «утра» ([morningHour]); не меньше одного. */
+    /** Конец «ночи» — ближайшее утро ([morningHour]:00 в поясе HA); null — сейчас утренний час: ночной прогноз не нужен. */
+    fun morning(now: Long, zone: java.util.TimeZone, morningHour: Int): Long? {
+        val c = java.util.Calendar.getInstance(zone).apply { timeInMillis = now }
+        if (c.get(java.util.Calendar.HOUR_OF_DAY) == morningHour) return null
+        c.set(java.util.Calendar.MINUTE, 0); c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0)
+        if (c.get(java.util.Calendar.HOUR_OF_DAY) > morningHour) c.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        c.set(java.util.Calendar.HOUR_OF_DAY, morningHour)
+        return c.timeInMillis
+    }
+
+    /** Часов до ближайшего «утра» ([morningHour]); не меньше одного. Прежний расчёт по целым часам — для совместимости. */
     fun hoursToMorning(hour: Int, morningHour: Int): Int = ((morningHour - hour + 24) % 24).let { if (it == 0) 24 else it }
 
     /** Короткие советы по состоянию и прогнозу. Только слова: ни одна рекомендация сама ничего не переключает. */
@@ -282,7 +354,7 @@ internal object EnergyForecast {
         val out = ArrayList<String>()
         val soc = state.battery.soc.live
         if (state.grid.status == EnergyState.GridStatus.ABSENT) {
-            if (night?.reserveShort == true) out += "Сети нет, и заряда может не хватить до утра: резерв будет через ≈ ${night.hoursToReserve} ч. Выключите всё необязательное."
+            if (night?.reserveShort == true) out += "Сети нет, и заряда может не хватить до утра: резерв ${night.reserveInHours?.let { "через " + EnergyText.about(it * 3_600) } ?: "скоро"}. Выключите всё необязательное."
             else if (state.battery.direction == EnergyState.Direction.DISCHARGE && state.battery.estimate.etaSeconds != null)
                 out += "Сети нет. До резерва ${EnergyText.about(state.battery.estimate.etaSeconds)} при нынешнем расходе."
         } else if (state.grid.status == EnergyState.GridStatus.PRESENT || state.grid.status == EnergyState.GridStatus.FAULTY) {
