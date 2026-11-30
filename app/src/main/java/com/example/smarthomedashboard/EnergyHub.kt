@@ -99,6 +99,9 @@ internal class EnergyHub {
     /** Память систем без живой плитки (предпросмотр до первой настройки): в запись и оповещения не попадает. */
     private val orphans = HashMap<String, EnergyMemory>()
     fun find(systemId: String): Plant? = systems[systemId]
+    fun hasLocalPermissions(systemId: String) = lastConfigs.orEmpty().any {
+        it.systemId == systemId && !it.demo.enabled && !it.readOnly && it.hasLocalPermissions
+    }
 
     /**
      * Настройки живых (не демонстрационных) плиток. У одной энергосистемы — настройки первой её плитки: вторая плитка
@@ -189,6 +192,7 @@ internal class EnergyHub {
         system.advice = EnergyForecast.advice(state, config, system.nightForecast, tele.of(EnergyRoles.PV_FORECAST).live)
         commands?.let { cmd ->
             cmd.tick()
+            if (!cmd.canWrite) return@let
             system.automation.due(config, state, instance, now, wall, device = device).forEach { due ->
                 val refused = cmd.execute(config, due.control, due.rule.value, "автоматика: ${due.rule.name}", automated = true)
                 system.automation.fired(due.rule, now)
@@ -387,7 +391,7 @@ internal class EnergyHub {
             PanelAlerts.energy(if (fired.voice) fired.phrase.takeIf { it.isNotBlank() } else null, EnergyAlertEngine.shared(fired.event), fired.sound,
                 night = system.config.alerts.rule(fired.event).night)
         }
-        if (fired.push) system.config.alerts.pushService.takeIf { it.startsWith("notify.") }?.let { service ->
+        if (fired.push && commands?.canWrite == true) system.config.alerts.pushService.takeIf { it.startsWith("notify.") }?.let { service ->
             notify?.invoke(service.removePrefix("notify."), "Энергоцентр: ${fired.title}", fired.detail.ifBlank { fired.phrase }.ifBlank { fired.title })
         }
         onChanged?.invoke(system.id)

@@ -176,9 +176,11 @@ internal object EnergyEditorDialogs {
     fun rules(editor: EnergyCenterEditorActivity) {
         val kit = editor.kit
         val smart = editor.draft.config.smart
-        val modes = EnergyConfig.SmartMode.entries
-        val mode = spinner(editor, modes.map { it.title }, modes.indexOf(smart.mode), "ec_smart_mode")
-        val executor = switch(editor, "Этот планшет выполняет локальные правила", "ec_smart_executor", smart.localExecutor)
+        val writeBlock = EnergyWritePolicy.blockedReason
+        val modes = EnergyConfig.SmartMode.entries.filter { writeBlock == null || it != EnergyConfig.SmartMode.AUTO }
+        val mode = spinner(editor, modes.map { it.title }, modes.indexOf(smart.mode).coerceAtLeast(0), "ec_smart_mode")
+        val executor = switch(editor, "Этот планшет выполняет локальные правила", "ec_smart_executor", writeBlock == null && smart.localExecutor)
+            .apply { isEnabled = writeBlock == null }
         val morning = number(editor, smart.morningHour.toString(), "7", "ec_smart_morning")
         val day = number(editor, plain(smart.tariffDay.takeIf { it > 0 }), "0", "ec_smart_tariff_day")
         val night = number(editor, plain(smart.tariffNight.takeIf { it > 0 }), "0", "ec_smart_tariff_night")
@@ -196,10 +198,11 @@ internal object EnergyEditorDialogs {
         redraw()
         val content = kit.column(
             kit.label("Режим", 14f), mode,
-            kit.label("«Наблюдение» — панель только считает. «Рекомендации» — ещё и советует. «Автоматически» — выполняет разрешённые правила сама. " +
+            kit.label(writeBlock ?: "«Наблюдение» — панель только считает. «Рекомендации» — ещё и советует. «Автоматически» — выполняет разрешённые правила сама. " +
                 "По умолчанию — наблюдение.", 13f),
             executor,
-            kit.label("Локальные правила работают, только пока этот планшет включён и на связи с Home Assistant; пропущенное время не догоняется. " +
+            kit.label(if (writeBlock != null) "Серверные правила управляются в Home Assistant." else
+                "Локальные правила работают, только пока этот планшет включён и на связи с Home Assistant; пропущенное время не догоняется. " +
                 "Важное надёжнее отдать серверу: правило с исполнителем «Сервер Home Assistant». На втором планшете этот выключатель оставьте выключенным, " +
                 "иначе команды уйдут дважды.", 13f),
             kit.label("Утро для прогноза «до утра», час", 14f), morning,
@@ -212,7 +215,7 @@ internal object EnergyEditorDialogs {
             .setPositiveButton("Готово") { _, _ ->
                 val picked = modes[mode.selectedItemPosition.coerceAtLeast(0)]
                 editor.draft.update { c ->
-                    c.copy(smart = c.smart.copy(mode = picked, localExecutor = executor.isChecked,
+                    c.copy(smart = c.smart.copy(mode = picked, localExecutor = writeBlock == null && executor.isChecked,
                         // Разрешение действует для сервера HA, к которому панель подключена сейчас; на другом сервере автоматика молчит.
                         armedInstance = if (picked == EnergyConfig.SmartMode.AUTO) EnergyHub.currentInstance.orEmpty() else c.smart.armedInstance,
                         armedDevice = if (picked == EnergyConfig.SmartMode.AUTO) EnergyHub.deviceId(editor) else c.smart.armedDevice,
@@ -235,6 +238,7 @@ internal object EnergyEditorDialogs {
     private fun rule(editor: EnergyCenterEditorActivity, original: EnergyRuleConfig, done: () -> Unit, isNew: Boolean = false) {
         val kit = editor.kit
         val config = editor.draft.config
+        val writeBlock = EnergyWritePolicy.blockedReason
         var automation = original.haAutomation
         val name = editor.input(original.name, "например, «Ночной заряд»").apply { tag = "ec_rule_name" }
         val executors = EnergyRuleConfig.Executor.entries
@@ -255,7 +259,7 @@ internal object EnergyEditorDialogs {
         val below = spinner(editor, listOf("меньше", "больше"), if (first?.below == false) 1 else 0, "ec_rule_below")
         val threshold = number(editor, plain(first?.value), "значение", "ec_rule_threshold")
         val cooldown = number(editor, original.cooldownMin.toString(), "30", "ec_rule_cooldown")
-        val armed = switch(editor, "Разрешить правило", "ec_rule_armed", original.armed)
+        val armed = switch(editor, "Разрешить правило", "ec_rule_armed", writeBlock == null && original.armed).apply { isEnabled = writeBlock == null }
         fun build(): EnergyRuleConfig {
             val what = subjects[subject.selectedItemPosition.coerceAtLeast(0)]
             val number = BatteryFormat.number(threshold.text.toString())
@@ -264,11 +268,12 @@ internal object EnergyEditorDialogs {
                 fromMinute = minutes(from.text.toString()) ?: 0, toMinute = minutes(to.text.toString()) ?: 0,
                 days = days.foldIndexed(0) { i, mask, view -> if (view.isChecked) mask or (1 shl i) else mask },
                 conditions = if (what.isNotEmpty() && number != null) listOf(EnergyRuleConfig.Condition(what, below.selectedItemPosition == 0, number)) else emptyList(),
-                cooldownMin = cooldown.text.toString().toIntOrNull()?.coerceIn(1, 1_440) ?: 30, armed = armed.isChecked)
+                cooldownMin = cooldown.text.toString().toIntOrNull()?.coerceIn(1, 1_440) ?: 30, armed = writeBlock == null && armed.isChecked)
         }
         val content = kit.column(
             kit.label("Название", 14f), name, kit.label("Кто выполняет", 14f), executor,
-            kit.label("Сервер: панель только включает и выключает готовую автоматизацию Home Assistant — она работает и при выключенном планшете. " +
+            kit.label(if (writeBlock != null) "Сервер: привязка для просмотра состояния готовой автоматизации Home Assistant." else
+                "Сервер: панель только включает и выключает готовую автоматизацию Home Assistant — она работает и при выключенном планшете. " +
                 "Планшет: правило выполняет эта панель.", 13f),
             automationText,
             kit.button("Выбрать автоматизацию Home Assistant", "ec_rule_pick_automation") {
@@ -279,8 +284,10 @@ internal object EnergyEditorDialogs {
             kit.label("Дни недели (ничего не выбрано — каждый день)", 14f), daysRow,
             kit.label("Условие по живым данным", 14f), subject, below, threshold,
             kit.label("Пауза между срабатываниями, мин", 14f), cooldown, armed,
-            kit.label("Новое и перенесённое с другого планшета правило всегда выключено, пока вы его не разрешите.", 13f),
+            kit.label(if (writeBlock != null) "Разрешение правил и экспорт YAML отключены в этой версии." else
+                "Новое и перенесённое с другого планшета правило всегда выключено, пока вы его не разрешите.", 13f),
             kit.button("Текст автоматизации для Home Assistant (YAML)…", "ec_rule_yaml") {
+                if (writeBlock != null) return@button
                 val rule = build()
                 val text = EnergyAutomation.yaml(rule, controls.firstOrNull { it.id == rule.controlId }, editor.draft.config)
                 val view = TextView(editor).apply { this.text = text; setTextIsSelectable(true); setTextColor(Color.WHITE); typeface = android.graphics.Typeface.MONOSPACE; tag = "ec_rule_yaml_text"
@@ -292,7 +299,7 @@ internal object EnergyEditorDialogs {
                         try { editor.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Текст автоматизации")) }
                         catch (_: Exception) {}
                     }.setNegativeButton("Закрыть", null).create())
-            })
+            }.apply { isEnabled = writeBlock == null })
         val builder = AlertDialog.Builder(editor).setTitle(if (isNew) "Новое правило" else original.name.ifBlank { "Правило" })
             .setView(ScrollView(editor).apply { addView(content) })
             .setPositiveButton("Готово") { _, _ ->

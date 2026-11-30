@@ -3,6 +3,11 @@ package com.example.smarthomedashboard
 import org.json.JSONObject
 import kotlin.math.abs
 
+/** До приёмки защиты управления Энергоцентр работает в режиме наблюдения. */
+internal object EnergyWritePolicy {
+    val blockedReason: String? = "В этой версии Энергоцентр только наблюдает. Управление через Home Assistant отключено."
+}
+
 /**
  * Команды «Энергоцентра» через Home Assistant (docs/energy-center.md, «Управление»). Панель — не драйвер оборудования:
  * она умеет только то, что умеет выбранная владельцем сущность (`select`, `number`, `switch`, `input_*`, `automation`,
@@ -18,8 +23,10 @@ internal class EnergyCommands(
     /** Команда старой плитки (например, приоритет «Инвертора») уже ждёт подтверждения по этой сущности. */
     private val foreignPending: (String) -> Boolean = { false },
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
-    private val generation: () -> Int = { 0 }
+    private val generation: () -> Int = { 0 },
+    val writeBlockedReason: String? = EnergyWritePolicy.blockedReason
 ) {
+    val canWrite get() = writeBlockedReason == null
     enum class Phase(val title: String) { SENDING("Отправка…"), WAITING("Ждём подтверждения…"), DONE("Выполнено"), FAILED("Ошибка"), UNCONFIRMED("Не подтверждено") }
 
     data class Status(val phase: Phase, val target: String, val reason: String, val at: Long, val initiator: String)
@@ -79,6 +86,7 @@ internal class EnergyCommands(
     /** Почему команду сейчас нельзя отправить; null — можно. Проверяется и перед подтверждением, и сразу перед отправкой. */
     fun blocked(config: EnergyConfig, control: EnergyControlConfig, value: String, automated: Boolean = false): String? {
         if (config.demo.enabled) return "Демонстрация: команды в дом не отправляются"
+        writeBlockedReason?.let { return it }
         if (config.readOnly) return "Плитка настроена более новой версией приложения"
         if (control.policy == EnergyPolicy.FORBIDDEN) return "Эта команда запрещена в настройках плитки"
         if (control.entityId.isBlank()) return "Не выбрана сущность Home Assistant"

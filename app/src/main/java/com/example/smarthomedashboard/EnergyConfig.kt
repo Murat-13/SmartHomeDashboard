@@ -217,6 +217,28 @@ internal data class EnergyConfig(
     fun disarmed(): EnergyConfig = copy(smart = smart.copy(mode = SmartMode.OBSERVE, localExecutor = false, armedInstance = "", armedDevice = ""),
         rules = rules.map { it.copy(armed = false) })
 
+    val hasLocalPermissions: Boolean
+        get() = smart.mode == SmartMode.AUTO || smart.localExecutor || smart.armedInstance.isNotBlank() ||
+            smart.armedDevice.isNotBlank() || rules.any { it.armed && it.executor == EnergyRuleConfig.Executor.LOCAL }
+
+    /** Меняет только локальные разрешения. Поля будущих расширений и привязки правил остаются в исходном JSON. */
+    fun stopLocalRulesIn(config: String): String {
+        if (readOnly || !hasLocalPermissions) return config
+        val json = JSONObject(config)
+        val block = json.getJSONObject(KEY)
+        val settings = block.optJSONObject("smart") ?: JSONObject().also { block.put("smart", it) }
+        settings.put("mode", SmartMode.OBSERVE.key).put("local_executor", false).put("armed_instance", "").put("armed_device", "")
+        block.optJSONArray("rules")?.let { rules ->
+            for (i in 0 until rules.length()) {
+                val rule = rules.optJSONObject(i) ?: continue
+                if (EnergyRuleConfig.Executor.of(rule.optString("executor")) == EnergyRuleConfig.Executor.LOCAL && rule.optBoolean("armed")) {
+                    rule.put("armed", false)
+                }
+            }
+        }
+        return json.toString()
+    }
+
     companion object {
         const val TYPE = "energy_center"
         const val KEY = "energy_center"

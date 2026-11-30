@@ -79,7 +79,7 @@ class EnergyCenterPanelTest {
 
     private fun attributes(id: String) = if (id == "select.ec_priority") JSONObject().put("options", JSONArray(listOf("SBU", "UTI", "SOL"))) else JSONObject()
 
-    private fun open(config: EnergyConfig = energyConfig()) {
+    private fun open(config: EnergyConfig = energyConfig(), extraTiles: List<TileEntity> = emptyList(), allowSyntheticWrites: Boolean = false) {
         ShadowChoreographer.setPaused(true)
         ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
         activity.setTheme(android.R.style.Theme_Material_Light_NoActionBar)
@@ -89,7 +89,7 @@ class EnergyCenterPanelTest {
             .let { it.withRow(it.row(InverterModernConfig.ROLE_LOAD_POWER)!!.copy(entityId = "sensor.inv_load_power")) } }
         manager.saveTiles(listOf(
             TileEntity("ec", EnergyConfig.TYPE, "grid", "Энергоцентр", 40, 140, 1, 1, config = config.writeTo(EnergyConfig.newTileConfig())),
-            TileEntity("inv", InverterModernConfig.TYPE, "grid", "Инвертор", 1100, 140, 1, 1, config = inverter.writeTo(InverterModernConfig.newTileConfig()))))
+            TileEntity("inv", InverterModernConfig.TYPE, "grid", "Инвертор", 1100, 140, 1, 1, config = inverter.writeTo(InverterModernConfig.newTileConfig()))) + extraTiles)
         ReflectionHelpers.setField(activity, "tileManager", manager)
         ReflectionHelpers.setField(activity, "bottomPanel", panel)
         ReflectionHelpers.setField(activity, "dimOverlay", View(activity).apply { visibility = View.GONE })
@@ -103,6 +103,13 @@ class EnergyCenterPanelTest {
         ReflectionHelpers.setField(client, "authenticated", true)
         ReflectionHelpers.setField(client, "webSocket", socket)
         ArchitectureTestAccess.setField(viewModel, "webSocket", client)
+        if (allowSyntheticWrites) {
+            viewModel.energy.commands = EnergyCommands(
+                send = viewModel::callService,
+                inputs = { EnergyInputs.from(viewModel.uiState.value.haSession, viewModel.devices) },
+                writeBlockedReason = null
+            )
+        }
         viewModel.energy.io = Executor { it.run() }
         state.value = state.value.copy(haSession = HaSession(connected = true))
         viewModel.onStatesSnapshot(values.map { (id, v) -> HaEntityState(id, v, attributes(id)) })
@@ -145,8 +152,8 @@ class EnergyCenterPanelTest {
         else -> emptyList()
     }
 
-    private fun openExpanded(): EnergyExpandedCard {
-        tap(tile())
+    private fun openExpanded(tileId: String = "ec"): EnergyExpandedCard {
+        tap(panel.findViewWithTag(tileId))
         advance(700)
         return checkNotNull(expanded()) { "раскрытая карточка не открылась" }
     }
@@ -198,7 +205,7 @@ class EnergyCenterPanelTest {
     }
 
     @Test fun commandGoesOutOnlyAfterConfirmationAndIsDoneOnlyAfterReadback() {
-        open()
+        open(allowSyntheticWrites = true)
         val x = openExpanded()
         x.select(EnergyExpandedCard.Tab.CONTROL); advance(50)
         val option = x.findViewWithTag<View>("ec_x_btn_c_p_o_UTI")
@@ -268,13 +275,66 @@ class EnergyCenterPanelTest {
         assertEquals(500.0, card().flow.boundState!!.pv.power.value!!, 0.0)
     }
 
-    @Test fun stopAutomationSwitchesToObserveWithoutCommands() {
-        open(energyConfig().copy(smart = EnergyConfig.Smart(EnergyConfig.SmartMode.AUTO, localExecutor = true, armedInstance = "x"),
-            rules = listOf(EnergyRuleConfig("r", "Ночной заряд", armed = true, controlId = "p", value = "UTI"))))
+    @Test fun observationInterlockBlocksManualRulesAndPushBeforeTransport() {
+        val automation = EnergyRuleConfig("server", "Серверное правило", executor = EnergyRuleConfig.Executor.HA, haAutomation = "automation.synthetic")
+        val local = EnergyRuleConfig("r", "Ночной заряд", armed = true, controlId = priority.id, value = "UTI")
+        val base = energyConfig()
+        val config = base.copy(
+            smart = EnergyConfig.Smart(EnergyConfig.SmartMode.AUTO, localExecutor = true, armedInstance = "fake-instance"),
+            rules = listOf(local, automation),
+            alerts = EnergyAlertConfig(pushService = "notify.synthetic").with(
+                EnergyEvent.GRID_LOST, EnergyAlertRule(enabled = true, push = true)
+            )
+        )
+        open(config)
+        viewModel.energy.setInstance("fake-instance")
+        event(automation.haAutomation, "on")
+        val plant = checkNotNull(viewModel.energy.find(config.systemId))
+        viewModel.energy.process(plant)
+        assertEquals(local, plant.automation.due(config, checkNotNull(plant.state), viewModel.energy.instance,
+            viewModel.energy.clock(), viewModel.energy.wallClock(), device = viewModel.energy.device).single().rule)
         val x = openExpanded()
         x.select(EnergyExpandedCard.Tab.CONTROL); advance(50)
+        assertNull(x.findViewWithTag<View>("ec_x_btn_c_p_o_UTI"))
+        assertNull(x.findViewWithTag<View>("ec_x_btn_rule_b_server_on"))
+        assertTrue(texts(x).contains(checkNotNull(EnergyWritePolicy.blockedReason)))
+        assertTrue(texts(x).contains("включена"))
+        val commands = checkNotNull(viewModel.energy.commands)
+        EnergyPolicy.entries.forEach { policy ->
+            assertEquals(EnergyWritePolicy.blockedReason, commands.execute(config, priority.copy(policy = policy), "UTI", "вручную"))
+        }
+        val server = EnergyControlConfig("server", EnergyControlConfig.Kind.HA_AUTOMATION, "HA", automation.haAutomation)
+        assertEquals(EnergyWritePolicy.blockedReason, commands.execute(config, server, "off", "вручную"))
+        assertEquals(EnergyWritePolicy.blockedReason, commands.execute(config, priority, "UTI", "правило", automated = true))
+        assertFalse(commands.anyPending)
+        event("sensor.ec_grid_voltage", "0")
+        viewModel.energy.process(plant)
+        assertTrue(plant.alerts.active(EnergyEvent.GRID_LOST))
+        assertTrue(calls().isEmpty())
+
+        assertTrue(viewModel.commands.selectOption("select.ec_priority", "UTI"))
+        assertEquals("select_option", calls().single().getString("service"))
+    }
+
+    @Test fun stopAutomationFromSecondTileDisarmsOnlyItsSystemWithoutCommands() {
+        val local = EnergyRuleConfig("r", "Ночной заряд", armed = true, controlId = "p", value = "UTI")
+        val server = EnergyRuleConfig("server", "Серверное правило", armed = true,
+            executor = EnergyRuleConfig.Executor.HA, haAutomation = "automation.synthetic")
+        val config = energyConfig().copy(smart = EnergyConfig.Smart(EnergyConfig.SmartMode.AUTO, localExecutor = true, armedInstance = "x"),
+            rules = listOf(local, server))
+        val monitor = config.copy(smart = EnergyConfig.Smart(), rules = emptyList())
+        val sibling = TileEntity("ec2", EnergyConfig.TYPE, "grid", "Другое представление", 40, 740, 1, 1,
+            config = monitor.writeTo(EnergyConfig.newTileConfig("""{"button_size":420,"widget_height":200}""")))
+        val otherSystem = sibling.copy(id = "ec3", x = 500, config = config.copy(systemId = "another").writeTo(sibling.config))
+        open(config, extraTiles = listOf(sibling, otherSystem))
+        val x = openExpanded("ec2")
+        x.select(EnergyExpandedCard.Tab.CONTROL); advance(50)
         x.findViewWithTag<View>("ec_x_btn_stop").performClick(); advance(50)
-        assertEquals(EnergyConfig.SmartMode.OBSERVE, EnergyConfig.from(manager.loadTiles().single { it.id == "ec" }.config).smart.mode)
+        val byId = manager.loadTiles().filter { it.type == EnergyConfig.TYPE }.associate { it.id to EnergyConfig.from(it.config) }
+        assertFalse(byId.getValue("ec").hasLocalPermissions)
+        assertFalse(byId.getValue("ec2").hasLocalPermissions)
+        assertEquals(server, byId.getValue("ec").rules.single { it.id == server.id })
+        assertTrue(byId.getValue("ec3").hasLocalPermissions)
         assertTrue(calls().isEmpty())
         assertNull(expanded()!!.findViewWithTag<View>("ec_x_btn_stop"))
     }
@@ -407,10 +467,11 @@ class EnergyCenterEditorTest {
         (rule.view("ec_rule_value") as EditText).setText("UTI")
         (rule.view("ec_rule_from") as EditText).setText("23:00")
         (rule.view("ec_rule_to") as EditText).setText("06:30")
-        (rule.view("ec_rule_yaml") as android.widget.Button).performClick(); idle()
-        val yaml = latest()
-        assertTrue((yaml.view("ec_rule_yaml_text") as TextView).text.contains("option: \"UTI\""))
-        yaml.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); idle()
+        val yaml = rule.view("ec_rule_yaml") as android.widget.Button
+        assertFalse("YAML из редактора недоступен", yaml.isEnabled)
+        yaml.performClick(); idle()
+        assertSame(rule, latest())
+        assertFalse(rule.view("ec_rule_armed").isEnabled)
         rule.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle()
         val made = activity.draft.config.rules.single()
         assertEquals(23 * 60 to 6 * 60 + 30, made.fromMinute to made.toMinute)

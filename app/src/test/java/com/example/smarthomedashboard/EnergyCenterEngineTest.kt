@@ -378,7 +378,7 @@ class EnergyCenterEngineTest {
         val ha = ha()
         var time = 0L
         val changes = ArrayList<EnergyCommands.Phase>()
-        val cmd = EnergyCommands(ha::send, { ha }, now = { time })
+        val cmd = EnergyCommands(ha::send, { ha }, now = { time }, writeBlockedReason = null)
         cmd.onChange = { _, _, status -> changes += status.phase }
         assertNull(cmd.execute(live, priority, "UTI", "вручную"))
         assertEquals(listOf("select.select_option select.priority {option=UTI}"), ha.calls)
@@ -402,7 +402,7 @@ class EnergyCenterEngineTest {
     @Test fun stateBeforeAckCountsAndLateAckOfOldCommandDoesNot() {
         val ha = ha()
         var time = 0L
-        val cmd = EnergyCommands(ha::send, { ha }, now = { time })
+        val cmd = EnergyCommands(ha::send, { ha }, now = { time }, writeBlockedReason = null)
         cmd.execute(live, priority, "UTI", "вручную")
         ha.states["select.priority"] = "UTI"; cmd.onEntity("select.priority")
         assertEquals(EnergyCommands.Phase.DONE, cmd.status("main", priority)!!.phase)
@@ -423,7 +423,7 @@ class EnergyCenterEngineTest {
 
     @Test fun failuresDisconnectAndNoAutoResend() {
         val ha = ha()
-        val cmd = EnergyCommands(ha::send, { ha }, now = { 0L })
+        val cmd = EnergyCommands(ha::send, { ha }, now = { 0L }, writeBlockedReason = null)
         cmd.execute(live, priority, "UTI", "вручную"); ha.results[0](ServiceCommandResult.REJECTED)
         assertEquals(EnergyCommands.Phase.FAILED, cmd.status("main", priority)!!.phase)
         cmd.execute(live, priority, "UTI", "вручную"); cmd.disconnected()
@@ -441,7 +441,7 @@ class EnergyCenterEngineTest {
 
     @Test fun validationOfValuesPolicyDemoAndConflicts() {
         val ha = ha()
-        val cmd = EnergyCommands(ha::send, { ha }, foreignPending = { it == "switch.force" }, now = { 0L })
+        val cmd = EnergyCommands(ha::send, { ha }, foreignPending = { it == "switch.force" }, now = { 0L }, writeBlockedReason = null)
         assertEquals("Варианта «XXX» у сущности нет", cmd.blocked(live, priority, "XXX"))
         assertEquals("Нужно число", cmd.blocked(live, current, "много"))
         assertTrue(cmd.blocked(live, current, "65")!!.startsWith("Допустимо от 10"))
@@ -471,7 +471,7 @@ class EnergyCenterEngineTest {
     @Test fun numberSwitchScriptAndAutomationServices() {
         val ha = ha().apply { states["script.night"] = "off"; states["automation.night"] = "off"; states["input_number.reserve"] = "20"
             attributes["input_number.reserve"] = JSONObject().put("min", 0).put("max", 100).put("step", 1) }
-        val cmd = EnergyCommands(ha::send, { ha }, now = { 0L })
+        val cmd = EnergyCommands(ha::send, { ha }, now = { 0L }, writeBlockedReason = null)
         cmd.execute(live, current, "45", "вручную")
         ha.results.last()(ServiceCommandResult.ACKNOWLEDGED)
         ha.states["number.charge"] = "45.0"; cmd.onEntity("number.charge")
@@ -536,10 +536,34 @@ class EnergyCenterEngineTest {
         assertTrue(after.rules.single().let { !it.armed && it.name == "Ночной заряд" })
         assertEquals("остальное в плитке не меняется", mine.controls, after.controls)
         assertEquals(900, org.json.JSONObject(imported.getJSONObject(1).getString("config")).getInt("button_size"))
+        val fake = ha()
+        val commands = EnergyCommands(fake::send, { fake })
+        assertEquals(EnergyWritePolicy.blockedReason, commands.execute(after, after.controls.first(), "UTI", "импорт"))
+        assertFalse(commands.anyPending)
+        assertTrue(fake.calls.isEmpty())
         // Нечего снимать — текст возвращается как был, байт в байт.
         val calm = JSONArray().put(other).put(org.json.JSONObject().put("id", "e").put("type", EnergyConfig.TYPE).put("config", EnergyConfig().writeTo("{}"))).toString() + " "
         assertSame(calm, EnergyConfig.disarmTiles(calm))
         assertEquals("не json", EnergyConfig.disarmTiles("не json"))
+    }
+
+    @Test fun stoppingLocalRulesPreservesServerPermissionsAndUnknownFields() {
+        val rule = auto.rules.single()
+        val server = rule.copy(id = "server", executor = EnergyRuleConfig.Executor.HA, haAutomation = "automation.synthetic")
+        val root = org.json.JSONObject(auto.copy(rules = listOf(rule, server)).writeTo("""{"button_size":900}"""))
+        val settings = root.getJSONObject(EnergyConfig.KEY)
+        settings.getJSONObject("smart").put("future_setting", "keep")
+        settings.getJSONArray("rules").getJSONObject(0).put("future_condition", 42)
+        val original = root.toString()
+        val result = org.json.JSONObject(EnergyConfig.from(original).stopLocalRulesIn(original))
+        val stopped = EnergyConfig.from(result.toString())
+        assertFalse(stopped.hasLocalPermissions)
+        assertEquals(rule.copy(armed = false), stopped.rules.first())
+        assertEquals(server, stopped.rules.last())
+        assertEquals(900, result.getInt("button_size"))
+        val rewritten = result.getJSONObject(EnergyConfig.KEY)
+        assertEquals("keep", rewritten.getJSONObject("smart").getString("future_setting"))
+        assertEquals(42, rewritten.getJSONArray("rules").getJSONObject(0).getInt("future_condition"))
     }
 
     @Test fun cooldownDaysAndConflictGroup() {
@@ -607,7 +631,7 @@ class EnergyCenterEngineTest {
             clock = { mono }; wallClock = { wall }
             inputs = { ha }
             notify = { service, title, message -> notified += "$service|$title|$message" }
-            commands = EnergyCommands(ha::send, { ha }, now = { mono })
+            commands = EnergyCommands(ha::send, { ha }, now = { mono }, writeBlockedReason = null)
         }
         fun set(values: Map<String, String>) { values.forEach { (role, value) -> ha.states["s.$role"] = value } }
         fun pass(seconds: Int) {

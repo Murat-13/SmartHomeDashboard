@@ -1408,15 +1408,25 @@ internal class DashboardPanelController(
         }
     }
 
-    /** «Остановить автоматику»: режим — «Наблюдение». Без PIN: это переход в более безопасное состояние. Команд в дом нет. */
+    /** Снять разрешения со всех локальных экземпляров этой энергосистемы одной записью. */
     private fun stopEnergyAutomation(tileId: String) {
-        val (tile, config) = currentEnergy(tileId) ?: return
-        if (config.readOnly || config.smart.mode != EnergyConfig.SmartMode.AUTO) return
-        val stopped = config.copy(smart = config.smart.copy(mode = EnergyConfig.SmartMode.OBSERVE))
-        tileManager.updateTile(tile.copy(config = stopped.writeTo(tile.config)))
+        val (_, config) = currentEnergy(tileId) ?: return
+        if (config.demo.enabled || config.readOnly) return
+        val tiles = tileManager.loadTiles()
+        val stopped = tiles.map { tile ->
+            if (tile.type != EnergyConfig.TYPE) return@map tile
+            val current = energyConfigs.of(tile)
+            if (current.systemId != config.systemId || current.demo.enabled || current.readOnly || !current.hasLocalPermissions) return@map tile
+            tile.copy(config = current.stopLocalRulesIn(tile.config))
+        }
+        if (stopped == tiles) return
+        if (!tileManager.saveTiles(stopped)) {
+            Toast.makeText(activity, "Не удалось сохранить остановку правил на планшете", Toast.LENGTH_LONG).show()
+            return
+        }
         viewModel.energy.setConfigs(tileManager.getAllTiles().filter { it.type == EnergyConfig.TYPE }.map { energyConfigs.of(it) })
-        viewModel.energy.note(config.systemId, "Автоматика остановлена с панели", "режим «Наблюдение»")
-        Toast.makeText(activity, "Автоматика остановлена: панель только наблюдает", Toast.LENGTH_LONG).show()
+        viewModel.energy.note(config.systemId, "Разрешения на планшете сняты", "Состояние правил Home Assistant не изменялось")
+        Toast.makeText(activity, "Разрешения на планшете сняты. Серверные правила управляются в Home Assistant.", Toast.LENGTH_LONG).show()
         tileManager.getAllTiles().find { it.id == tileId }?.let { renderEnergy(it, viewForTile(it.id) as? FrameLayout) }
     }
 

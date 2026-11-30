@@ -375,10 +375,19 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
     private fun controlRows(s: EnergyState): List<Row> = buildList {
         val commands = hub?.commands
         val plant = hub?.find(config.systemId)
+        val writeBlock = commands?.writeBlockedReason
         add(Row(ROW_HEADER, "Автоматика"))
-        add(Row(ROW_PAIR, "Режим", config.smart.mode.title, key = "mode"))
+        add(Row(ROW_PAIR, "Режим", if (writeBlock != null) EnergyConfig.SmartMode.OBSERVE.title else config.smart.mode.title, key = "mode"))
         if (s.demo) add(Row(ROW_NOTE, "Демонстрация: команды в дом не отправляются, правила не работают.", EnergyFlowView.AMBER, "demo_note"))
-        else if (config.smart.mode == EnergyConfig.SmartMode.AUTO) {
+        else if (writeBlock != null) {
+            add(Row(ROW_NOTE, writeBlock, EnergyFlowView.AMBER, "mode_note"))
+            if (config.rules.any { it.executor == EnergyRuleConfig.Executor.HA && it.haAutomation.isNotBlank() }) {
+                add(Row(ROW_NOTE, "Серверные правила управляются в Home Assistant.", EnergyFlowView.SECONDARY, "ha_rules_note"))
+            }
+            if (!config.readOnly && hub?.hasLocalPermissions(config.systemId) == true) {
+                add(Row(ROW_BUTTON, "Снять разрешения на планшете", key = "stop", action = { onStopAutomation?.invoke() }))
+            }
+        } else if (config.smart.mode == EnergyConfig.SmartMode.AUTO) {
             val idle = plant?.automation?.idleReason(config, s, hub?.instance, hub?.device)
             add(Row(ROW_NOTE, if (idle == null) "Правила выполняются этим планшетом, пока он включён и на связи с Home Assistant." else "Сейчас правила не действуют: $idle.",
                 if (idle == null) EnergyFlowView.GRID else EnergyFlowView.AMBER, "auto_state"))
@@ -387,14 +396,19 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
             else "Панель советует, но сама ничего не переключает.", EnergyFlowView.SECONDARY, "mode_note"))
         config.rules.forEach { rule ->
             val control = config.controls.firstOrNull { it.id == rule.controlId }
-            add(Row(ROW_PAIR, rule.name.ifBlank { "Правило" }, if (rule.armed) "разрешено" else "не разрешено", if (rule.armed) EnergyFlowView.GRID else EnergyFlowView.NEUTRAL, "rule_${rule.id}"))
+            val permission = when {
+                !rule.armed -> "не разрешено"
+                writeBlock != null -> "сохранённое разрешение"
+                else -> "разрешено"
+            }
+            add(Row(ROW_PAIR, rule.name.ifBlank { "Правило" }, permission, if (rule.armed && writeBlock == null) EnergyFlowView.GRID else EnergyFlowView.NEUTRAL, "rule_${rule.id}"))
             add(Row(ROW_NOTE, EnergyAutomation.describe(rule, control), EnergyFlowView.SECONDARY, "rule_d_${rule.id}"))
             if (rule.executor == EnergyRuleConfig.Executor.HA && rule.haAutomation.isNotBlank() && commands != null) {
                 // Правило сервера: панель только включает и выключает готовую автоматизацию и показывает её состояние.
                 val automation = EnergyControlConfig("rule_${rule.id}", EnergyControlConfig.Kind.HA_AUTOMATION, "Автоматизация «${rule.name}»", rule.haAutomation, policy = EnergyPolicy.PIN)
                 val current = commands.current(automation)
                 add(Row(ROW_PAIR, "На сервере", when (current) { "on" -> "включена"; "off" -> "выключена"; else -> "нет данных" }, key = "rule_s_${rule.id}"))
-                if (!s.demo) add(Row(ROW_BUTTON, if (current == "on") "Выключить на сервере" else "Включить на сервере", key = "rule_b_${rule.id}_$current",
+                if (!s.demo && commands.canWrite) add(Row(ROW_BUTTON, if (current == "on") "Выключить на сервере" else "Включить на сервере", key = "rule_b_${rule.id}_$current",
                     action = { onCommand?.invoke(automation, if (current == "on") "off" else "on") }))
             }
         }
@@ -410,6 +424,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
                 s.demo -> "демонстрация"
                 control.policy == EnergyPolicy.FORBIDDEN -> "запрещено в настройках"
                 commands == null -> "нет связи"
+                writeBlock != null -> "доступно только чтение"
                 else -> null
             }
             val line = listOfNotNull(
