@@ -1355,7 +1355,12 @@ internal class DashboardPanelController(
         card.onClearHistory = {
             askEnergy("Удалить историю энергосистемы?", "Графики, энергия за дни, журнал событий и обученная ёмкость будут удалены с этого планшета. " +
                 "Записи камер и история Home Assistant не затрагиваются. Вернуть удалённое нельзя.", "Удалить", pin = true) {
-                currentEnergy(tile.id)?.let { viewModel.energy.clearHistory(it.second.systemId) { energyChanged(it.second.systemId) } }
+                currentEnergy(tile.id)?.let { current ->
+                    viewModel.energy.clearHistory(current.second.systemId) { ok ->
+                        Toast.makeText(activity, if (ok) "История энергосистемы удалена" else "Историю удалить не удалось — она не изменилась", Toast.LENGTH_LONG).show()
+                        energyChanged(current.second.systemId)
+                    }
+                }
             }
         }
         card.onExport = { from, to -> exportEnergy(tile.id, from, to) }

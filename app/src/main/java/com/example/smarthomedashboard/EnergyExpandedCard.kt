@@ -336,6 +336,13 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
                 plant.dayForecast?.let { add(Row(ROW_PAIR, "Через сутки заряд", "≈ " + EnergyText.percent(it.soc.last()), key = "fc_day")) }
                 add(Row(ROW_NOTE, "По привычному расходу и выработке за ${night.days} дн. Это оценка, а не обещание.", EnergyFlowView.SECONDARY, "fc_note"))
             }
+                add(Row(ROW_PAIR, "Если сеть пропадёт — до ${config.smart.morningHour}:00", text,
+                    if (night.reserveShort == false) EnergyFlowView.GRID else EnergyFlowView.AMBER, "fc_night"))
+                plant.dayForecast?.takeIf { it.complete }?.let { add(Row(ROW_PAIR, "Через сутки заряд",
+                    "≈ " + EnergyText.percent(it.soc.last()) + if (it.cautiousSoc.last() < it.soc.last() - 1) " (осторожно ${EnergyText.percent(it.cautiousSoc.last())})" else "", key = "fc_day")) }
+                add(Row(ROW_NOTE, "По привычному расходу и выработке за ${night.days} дн.${if (night.pvScaled) ", выработка завтра — по прогнозу HA" else ""}; расчёт в " +
+                    java.text.SimpleDateFormat("HH:mm", java.util.Locale("ru")).format(java.util.Date(night.computedAt)) + ". Это оценка, а не обещание.", EnergyFlowView.SECONDARY, "fc_note"))
+            }
         }
         plant?.telemetry?.of(EnergyRoles.PV_FORECAST)?.live?.let { add(Row(ROW_PAIR, "Солнце завтра (прогноз HA)", EnergyText.kwh(it), key = "fc_pv")) }
         val advice = plant?.advice.orEmpty()
@@ -567,6 +574,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         if (s.dataGaps.isNotEmpty()) add(Row(ROW_PAIR, "Нет данных", s.dataGaps.joinToString(", "), EnergyFlowView.AMBER, "d_gaps"))
         hub?.takeIf { !s.demo }?.let { h -> add(Row(ROW_PAIR, "Сервер Home Assistant",
             if (h.instance != null) "опознан" else "не опознан — история и журнал не пишутся", if (h.instance != null) EnergyFlowView.TEXT else EnergyFlowView.AMBER, "d_server")) }
+        plant?.storageProblem?.let { add(Row(ROW_PAIR, "История", it, EnergyFlowView.AMBER, "d_storage")) }
 
         add(Row(ROW_HEADER, "Источники"))
         val defs = config.catalog()
@@ -619,19 +627,13 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
                 }
             }
         }
-        val recorder = h.find(config.systemId)?.recorder
-        val toDay = recorder?.dayOf(now) ?: now
-        val fromDay = recorder?.dayOf(from + 1) ?: from
-        h.energy(config.systemId, if (period == Period.HOUR) toDay else fromDay, toDay) { totals ->
-            if (statsLoadedKey != key || disposed) return@energy
+        // Энергия — ровно за тот же интервал, что и график (EC-AUD-037); «без сети покрыто» убрано: доля питания дома без
+        // модели портов не определяется (EC-AUD-041).
+        h.energyBetween(config.systemId, from, now) { (totals, byDays) ->
+            if (statsLoadedKey != key || disposed) return@energyBetween
             val parts = EnergyRecorder.ENERGY.mapNotNull { (k, name) -> totals[k]?.takeIf { it.first >= 0.005 }?.let { "$name ${EnergyText.number(it.first, 1)} кВт·ч" } }
-            val pv = totals[EnergyRecorder.E_PV]?.first ?: 0.0
-            val house = totals[EnergyRecorder.E_HOUSE]?.first ?: 0.0
-            val import = totals[EnergyRecorder.E_IMPORT]?.first ?: 0.0
-            // Доля дома не из сети: 1 − импорт/дом. «Солнце / дом» было бы неверно при заряде АКБ и отдаче в сеть.
-            val own = if (house > 0.5 && totals.containsKey(EnergyRecorder.E_IMPORT)) " · без сети покрыто ${EnergyText.number(((1 - import / house) * 100).coerceIn(0.0, 100.0), 0)}% расхода дома" else ""
-            statsTotals.text = if (parts.isEmpty()) "Энергия за период: данных ещё нет." else (if (period == Period.HOUR) "За сегодня: " else "За период: ") + parts.joinToString(" · ") + own +
-                if (pv > 0 && house <= 0.5) "" else ""
+            statsTotals.text = if (parts.isEmpty()) "Энергия за период: данных ещё нет."
+                else (if (byDays) "По целым суткам периода: " else "За ${period.title.lowercase()}: ") + parts.joinToString(" · ")
         }
         h.earliest(config.systemId) { first ->
             if (statsLoadedKey != key || disposed) return@earliest

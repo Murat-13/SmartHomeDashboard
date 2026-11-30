@@ -48,7 +48,7 @@ class EnergyCenterEngineTest {
         val batch = r.drain()
         assertEquals(60, batch.minutes.size)
         assertTrue(batch.minutes.all { it.covered == minute && kotlin.math.abs(it.avg - 1_000.0) < 1e-9 })
-        assertEquals(1.0, batch.energy.values.sumOf { it.first }, 1e-9)
+        assertEquals(1.0, batch.energy.sumOf { it.kwh }, 1e-9)
     }
 
     @Test fun stepPowerIntegratesPerSegment() {
@@ -112,7 +112,7 @@ class EnergyCenterEngineTest {
         // Сутки с 23 часами дают 23 кВт·ч при 1 кВт — без пропуска и удвоения.
         val start = day(2026, 3, 29)
         feed(r, EnergyRecorder.HOUSE, 1_000.0, start, start + 23 * hour)
-        assertEquals(setOf(start), r.drain().energy.keys.map { it.first }.toSet())
+        assertEquals(setOf(start), r.drain().energy.map { it.day }.toSet())
     }
 
     @Test fun storeKeepsSystemsApartDeduplicatesAndAggregates() {
@@ -121,7 +121,7 @@ class EnergyCenterEngineTest {
         feed(r, EnergyRecorder.PV, 1_500.0, 0, 3 * hour)
         val batch = r.drain()
         db.write("ha1|main", batch.samples, batch.minutes, batch.energy)
-        db.write("ha1|main", batch.samples, batch.minutes, emptyMap())   // повтор той же пачки точек не удваивает ряд
+        db.write("ha1|main", batch.samples, batch.minutes, emptyList())   // повтор той же пачки точек не удваивает ряд
         assertEquals(4.5, db.energy("ha1|main", 0, 0).getValue(EnergyRecorder.E_PV).first, 1e-9)
         assertTrue(db.energy("ha2|main", 0, 0).isEmpty())
         assertTrue(db.series("ha2|main", EnergyRecorder.PV, 0, 3 * hour, 100).isEmpty())
@@ -134,7 +134,7 @@ class EnergyCenterEngineTest {
         assertEquals(0L, db.earliest("ha1|main"))
         assertEquals(mapOf(0 to (1_500.0 to 1), 1 to (1_500.0 to 1), 2 to (1_500.0 to 1)), db.hourlyProfile("ha1|main", EnergyRecorder.PV, 0, 0))
         // Восстановленное из HA не затирает собственные точки.
-        db.write("ha1|main", listOf(EnergyStore.Sample(EnergyRecorder.PV, 0, 9_999.0, restored = true)), emptyList(), emptyMap())
+        db.write("ha1|main", listOf(EnergyStore.Sample(EnergyRecorder.PV, 0, 9_999.0, restored = true)), emptyList(), emptyList())
         assertEquals(1_500.0, db.series("ha1|main", EnergyRecorder.PV, 0, 1_000, 10).first().avg, 1e-9)
     }
 
@@ -143,7 +143,7 @@ class EnergyCenterEngineTest {
         val now = 400 * EnergyStore.DAY_MS
         fun fill(system: String) {
             db.write(system, listOf(EnergyStore.Sample("pv", now - 10 * EnergyStore.DAY_MS, 1.0), EnergyStore.Sample("pv", now - hour, 2.0)),
-                listOf(EnergyStore.Bucket("pv", now - 40 * EnergyStore.DAY_MS, 1.0, 1.0, 1.0, minute, 1), EnergyStore.Bucket("pv", now - hour, 2.0, 2.0, 2.0, minute, 1)), emptyMap())
+                listOf(EnergyStore.Bucket("pv", now - 40 * EnergyStore.DAY_MS, 1.0, 1.0, 1.0, minute, 1), EnergyStore.Bucket("pv", now - hour, 2.0, 2.0, 2.0, minute, 1)), emptyList())
             db.addEvent(system, now - 400 * EnergyStore.DAY_MS, "x", 0, "старое", "")
             db.addEvent(system, now - hour, "x", 0, "новое", "")
         }
@@ -171,7 +171,7 @@ class EnergyCenterEngineTest {
 
     @Test fun csvIsStreamedWithHeaderAndFormulaProtection() {
         val db = store()
-        db.write("s", listOf(EnergyStore.Sample("pv", 0, 1234.5), EnergyStore.Sample("grid", 1_000, -20.0, restored = true)), emptyList(), emptyMap())
+        db.write("s", listOf(EnergyStore.Sample("pv", 0, 1234.5), EnergyStore.Sample("grid", 1_000, -20.0, restored = true)), emptyList(), emptyList())
         val out = StringWriter()
         val rows = db.exportCsv("s", 0, hour, out) { series -> (if (series == "pv") "=СУММ(A1)" else "Сеть; дом") to "Вт" }
         val lines = out.toString().trim().lines()

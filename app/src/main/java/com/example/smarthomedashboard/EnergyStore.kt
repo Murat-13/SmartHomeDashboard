@@ -15,10 +15,16 @@ import java.io.Writer
  * [system] во всех таблицах — «ключ сервера HA|имя энергосистемы»: истории разных домов не смешиваются, а локальный и
  * внешний адрес одного дома дают одну историю. Все обращения — с одного фонового потока ([EnergyHub.io]).
  */
-internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOpenHelper(context.applicationContext, name, null, VERSION) {
+internal open class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOpenHelper(context.applicationContext, name, null, VERSION) {
     data class Sample(val series: String, val ts: Long, val value: Double, val restored: Boolean = false)
     data class Bucket(val series: String, val start: Long, val min: Double, val max: Double, val avg: Double, val covered: Long, val count: Int)
-    data class Point(val ts: Long, val min: Double, val max: Double, val avg: Double, val covered: Long)
+    /** Точка графика; [layer] — откуда: точки, минуты или часы; [quality] — 1 панель, 2 история HA, 0 до версии 2 (неизвестно). */
+    data class Point(val ts: Long, val min: Double, val max: Double, val avg: Double, val covered: Long, val layer: String = "", val quality: Int = 1)
+    /**
+     * Энергия одного ключа за одну минуту одного сегмента записи (EC-AUD-016): [kwh] и [covered] — нарастающим итогом,
+     * повторная запись того же сегмента заменяет строку, а не прибавляет. [day]..[nextDay) — сутки по поясу HA.
+     */
+    data class EnergyMinute(val key: String, val ts: Long, val kwh: Double, val covered: Long, val day: Long, val nextDay: Long, val segment: String)
     data class Event(val id: Long, val ts: Long, val type: String, val severity: Int, val title: String, val detail: String,
                      val episode: String, val endTs: Long?)
 
@@ -26,19 +32,41 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
         db.execSQL("CREATE TABLE sample (sys TEXT NOT NULL, series TEXT NOT NULL, ts INTEGER NOT NULL, v REAL NOT NULL, q INTEGER NOT NULL, " +
             "PRIMARY KEY(sys, series, ts)) WITHOUT ROWID")
         db.execSQL("CREATE TABLE bucket (sys TEXT NOT NULL, series TEXT NOT NULL, res INTEGER NOT NULL, ts INTEGER NOT NULL, mn REAL NOT NULL, " +
-            "mx REAL NOT NULL, av REAL NOT NULL, covered INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(sys, series, res, ts)) WITHOUT ROWID")
+            "mx REAL NOT NULL, av REAL NOT NULL, covered INTEGER NOT NULL, n INTEGER NOT NULL, q INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(sys, series, res, ts)) WITHOUT ROWID")
         db.execSQL("CREATE TABLE energy (sys TEXT NOT NULL, day INTEGER NOT NULL, k TEXT NOT NULL, kwh REAL NOT NULL, covered INTEGER NOT NULL, " +
-            "PRIMARY KEY(sys, day, k)) WITHOUT ROWID")
+            "q INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(sys, day, k)) WITHOUT ROWID")
+        createEnergyMinutes(db)
         db.execSQL("CREATE TABLE event (id INTEGER PRIMARY KEY AUTOINCREMENT, sys TEXT NOT NULL, ts INTEGER NOT NULL, type TEXT NOT NULL, " +
             "severity INTEGER NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL, episode TEXT NOT NULL, end_ts INTEGER)")
         db.execSQL("CREATE INDEX event_sys_ts ON event (sys, ts)")
         db.execSQL("CREATE TABLE kv (sys TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY(sys, k)) WITHOUT ROWID")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    /**
+     * Версия 2 (аудит, этап E): минутная энергия по сегментам записи вместо прибавки к суткам; происхождение агрегатов.
+     * Ничего не удаляется: прежние суточные итоги переносятся строками с пометкой «до версии 2» (q = 0) — их точность
+     * не доказана (прежняя запись могла удвоить повтор пачки), но они не теряются.
+     */
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.transaction {
+            db.execSQL("ALTER TABLE bucket ADD COLUMN q INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE energy ADD COLUMN q INTEGER NOT NULL DEFAULT 0")
+            createEnergyMinutes(db)
+            db.execSQL("INSERT OR IGNORE INTO energy_minute (sys, k, ts, seg, kwh, covered, q) SELECT sys, k, day, 'v1', kwh, covered, 0 FROM energy")
+        }
+    }
 
-    /** Точки, минутные агрегаты и прибавка энергии — одной транзакцией. Повтор той же точки не создаёт дубль. */
-    fun write(system: String, samples: List<Sample>, minutes: List<Bucket>, energy: Map<Pair<Long, String>, Pair<Double, Long>>) {
+    private fun createEnergyMinutes(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS energy_minute (sys TEXT NOT NULL, k TEXT NOT NULL, ts INTEGER NOT NULL, seg TEXT NOT NULL, " +
+            "kwh REAL NOT NULL, covered INTEGER NOT NULL, q INTEGER NOT NULL, PRIMARY KEY(sys, k, ts, seg)) WITHOUT ROWID")
+    }
+
+    /**
+     * Точки, минутные агрегаты и энергия — одной транзакцией, идемпотентно (EC-AUD-016): повтор той же пачки ничего не
+     * меняет. Своё ([restored] = false) главнее восстановленного из истории HA: восстановленное не затирает своё, своё
+     * вытесняет восстановленное той же минуты. Сутки пересчитываются из минут, а не прибавляются.
+     */
+    open fun write(system: String, samples: List<Sample>, minutes: List<Bucket>, energy: List<EnergyMinute>, restored: Boolean = false) {
         if (samples.isEmpty() && minutes.isEmpty() && energy.isEmpty()) return
         val db = writableDatabase
         db.transaction {
@@ -47,33 +75,54 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
                     put("sys", system); put("series", s.series); put("ts", s.ts); put("v", s.value); put("q", if (s.restored) 2 else 1)
                 }, if (s.restored) SQLiteDatabase.CONFLICT_IGNORE else SQLiteDatabase.CONFLICT_REPLACE)  // восстановленное из HA не затирает своё
             }
-            minutes.forEach { b -> putBucket(db, system, b, MINUTE_MS) }
-            // Прибавка к суткам: обновить строку, а если её нет — вставить. Без «ON CONFLICT … DO UPDATE»: SQLite в Android 7–9 его не знает.
-            if (energy.isNotEmpty()) {
-                val update = db.compileStatement("UPDATE energy SET kwh = kwh + ?, covered = covered + ? WHERE sys = ? AND day = ? AND k = ?")
-                energy.forEach { (key, add) ->
-                    update.clearBindings()
-                    update.bindDouble(1, add.first); update.bindLong(2, add.second); update.bindString(3, system); update.bindLong(4, key.first); update.bindString(5, key.second)
-                    if (update.executeUpdateDelete() == 0) db.insert("energy", null, ContentValues().apply {
-                        put("sys", system); put("day", key.first); put("k", key.second); put("kwh", add.first); put("covered", add.second)
-                    })
-                }
-                update.close()
+            minutes.forEach { b -> putBucket(db, system, b, MINUTE_MS, restored) }
+            val days = HashSet<Triple<String, Long, Long>>()
+            energy.forEach { e ->
+                if (restored) {
+                    // Своя запись этой минуты есть — восстановленное не нужно.
+                    val own = db.rawQuery("SELECT 1 FROM energy_minute WHERE sys = ? AND k = ? AND ts = ? AND q != 2 LIMIT 1", arrayOf(system, e.key, e.ts.toString())).use { it.moveToFirst() }
+                    if (own) return@forEach
+                } else db.delete("energy_minute", "sys = ? AND k = ? AND ts = ? AND q = 2", arrayOf(system, e.key, e.ts.toString()))
+                db.insertWithOnConflict("energy_minute", null, ContentValues().apply {
+                    put("sys", system); put("k", e.key); put("ts", e.ts); put("seg", if (restored) "ha" else e.segment)
+                    put("kwh", e.kwh); put("covered", e.covered); put("q", if (restored) 2 else 1)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+                days += Triple(e.key, e.day, e.nextDay)
             }
+            days.forEach { (key, day, next) -> rollDay(db, system, key, day, next) }
         }
     }
 
-    private fun putBucket(db: SQLiteDatabase, system: String, b: Bucket, res: Long) {
+    /** Сутки [day]..[next) ключа [key] — сумма минут (своих, восстановленных и перенесённых из версии 1). */
+    private fun rollDay(db: SQLiteDatabase, system: String, key: String, day: Long, next: Long) {
+        db.execSQL("INSERT OR REPLACE INTO energy (sys, day, k, kwh, covered, q) SELECT ?, ?, ?, COALESCE(SUM(kwh), 0), COALESCE(SUM(covered), 0), " +
+            "COALESCE(MIN(q), 1) FROM energy_minute WHERE sys = ? AND k = ? AND ts >= ? AND ts < ?", arrayOf<Any>(system, day, key, system, key, day, next))
+    }
+
+    private fun putBucket(db: SQLiteDatabase, system: String, b: Bucket, res: Long, restored: Boolean = false) {
         db.insertWithOnConflict("bucket", null, ContentValues().apply {
             put("sys", system); put("series", b.series); put("res", res); put("ts", b.start); put("mn", b.min); put("mx", b.max)
-            put("av", b.avg); put("covered", b.covered); put("n", b.count)
-        }, SQLiteDatabase.CONFLICT_REPLACE)
+            put("av", b.avg); put("covered", b.covered); put("n", b.count); put("q", if (restored) 2 else 1)
+        }, if (restored) SQLiteDatabase.CONFLICT_IGNORE else SQLiteDatabase.CONFLICT_REPLACE)   // восстановленный отрезок не вытесняет свою минуту
+    }
+
+    /** Энергия ключей за полуоткрытый интервал [from, to) по минутам — без подмешивания соседних суток (EC-AUD-037). */
+    fun energyBetween(system: String, from: Long, to: Long): Map<String, Pair<Double, Long>> {
+        val out = LinkedHashMap<String, Pair<Double, Long>>()
+        readableDatabase.rawQuery("SELECT k, SUM(kwh), SUM(covered) FROM energy_minute WHERE sys = ? AND ts >= ? AND ts < ? AND q != 0 GROUP BY k",
+            arrayOf(system, from.toString(), to.toString())).use { c -> while (c.moveToNext()) out[c.getString(0)] = c.getDouble(1) to c.getLong(2) }
+        return out
+    }
+
+    /** Самая ранняя минута энергии с известным происхождением; null — нет. */
+    fun earliestEnergyMinute(system: String): Long? = readableDatabase.rawQuery("SELECT MIN(ts) FROM energy_minute WHERE sys = ? AND q != 0", arrayOf(system)).use {
+        if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
     }
 
     /** Часовые агрегаты из минутных — для завершённых часов в [from]..[to]; среднее взвешено по покрытому времени. */
     fun rollHours(system: String, from: Long, to: Long) {
-        writableDatabase.execSQL("INSERT OR REPLACE INTO bucket (sys, series, res, ts, mn, mx, av, covered, n) " +
-            "SELECT sys, series, $HOUR_MS, (ts / $HOUR_MS) * $HOUR_MS, MIN(mn), MAX(mx), SUM(av * covered) / SUM(covered), SUM(covered), SUM(n) " +
+        writableDatabase.execSQL("INSERT OR REPLACE INTO bucket (sys, series, res, ts, mn, mx, av, covered, n, q) " +
+            "SELECT sys, series, $HOUR_MS, (ts / $HOUR_MS) * $HOUR_MS, MIN(mn), MAX(mx), SUM(av * covered) / SUM(covered), SUM(covered), SUM(n), MIN(q) " +
             "FROM bucket WHERE sys = ? AND res = $MINUTE_MS AND ts >= ? AND ts < ? AND covered > 0 GROUP BY series, ts / $HOUR_MS",
             arrayOf<Any>(system, from, to))
     }
@@ -84,29 +133,54 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
             if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
         }
 
+    /** Конец уже покрытого ряда: последняя точка или последняя минута (агрегаты бывают позже точек — EC-AUD-016). */
+    fun coveredUntil(system: String, series: String): Long? {
+        val minute = readableDatabase.rawQuery("SELECT MAX(ts + covered) FROM bucket WHERE sys = ? AND series = ? AND res = $MINUTE_MS", arrayOf(system, series)).use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        }
+        return listOfNotNull(lastSample(system, series), minute).maxOrNull()
+    }
+
     /**
-     * Ряд для графика: до [maxPoints] точек, каждая — минимум, максимум и среднее своего отрезка. Источник по давности:
-     * точки (до недели), минутные (до 35 дней), часовые. Весь период в память не читается: агрегирует SQLite.
+     * Ряд для графика: до [maxPoints] точек, каждая — минимум, максимум и среднее своего отрезка. Слой выбирается по тому,
+     * что есть за этот период (EC-AUD-029): точки (свежая неделя), минуты (35 дней), часы; старый короткий период, где
+     * точек уже нет, берётся из минут или часов с их настоящим разрешением. У точки — слой и происхождение.
      */
     fun series(system: String, series: String, from: Long, to: Long, maxPoints: Int): List<Point> {
         val span = (to - from).coerceAtLeast(1)
         val step = (span / maxPoints.coerceAtLeast(10)).coerceAtLeast(1_000L)
-        val out = ArrayList<Point>()
         val db = readableDatabase
-        if (span <= 6 * HOUR_MS) {
-            db.rawQuery("SELECT (ts / $step) * $step, MIN(v), MAX(v), AVG(v), COUNT(*) FROM sample WHERE sys = ? AND series = ? AND ts >= ? AND ts <= ? " +
-                "GROUP BY ts / $step ORDER BY 1", arrayOf(system, series, from.toString(), to.toString())).use { c ->
-                while (c.moveToNext()) out += Point(c.getLong(0), c.getDouble(1), c.getDouble(2), c.getDouble(3), step)
+        fun oldest(table: String, extra: String) = db.rawQuery("SELECT MIN(ts) FROM $table WHERE sys = ? AND series = ? $extra", arrayOf(system, series)).use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        }
+        val out = ArrayList<Point>()
+        // Сначала грубые слои для начала периода, где тонких уже нет; затем тонкие — без наложения отрезков.
+        var cursor = from
+        val rawFrom = if (span <= 6 * HOUR_MS) oldest("sample", "") else null
+        val minuteFrom = if (span <= 3 * DAY_MS || rawFrom != null) oldest("bucket", "AND res = $MINUTE_MS") else null
+        fun buckets(res: Long, a: Long, b: Long, layer: String) {
+            if (a >= b) return
+            val group = step.coerceAtLeast(res)
+            db.rawQuery("SELECT (ts / $group) * $group, MIN(mn), MAX(mx), SUM(av * covered) / SUM(covered), SUM(covered), MIN(q) FROM bucket " +
+                "WHERE sys = ? AND series = ? AND res = $res AND ts >= ? AND ts < ? AND covered > 0 GROUP BY ts / $group ORDER BY 1",
+                arrayOf(system, series, a.toString(), b.toString())).use { c ->
+                while (c.moveToNext()) out += Point(c.getLong(0), c.getDouble(1), c.getDouble(2), c.getDouble(3), c.getLong(4), layer, c.getInt(5))
             }
-            if (out.isNotEmpty()) return out
         }
-        val res = if (span <= 3 * DAY_MS) MINUTE_MS else HOUR_MS
-        val group = step.coerceAtLeast(res)
-        db.rawQuery("SELECT (ts / $group) * $group, MIN(mn), MAX(mx), SUM(av * covered) / SUM(covered), SUM(covered) FROM bucket " +
-            "WHERE sys = ? AND series = ? AND res = $res AND ts >= ? AND ts <= ? AND covered > 0 GROUP BY ts / $group ORDER BY 1",
-            arrayOf(system, series, from.toString(), to.toString())).use { c ->
-            while (c.moveToNext()) out += Point(c.getLong(0), c.getDouble(1), c.getDouble(2), c.getDouble(3), c.getLong(4))
-        }
+        val fineStart = (rawFrom ?: minuteFrom ?: Long.MAX_VALUE).coerceAtLeast(from)
+        if (rawFrom == null && minuteFrom == null) { buckets(HOUR_MS, from, to + 1, "hour"); return out }
+        // Часы — до начала минут (или точек), минуты — до начала точек.
+        val minuteStart = minuteFrom?.coerceAtLeast(from) ?: fineStart
+        buckets(HOUR_MS, cursor, minuteStart - minuteStart % HOUR_MS, "hour")
+        cursor = maxOf(cursor, minuteStart - minuteStart % HOUR_MS)
+        if (rawFrom != null) {
+            val rawStart = rawFrom.coerceAtLeast(from)
+            buckets(MINUTE_MS, cursor, rawStart - rawStart % MINUTE_MS, "minute")
+            db.rawQuery("SELECT (ts / $step) * $step, MIN(v), MAX(v), AVG(v), COUNT(*), MIN(q) FROM sample WHERE sys = ? AND series = ? AND ts >= ? AND ts <= ? " +
+                "GROUP BY ts / $step ORDER BY 1", arrayOf(system, series, maxOf(cursor, rawStart - rawStart % MINUTE_MS).toString(), to.toString())).use { c ->
+                while (c.moveToNext()) out += Point(c.getLong(0), c.getDouble(1), c.getDouble(2), c.getDouble(3), step, "raw", c.getInt(5))
+            }
+        } else buckets(MINUTE_MS, cursor, to + 1, "minute")
         return out
     }
 
@@ -184,18 +258,46 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
         db.delete("bucket", "sys = ? AND res = $MINUTE_MS AND ts < ?", arrayOf(system, (now - keep.minuteDays * DAY_MS).toString()))
         db.delete("bucket", "sys = ? AND res = $HOUR_MS AND ts < ?", arrayOf(system, (now - keep.hourDays * DAY_MS).toString()))
         db.delete("energy", "sys = ? AND day < ?", arrayOf(system, (now - keep.dayYears * 366L * DAY_MS).toString()))
+        db.delete("energy_minute", "sys = ? AND ts < ?", arrayOf(system, (now - keep.minuteDays * DAY_MS).toString()))
         db.delete("event", "sys = ? AND ts < ?", arrayOf(system, (now - keep.eventDays * DAY_MS).toString()))
     }
 
-    /** Вся история одной энергосистемы (ряды, энергия, события, обученная ёмкость) — по явной команде владельца. */
-    fun clear(system: String) {
+    /** Вся история одной энергосистемы (ряды, энергия, события, обученная ёмкость) — одной транзакцией (EC-AUD-018). */
+    open fun clear(system: String) {
         val db = writableDatabase
-        listOf("sample", "bucket", "energy", "event", "kv").forEach { db.delete(it, "sys = ?", arrayOf(system)) }
+        db.transaction { listOf("sample", "bucket", "energy", "energy_minute", "event", "kv").forEach { db.delete(it, "sys = ?", arrayOf(system)) } }
     }
 
     fun sizeBytes(): Long {
         fun pragma(name: String) = readableDatabase.rawQuery("PRAGMA $name", null).use { if (it.moveToFirst()) it.getLong(0) else 0L }
         return pragma("page_count") * pragma("page_size")
+    }
+
+    /** Занятое данными: страницы без свободного списка. Освобождённые страницы база использует снова — файл не растёт. */
+    fun usedBytes(): Long {
+        fun pragma(name: String) = readableDatabase.rawQuery("PRAGMA $name", null).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+        return (pragma("page_count") - pragma("freelist_count")).coerceAtLeast(0) * pragma("page_size")
+    }
+
+    /**
+     * Общий предел размера базы (EC-AUD-027): пока занято больше [budgetBytes], удаляется самое старое — сначала точки,
+     * потом минуты (и минутная энергия), потом часы — всех систем и серверов, включая забытые. Суточные итоги и журнал
+     * остаются (они малы). Возвращает, сколько строк удалено.
+     */
+    fun enforceBudget(budgetBytes: Long, now: Long): Int {
+        var removed = 0
+        val db = writableDatabase
+        val steps = listOf("sample" to "", "bucket" to "AND res = $MINUTE_MS", "energy_minute" to "", "bucket" to "AND res = $HOUR_MS")
+        for ((table, extra) in steps) {
+            var age = 30L
+            while (usedBytes() > budgetBytes && age >= 0) {
+                val cutoff = now - age * DAY_MS
+                removed += db.delete(table, "ts < ? $extra".removeSuffix(" "), arrayOf(cutoff.toString()))
+                age = if (age > 1) age / 2 else age - 1
+            }
+            if (usedBytes() <= budgetBytes) break
+        }
+        return removed
     }
 
     /**
@@ -209,7 +311,10 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
         fun number(v: Double) = java.math.BigDecimal.valueOf(v).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
         val span = to - from
         val db = readableDatabase
-        if (span <= 2 * DAY_MS) {
+        // Точки — если они за этот период есть; старый короткий период, где точек уже нет, — минутами (EC-AUD-029).
+        val hasRaw = span <= 2 * DAY_MS && db.rawQuery("SELECT 1 FROM sample WHERE sys = ? AND ts >= ? AND ts <= ? LIMIT 1",
+            arrayOf(system, from.toString(), to.toString())).use { it.moveToFirst() }
+        if (hasRaw) {
             db.rawQuery("SELECT ts, series, v, q FROM sample WHERE sys = ? AND ts >= ? AND ts <= ? ORDER BY ts, series", arrayOf(system, from.toString(), to.toString())).use { c ->
                 while (c.moveToNext()) {
                     val (name, unit) = label(c.getString(1))
@@ -219,13 +324,15 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
                 }
             }
         } else {
-            val res = if (span <= 40 * DAY_MS) MINUTE_MS else HOUR_MS
-            db.rawQuery("SELECT ts, series, av, mn, mx, covered FROM bucket WHERE sys = ? AND res = $res AND ts >= ? AND ts <= ? ORDER BY ts, series",
+            val minutesThere = db.rawQuery("SELECT 1 FROM bucket WHERE sys = ? AND res = $MINUTE_MS AND ts >= ? AND ts <= ? LIMIT 1",
+                arrayOf(system, from.toString(), to.toString())).use { it.moveToFirst() }
+            val res = if (span <= 40 * DAY_MS && minutesThere) MINUTE_MS else HOUR_MS
+            db.rawQuery("SELECT ts, series, av, mn, mx, covered, q FROM bucket WHERE sys = ? AND res = $res AND ts >= ? AND ts <= ? ORDER BY ts, series",
                 arrayOf(system, from.toString(), to.toString())).use { c ->
                 while (c.moveToNext()) {
                     val (name, unit) = label(c.getString(1))
                     out.write("${iso.format(java.util.Date(c.getLong(0)))};${c.getString(1)};${safe(name)};${number(c.getDouble(2))};${number(c.getDouble(3))};" +
-                        "${number(c.getDouble(4))};$unit;panel;${c.getLong(5) / 1000};${if (res == MINUTE_MS) "minute" else "hour"}\n")
+                        "${number(c.getDouble(4))};$unit;${source(c.getInt(6))};${c.getLong(5) / 1000};${if (res == MINUTE_MS) "minute" else "hour"}\n")
                     rows++
                 }
             }
@@ -236,12 +343,15 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
 
     companion object {
         const val DB_NAME = "energy_center.db"
-        const val VERSION = 1
+        const val VERSION = 2
         const val MINUTE_MS = 60_000L
         const val HOUR_MS = 3_600_000L
         const val DAY_MS = 86_400_000L
 
         fun system(instance: String, systemId: String) = "$instance|$systemId"
+
+        /** Происхождение агрегата для CSV (EC-AUD-029). */
+        fun source(q: Int) = when (q) { 1 -> "panel"; 2 -> "home_assistant"; else -> "unknown_v1" }
 
         /** Защита от формул в таблицах и от разделителя внутри текста. */
         fun safe(text: String): String {
@@ -262,7 +372,9 @@ internal class EnergyStore(context: Context, name: String? = DB_NAME) : SQLiteOp
 internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.util.TimeZone.getDefault().getOffset(it).toLong() },
                               /** Сколько значение действует без нового показания (для восстановления из истории HA — весь отрезок). */
                               private val maxHoldMs: Long = MAX_HOLD_MS) {
-    class Batch(val samples: List<EnergyStore.Sample>, val minutes: List<EnergyStore.Bucket>, val energy: Map<Pair<Long, String>, Pair<Double, Long>>)
+    class Batch(val samples: List<EnergyStore.Sample>, val minutes: List<EnergyStore.Bucket>, val energy: List<EnergyStore.EnergyMinute>) {
+        val isEmpty get() = samples.isEmpty() && minutes.isEmpty() && energy.isEmpty()
+    }
 
     private class Track {
         var value = 0.0
@@ -278,7 +390,15 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
     private val tracks = HashMap<String, Track>()
     private val samples = ArrayList<EnergyStore.Sample>()
     private val minutes = ArrayList<EnergyStore.Bucket>()
+    /** Энергия по (минута, ключ) нарастающим итогом в этом сегменте записи: в базу — заменой, повтор не удваивает. */
     private val energy = HashMap<Pair<Long, String>, Pair<Double, Long>>()
+    /** Минуты, изменившиеся после прошлой выдачи. */
+    private val energyChanged = HashSet<Pair<Long, String>>()
+    /** Сегмент записи: эта память с момента создания или сброса. Другой сегмент той же минуты — другая часть минуты. */
+    var segment: String = newSegment()
+        private set
+    /** Дальше этого момента энергия уже посчитана: часы, переведённые назад, тот же интервал не повторяют (EC-AUD-022). */
+    private var integratedUntil = Long.MIN_VALUE
     /** Энергия за текущие сутки, кВт·ч: то, что уже в базе, плюс накопленное в памяти. */
     private val today = HashMap<String, Double>()
     private var todayDay = Long.MIN_VALUE
@@ -293,9 +413,15 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
         return if (atStart == offset) start else local - atStart
     }
 
+    /**
+     * Итоги суток из базы — основа; к ним прибавляется только посчитанное этим сегментом (его в базе на момент чтения нет:
+     * чтение идёт раньше первой записи сегмента). Повторная загрузка не удваивает (EC-AUD-017).
+     */
     fun loadToday(day: Long, totals: Map<String, Double>) {
         if (todayDay != day) { todayDay = day; today.clear() }
-        totals.forEach { (k, v) -> today[k] = (today[k] ?: 0.0) + v }
+        val own = energy.filter { (k, _) -> dayOf(k.first) == day }.entries.groupBy({ it.key.second }, { it.value.first })
+        today.clear()
+        (totals.keys + own.keys).forEach { k -> today[k] = (totals[k] ?: 0.0) + (own[k]?.sum() ?: 0.0) }
     }
 
     fun today(key: String): Double? = today[key]
@@ -316,7 +442,8 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
                 track.minute = minuteOf(ts)
             }
             track.value = value
-            track.at = ts
+            // Часы назад: момент не отступает — интервал до прежнего максимума не будет посчитан второй раз.
+            track.at = maxOf(ts, track.at, integratedUntil.takeIf { it != Long.MIN_VALUE } ?: ts)
             if (!track.known) { track.known = true; track.writtenValue = Double.NaN }   // первая точка после пробела пишется сразу
             if (track.count == 0) { track.min = value; track.max = value } else { if (value < track.min) track.min = value; if (value > track.max) track.max = value }
             track.count++
@@ -333,7 +460,10 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
     fun tick(ts: Long) = SERIES.forEach { series -> tracks[series.key]?.let { advance(series, it, ts) } }
 
     /** Всё с начала (другой сервер или другие датчики): недописанное уже сброшено в базу вызывающим. */
-    fun reset() { tracks.clear(); samples.clear(); minutes.clear(); energy.clear(); today.clear(); todayDay = Long.MIN_VALUE }
+    fun reset() {
+        tracks.clear(); samples.clear(); minutes.clear(); energy.clear(); energyChanged.clear(); today.clear(); todayDay = Long.MIN_VALUE
+        integratedUntil = Long.MIN_VALUE; segment = newSegment()
+    }
 
     /** Связь потеряна: значения больше не действуют, пока не придут новые. */
     fun breakAll(ts: Long) {
@@ -344,6 +474,7 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
     /** Прежнее значение действует от [Track.at] до [ts] — не дольше [MAX_HOLD_MS]; минуты закрываются по границам. */
     private fun advance(series: Series, track: Track, ts: Long) {
         if (!track.known || ts <= track.at) return
+        if (ts > integratedUntil) integratedUntil = ts
         var from = track.at
         val until = minOf(ts, track.at + maxHoldMs)
         while (from < until) {
@@ -368,11 +499,28 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
 
     private fun integrate(series: Series, watts: Double, from: Long, dt: Long) {
         val key = (if (watts >= 0) series.positive else series.negative) ?: return
+        if (key in counted) return   // этот ключ считает накопительный счётчик — один интервал одним способом (EC-AUD-028)
         val kwh = kotlin.math.abs(watts) * dt / 3_600_000.0 / 1_000.0
         val day = dayOf(from)
-        val slot = day to key
+        val slot = minuteOf(from) to key
         val had = energy[slot]
         energy[slot] = ((had?.first ?: 0.0) + kwh) to ((had?.second ?: 0L) + dt)
+        energyChanged += slot
+        if (day != todayDay) { todayDay = day; today.clear() }
+        today[key] = (today[key] ?: 0.0) + kwh
+    }
+
+    /** Ключи энергии, которые считает накопительный счётчик HA: интеграл мощности их не трогает. */
+    var counted: Set<String> = emptySet()
+
+    /** Прибавка накопительного счётчика за минуту [ts] (кВт·ч) — в тот же учёт минут, что и интеграл. */
+    fun addCounter(key: String, ts: Long, kwh: Double, covered: Long) {
+        if (kwh <= 0 || !kwh.isFinite()) return
+        val slot = minuteOf(ts) to key
+        val had = energy[slot]
+        energy[slot] = ((had?.first ?: 0.0) + kwh) to ((had?.second ?: 0L) + covered)
+        energyChanged += slot
+        val day = dayOf(ts)
         if (day != todayDay) { todayDay = day; today.clear() }
         today[key] = (today[key] ?: 0.0) + kwh
     }
@@ -380,19 +528,47 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
     /** Закрыть начатые минуты (конец восстановленного отрезка): недописанное тоже попадает в базу. */
     fun flushOpenMinutes() = SERIES.forEach { series -> tracks[series.key]?.let { closeMinute(series, it) } }
 
-    /** Готовое к записи; после вызова очередь пуста. */
+    /**
+     * Готовое к записи. Энергия — нарастающий итог изменившихся минут этого сегмента (запись заменяет строку); закрытые
+     * минуты после выдачи забываются, текущая остаётся и дописывается дальше.
+     */
     fun drain(): Batch {
-        val batch = Batch(ArrayList(samples), ArrayList(minutes), HashMap(energy))
-        samples.clear(); minutes.clear(); energy.clear()
+        val open = if (integratedUntil == Long.MIN_VALUE) Long.MIN_VALUE else minuteOf(integratedUntil)
+        val energyOut = energyChanged.mapNotNull { slot ->
+            energy[slot]?.let { (kwh, covered) ->
+                val day = dayOf(slot.first)
+                EnergyStore.EnergyMinute(slot.second, slot.first, kwh, covered, day, nextDay(day), segment)
+            }
+        }
+        val batch = Batch(ArrayList(samples), ArrayList(minutes), energyOut)
+        samples.clear(); minutes.clear(); energyChanged.clear()
+        energy.keys.removeAll { it.first < open }
         return batch
     }
 
-    val pending get() = samples.size + minutes.size + energy.size
+    /** Пачка не записалась: вернуть её в очередь (энергия — нарастающим итогом, повтор безопасен). */
+    fun requeue(batch: Batch, limit: Int = MAX_PENDING) {
+        if (samples.size + minutes.size >= limit) return
+        samples.addAll(0, batch.samples.take(limit / 2)); minutes.addAll(0, batch.minutes.take(limit / 2))
+        batch.energy.forEach { e ->
+            val slot = e.ts to e.key
+            if (!energy.containsKey(slot)) energy[slot] = e.kwh to e.covered
+            energyChanged += slot
+        }
+    }
+
+    /** Начало следующих суток после [day] (сутки бывают по 23 и 25 часов). */
+    fun nextDay(day: Long): Long = dayOf(day + EnergyStore.DAY_MS + 2 * EnergyStore.HOUR_MS).let { if (it > day) it else day + EnergyStore.DAY_MS }
+
+    val pending get() = samples.size + minutes.size + energyChanged.size
 
     class Series(val key: String, val title: String, val unit: String, val epsilon: Double, val positive: String? = null, val negative: String? = null)
 
     companion object {
         const val MIN_WRITE_MS = 5_000L
+        /** Не записанное из-за ошибки базы держится в памяти не больше стольких точек и минут (EC-AUD-019). */
+        const val MAX_PENDING = 20_000
+        fun newSegment(): String = java.lang.Long.toString(System.nanoTime() xor java.util.UUID.randomUUID().mostSignificantBits, 36)
         const val HEARTBEAT_MS = 60_000L
         /** Дольше показание не «держится»: дальше в истории пробел, а не выдуманная прямая. */
         const val MAX_HOLD_MS = 150_000L
