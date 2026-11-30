@@ -30,6 +30,7 @@ internal object EnergyDemo {
         "pv_power" to "2840", "pv1_power" to "1440", "pv1_voltage" to "200", "pv2_power" to "1400", "pv2_voltage" to "199",
         "house_power" to "1620", "house_voltage" to "230", "house_frequency" to "50.0", "house_light" to "on",
         "bat_power" to "1100", "bat_voltage" to "52.8", "bat_soc" to "78", "bat_temperature" to "24",
+        "bat_cell_min" to "3.296", "bat_cell_max" to "3.314",
         "inv_mode" to "Solar", "inv_online" to "on", "inv_fault" to "0", "inv_warning" to "0", "inv_temperature" to "41",
         "weather" to "sunny", "sun" to "above_horizon"
     )
@@ -38,12 +39,18 @@ internal object EnergyDemo {
                     shape: (EnergyConfig) -> EnergyConfig = { it }) =
         Scenario(id, title, listOf(Step(BASE + change)), connected, outage, shape)
 
-    private fun play(id: String, title: String, vararg steps: Map<String, String>, seconds: Int = 4) =
+    /** То же, поверх общего набора [extra] (ночь, нет сети). */
+    private fun one(id: String, title: String, extra: Map<String, String>, vararg change: Pair<String, String>, outage: Int? = null) =
+        Scenario(id, title, listOf(Step(BASE + extra + change)), true, outage)
+
+    private fun play(id: String, title: String, vararg steps: Map<String, String>, seconds: Int = 4) = play(id, title, steps.toList(), seconds)
+
+    private fun play(id: String, title: String, steps: List<Map<String, String>>, seconds: Int = 4) =
         Scenario(id, title, steps.map { Step(BASE + it, seconds) })
 
-    private val NIGHT = arrayOf("weather" to "clear-night", "sun" to "below_horizon", "pv_power" to "0", "pv1_power" to "0", "pv2_power" to "0",
+    private val NIGHT = mapOf("weather" to "clear-night", "sun" to "below_horizon", "pv_power" to "0", "pv1_power" to "0", "pv2_power" to "0",
         "pv1_voltage" to "0", "pv2_voltage" to "0")
-    private val NO_GRID = arrayOf("grid_voltage" to "0", "grid_power" to "0", "grid_frequency" to "0")
+    private val NO_GRID = mapOf("grid_voltage" to "0", "grid_power" to "0", "grid_frequency" to "0")
 
     val scenarios: List<Scenario> = listOf(
         one("V01", "Как на эскизе: солнце, батарея заряжается"),
@@ -51,22 +58,22 @@ internal object EnergyDemo {
             "bat_power" to "0", "bat_soc" to "100"),
         one("V03", "Солнце и сеть вместе", "weather" to "cloudy", "grid_power" to "1200", "grid_voltage" to "229", "pv_power" to "1800",
             "pv1_power" to "900", "pv2_power" to "900", "house_power" to "2100", "bat_power" to "800", "bat_soc" to "52"),
-        one("V04", "Ночь: сеть кормит дом и заряжает батарею", *NIGHT, "grid_power" to "2100", "house_power" to "1000", "bat_power" to "1000",
+        one("V04", "Ночь: сеть кормит дом и заряжает батарею", NIGHT, "grid_power" to "2100", "house_power" to "1000", "bat_power" to "1000",
             "bat_soc" to "42", "inv_mode" to "Line"),
-        one("V05", "Сети нет: работаем от батареи", *NIGHT, *NO_GRID, "house_power" to "1400", "bat_power" to "-1500", "bat_voltage" to "51.4",
+        one("V05", "Сети нет: работаем от батареи", NIGHT + NO_GRID, "house_power" to "1400", "bat_power" to "-1500", "bat_voltage" to "51.4",
             "inv_mode" to "Battery", outage = 47),
-        one("V06", "Сети нет: солнце и батарея", *NO_GRID, "weather" to "cloudy", "pv_power" to "700", "pv1_power" to "380", "pv2_power" to "320",
+        one("V06", "Сети нет: солнце и батарея", NO_GRID, "weather" to "cloudy", "pv_power" to "700", "pv1_power" to "380", "pv2_power" to "320",
             "house_power" to "1600", "bat_power" to "-1000", "bat_soc" to "48", "inv_mode" to "Battery", outage = 125),
         Scenario("V07", "Сеть вернулась", listOf(
             Step(BASE + NIGHT + NO_GRID + mapOf("house_power" to "900", "bat_power" to "-950", "inv_mode" to "Battery"), 5),
             Step(BASE + NIGHT + mapOf("grid_power" to "0", "house_power" to "900", "bat_power" to "-950", "inv_mode" to "Battery"), 8),
             Step(BASE + NIGHT + mapOf("grid_power" to "1900", "house_power" to "900", "bat_power" to "950", "inv_mode" to "Line"), 6)), outageMinutes = 12),
-        one("V08", "Дом ничего не тратит", *NIGHT, "house_power" to "0", "bat_power" to "-25", "bat_soc" to "70", "inv_mode" to "Standby"),
-        one("V09", "Дом обесточен", *NIGHT, *NO_GRID, "house_power" to "0", "house_voltage" to "0", "house_frequency" to "0", "bat_power" to "0",
+        one("V08", "Дом ничего не тратит", NIGHT, "house_power" to "0", "bat_power" to "-25", "bat_soc" to "70", "inv_mode" to "Standby"),
+        one("V09", "Дом обесточен", NIGHT + NO_GRID, "house_power" to "0", "house_voltage" to "0", "house_frequency" to "0", "bat_power" to "0",
             "bat_soc" to "4", "inv_mode" to "Fault", "inv_fault" to "Низкое напряжение АКБ", outage = 380),
-        one("V10", "Ручной байпас: инвертор выключен", *NIGHT, "bypass_external" to "on", "grid_power" to "1300", "house_power" to "1300",
+        one("V10", "Ручной байпас: инвертор выключен", NIGHT, "bypass_external" to "on", "grid_power" to "1300", "house_power" to "1300",
             "bat_power" to "0", "inv_online" to "off", "inv_mode" to "unavailable"),
-        one("V11", "Байпас внутри инвертора", *NIGHT, "grid_power" to "1500", "house_power" to "1450", "bat_power" to "0", "bat_soc" to "100",
+        one("V11", "Байпас внутри инвертора", NIGHT, "grid_power" to "1500", "house_power" to "1450", "bat_power" to "0", "bat_soc" to "100",
             "inv_mode" to "Bypass"),
         one("V12", "Отдаём излишки в сеть", "pv_power" to "5200", "pv1_power" to "2700", "pv2_power" to "2500", "grid_power" to "-2900",
             "house_power" to "2100", "bat_power" to "0", "bat_soc" to "100"),
@@ -76,13 +83,13 @@ internal object EnergyDemo {
             mapOf("bat_power" to "-1300", "pv_power" to "350", "pv1_power" to "200", "pv2_power" to "150", "weather" to "cloudy"),
             mapOf("bat_power" to "0", "pv_power" to "1650", "pv1_power" to "850", "pv2_power" to "800")),
         play("V14", "Мощность: 100 Вт, 1, 3, 10 и 12 кВт",
-            *listOf("100", "1000", "3000", "10000", "12000").map { w ->
+            listOf("100", "1000", "3000", "10000", "12000").map { w ->
                 mapOf("pv_power" to "0", "pv1_power" to "0", "pv2_power" to "0", "weather" to "cloudy", "grid_power" to w, "house_power" to w, "bat_power" to "0")
-            }.toTypedArray()),
+            }),
         play("V15", "Батарея садится: 35 → 30 → 12 → 0 %",
-            *listOf("35", "30", "12", "0").map { soc ->
-                NIGHT.toMap() + NO_GRID.toMap() + mapOf("house_power" to "900", "bat_power" to if (soc == "0") "0" else "-950", "bat_soc" to soc, "inv_mode" to "Battery")
-            }.toTypedArray()),
+            listOf("35", "30", "12", "0").map { soc ->
+                NIGHT + NO_GRID + mapOf("house_power" to "900", "bat_power" to if (soc == "0") "0" else "-950", "bat_soc" to soc, "inv_mode" to "Battery")
+            }),
         one("V16", "Заряд неизвестен", "bat_soc" to "unknown"),
         play("V17", "Плохое напряжение сети: 180 В, 255 В, 47 Гц",
             mapOf("grid_voltage" to "182", "grid_power" to "900"), mapOf("grid_voltage" to "254", "grid_power" to "900"),
