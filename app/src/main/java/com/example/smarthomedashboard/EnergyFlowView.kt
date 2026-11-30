@@ -288,7 +288,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
                 set(rStatus, 0.63f, 0.02f, 0.98f, 0.135f)
                 set(rPv, 0.02f, 0.10f, 0.335f, 0.355f)
                 set(rGrid, 0.02f, 0.375f, 0.335f, 0.63f)
-                set(rInv, 0.43f, 0.215f, 0.57f, 0.535f)
+                set(rInv, 0.43f, 0.245f, 0.57f, 0.55f)
                 set(rHouse, 0.67f, 0.20f, 0.98f, 0.57f)
                 set(rBat, 0.02f, 0.655f, 0.98f, 0.965f)
             }
@@ -402,10 +402,38 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     /** Правый край вышки в блоке «Внешняя сеть» (для проверок). */
     internal fun gridIconRight() = rGrid.left + rGrid.width() * 0.06f + gridIconSize()
 
+    /**
+     * Строка-подсказка над инвертором: размером как подписи «Солнце», «Дом», в две строки (по « · » или по словам), чтобы
+     * читалась с расстояния (слово владельца 30.11). Помещается между статусом сети и инвертором.
+     */
+    private fun hintLines(text: String, k: Float) {
+        if (text.isBlank()) return
+        val limit = (rHouse.left - rPv.right) * 0.92f
+        val x = (rPv.right + rHouse.left) / 2f
+        val room = rInv.top - rStatus.bottom
+        var size = min(rPv.height() * 0.15f * k, room / 2.6f)
+        textPaint.typeface = regular; textPaint.textSize = size
+        val parts = text.split(" · ")
+        val lines = when {
+            parts.size >= 2 -> listOf(parts[0], parts.drop(1).joinToString(" · "))
+            textPaint.measureText(text) <= limit -> listOf(text)
+            else -> {
+                val spaces = text.indices.filter { text[it] == ' ' }
+                val cut = spaces.minByOrNull { abs(it - text.length / 2) }
+                if (cut == null) listOf(text) else listOf(text.substring(0, cut), text.substring(cut + 1))
+            }
+        }.map { it.trim().replaceFirstChar { c -> c.uppercase() } }
+        // Обе строки — одного размера: по более длинной.
+        size = lines.minOf { fitted(it, size, limit, heavy = false) }
+        val step = size * 1.2f
+        var baseline = rStatus.bottom + (room - step * (lines.size - 1) - size) * 0.4f + size * 0.85f
+        lines.forEach { put(Zone.STATUS, it, x, baseline, size, SECONDARY, Paint.Align.CENTER, false, limit); baseline += step }
+    }
+
     /** Размер жирной подписи, при котором [text] помещается в [maxWidth] (не больше [size]). */
-    private fun fitted(text: String, size: Float, maxWidth: Float): Float {
+    private fun fitted(text: String, size: Float, maxWidth: Float, heavy: Boolean = true): Float {
         if (text.isEmpty()) return size
-        textPaint.typeface = bold; textPaint.textSize = size
+        textPaint.typeface = if (heavy) bold else regular; textPaint.textSize = size
         var s = size
         var width = textPaint.measureText(text)
         // Ширина растёт с размером не строго пропорционально (подгонка шрифта под пиксели) — проверяем результат.
@@ -437,9 +465,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
                     s.grid.status == EnergyState.GridStatus.ABSENT && s.grid.outageText.isNotEmpty() && !tall -> s.hint.ifBlank { s.grid.outageText }
                     else -> s.hint
                 }
-                val limit = if (tall) width * 0.92f else (rHouse.left - rPv.right) * 0.92f
-                val hintX = if (tall) r.centerX() else (rPv.right + rHouse.left) / 2f
-                put(Zone.STATUS, line, hintX, r.bottom + r.height() * (if (tall) 0.48f else 0.40f), r.height() * 0.24f * k, SECONDARY, Paint.Align.CENTER, false, limit)
+                if (tall) put(Zone.STATUS, line, r.centerX(), r.bottom + r.height() * 0.48f, r.height() * 0.24f * k, SECONDARY, Paint.Align.CENTER, false, width * 0.92f)
+                else hintLines(line, k)
             }
         }
         if (detail == Detail.MINI) { miniLabels(s); return }
