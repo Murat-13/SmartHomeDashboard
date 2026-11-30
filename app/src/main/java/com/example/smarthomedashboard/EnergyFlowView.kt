@@ -284,9 +284,10 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
                 set(rBat, 0.03f, 0.80f, 0.97f, 0.975f)
             }
             else -> {
-                set(rStatus, 0.33f, 0.02f, 0.67f, 0.135f)
-                set(rPv, 0.02f, 0.11f, 0.31f, 0.34f)
-                set(rGrid, 0.02f, 0.37f, 0.31f, 0.60f)
+                // Статус сети — в правом верхнем углу, по центру сверху — пометка «ДЕМО» (слово владельца 30.11).
+                set(rStatus, 0.63f, 0.02f, 0.98f, 0.135f)
+                set(rPv, 0.02f, 0.10f, 0.335f, 0.355f)
+                set(rGrid, 0.02f, 0.375f, 0.335f, 0.63f)
                 set(rInv, 0.43f, 0.215f, 0.57f, 0.535f)
                 set(rHouse, 0.69f, 0.20f, 0.98f, 0.57f)
                 set(rBat, 0.02f, 0.655f, 0.98f, 0.965f)
@@ -334,7 +335,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             segment(houseWire, rInv.right, hy, rHouse.left, hy)
             val my = (rInv.bottom + rBat.top) / 2f
             // Спуск к батарее — правее блока «Внешняя сеть», чтобы провод не казался идущим от неё.
-            val bx = w * 0.38f
+            val bx = w * 0.39f
             // От батареи к инвертору: «к инвертору» (разряд) — вперёд по пути, как у солнца и сети.
             batWire.path.apply {
                 moveTo(bx, rBat.top); lineTo(bx, my + c * 0.6f); quadTo(bx, my, bx + c * 0.6f, my)
@@ -408,10 +409,14 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
                     else -> s.hint
                 }
                 val limit = if (tall) width * 0.92f else (rHouse.left - rPv.right) * 0.98f
-                put(Zone.STATUS, line, r.centerX(), r.bottom + r.height() * (if (tall) 0.48f else 0.40f), r.height() * 0.24f * k, SECONDARY, Paint.Align.CENTER, false, limit)
+                val hintX = if (tall) r.centerX() else (rPv.right + rHouse.left) / 2f
+                put(Zone.STATUS, line, hintX, r.bottom + r.height() * (if (tall) 0.48f else 0.40f), r.height() * 0.24f * k, SECONDARY, Paint.Align.CENTER, false, limit)
             }
         }
         if (detail == Detail.MINI) { miniLabels(s); return }
+        // Мощность у солнца, сети и дома — одного размера: как в блоке «Внешняя сеть» (слово владельца 30.11).
+        // В книжной раскладке «Дом» ниже блока сети — тогда общий размер берётся по самому низкому блоку.
+        val valueSize = minOf(rGrid.height(), rPv.height(), if (tall) rHouse.height() else rHouse.height() * 0.72f) * 0.36f
 
         // Солнце.
         run {
@@ -420,7 +425,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             val maxW = r.right - x - r.width() * 0.04f
             put(Zone.PV, "Солнце", x, r.top + r.height() * 0.27f, r.height() * 0.15f * k, SECONDARY, maxWidth = maxW)
             val partial = s.pv.power.quality == EnergyQuality.PARTIAL
-            put(Zone.PV, power(s.pv.power), x, r.top + r.height() * 0.62f, r.height() * 0.36f, valueColor(s.pv.power, SUN), bold = true, maxWidth = maxW, minScale = 0.4f)
+            put(Zone.PV, power(s.pv.power), x, r.top + r.height() * 0.62f, valueSize, valueColor(s.pv.power, SUN), bold = true, maxWidth = maxW, minScale = 0.4f)
             if (full || partial) {
                 val line = if (partial) "из ${s.pv.covered} входов из ${s.pv.total}" else channelLine(s.pv)
                 put(Zone.PV, line, x, r.top + r.height() * 0.88f, r.height() * 0.17f * k.coerceAtMost(1.1f), TEXT, maxWidth = maxW)
@@ -434,7 +439,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             val tint = if (s.grid.status == EnergyState.GridStatus.ABSENT) RED else SECONDARY
             put(Zone.GRID, "Внешняя сеть", x, r.top + r.height() * 0.27f, r.height() * 0.15f * k, tint, maxWidth = maxW)
             val text = if (s.grid.status == EnergyState.GridStatus.ABSENT) "нет" else power(s.grid.power, signed = (s.grid.power.number ?: 0.0) < 0)
-            put(Zone.GRID, text, x, r.top + r.height() * 0.62f, r.height() * 0.36f, if (s.grid.status == EnergyState.GridStatus.ABSENT) RED else valueColor(s.grid.power, statusColor),
+            put(Zone.GRID, text, x, r.top + r.height() * 0.62f, valueSize, if (s.grid.status == EnergyState.GridStatus.ABSENT) RED else valueColor(s.grid.power, statusColor),
                 bold = true, maxWidth = maxW, minScale = 0.4f)
             val second = when {
                 s.grid.status == EnergyState.GridStatus.ABSENT -> s.grid.outageText
@@ -452,7 +457,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             val top = if (tall) r.top else r.top + r.height() * 0.14f
             val hgt = if (tall) r.height() else r.height() * 0.72f
             put(Zone.HOUSE, "Дом", x, top + hgt * 0.27f, hgt * 0.15f * k, SECONDARY, maxWidth = maxW)
-            put(Zone.HOUSE, power(s.house.power), x, top + hgt * 0.62f, hgt * 0.36f, valueColor(s.house.power, HOME), bold = true, maxWidth = maxW, minScale = 0.4f)
+            put(Zone.HOUSE, power(s.house.power), x, top + hgt * 0.62f, valueSize, valueColor(s.house.power, HOME), bold = true, maxWidth = maxW, minScale = 0.4f)
             val second = when {
                 s.house.powered == false -> "без питания"
                 tall && s.house.frequency.shown -> "${EnergyText.volts(shown(s.house.voltage))} · ${EnergyText.hertz(s.house.frequency.value)}"
@@ -480,7 +485,10 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             if (s.house.frequency.shown && s.house.powered == true) put(Zone.HOUSE, EnergyText.hertz(s.house.frequency.value), houseWire.sx + unit * 0.12f, houseWire.sy - unit * 0.26f, size, SECONDARY)
         }
         batteryLabels(s, k, full)
-        if (s.demo) put(Zone.STATUS, "ДЕМО", width * 0.022f, height * (if (tall) 0.115f else 0.075f), unit * 0.42f, AMBER, bold = true)
+        if (s.demo) {
+            if (tall) put(Zone.STATUS, "ДЕМО", width * 0.022f, height * 0.115f, unit * 0.42f, AMBER, bold = true)
+            else put(Zone.STATUS, "ДЕМО", width * 0.5f, rStatus.centerY() + unit * 0.16f, unit * 0.46f, AMBER, Paint.Align.CENTER, true)
+        }
     }
 
     private fun batteryLabels(s: EnergyState, k: Float, full: Boolean) {
