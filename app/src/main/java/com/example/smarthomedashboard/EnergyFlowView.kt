@@ -472,7 +472,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             // В мини-демонстрации справа — пометка «ДЕМО»: статус занимает место между значком и ней.
             val demoW = if (detail == Detail.MINI && s.demo) textPaint.apply { typeface = bold; textSize = r.height() * 0.22f }.measureText("ДЕМО") + r.height() * 0.35f else 0f
             val room = r.width() - iconW * 1.5f - demoW
-            put(Zone.STATUS, s.grid.status.title, if (demoW > 0f) r.left + iconW * 1.2f + room / 2f else r.centerX() + iconW * 0.35f,
+            put(Zone.STATUS, s.grid.title, if (demoW > 0f) r.left + iconW * 1.2f + room / 2f else r.centerX() + iconW * 0.35f,
                 r.centerY() + r.height() * 0.19f, r.height() * 0.50f, statusColor, Paint.Align.CENTER, true, room,
                 minScale = if (detail == Detail.MINI) MINI_MIN_SCALE else 0.62f)
             if (detail != Detail.MINI && hintOn) {
@@ -1263,7 +1263,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
 
     private fun describe(s: EnergyState): String = buildString {
         if (s.demo) append("Демонстрация. ")
-        append("Энергоцентр. ").append(s.grid.status.title.lowercase().replaceFirstChar { it.uppercase() })
+        append("Энергоцентр. ").append(s.grid.title.lowercase().replaceFirstChar { it.uppercase() })
         if (s.grid.reason.isNotBlank()) append(": ").append(s.grid.reason)
         append(". ")
         // Фраза не повторяет причину, уже названную в статусе.

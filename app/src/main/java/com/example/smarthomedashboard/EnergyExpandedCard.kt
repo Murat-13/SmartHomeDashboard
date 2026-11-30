@@ -294,7 +294,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
     private fun overviewRows(s: EnergyState): List<Row> = buildList {
         val h = hub
         add(Row(ROW_HEADER, "Сейчас"))
-        add(Row(ROW_PAIR, "Сеть", s.grid.status.title.lowercase().replaceFirstChar { it.uppercase() } + if (s.grid.reason.isNotBlank()) " · ${s.grid.reason}" else "", statusColor(s), "grid"))
+        add(Row(ROW_PAIR, "Сеть", s.grid.title.lowercase().replaceFirstChar { it.uppercase() } + if (s.grid.reason.isNotBlank()) " · ${s.grid.reason}" else "", statusColor(s), "grid"))
         if (s.grid.outageText.isNotBlank()) add(Row(ROW_PAIR, "Отключение", s.grid.outageText, EnergyFlowView.RED, "outage"))
         if (s.hint.isNotBlank()) add(Row(ROW_NOTE, s.hint, key = "hint"))
         add(Row(ROW_PAIR, "Инвертор", s.inverter.mode.ifBlank { "—" } + (s.inverter.loadPct?.let { " · загрузка ${EnergyText.number(it, 0)}%" } ?: ""), key = "inv"))
@@ -505,7 +505,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         tele?.let { pair("Счётчик выработки", EnergyRoles.Kind.ENERGY, it.of(EnergyRoles.PV_ENERGY), "d_pv_kwh") }
 
         add(Row(ROW_HEADER, "Сеть и дом"))
-        add(Row(ROW_PAIR, "Сеть", s.grid.status.title.lowercase() + if (s.grid.reason.isNotBlank()) " · ${s.grid.reason}" else "", statusColor(s), "d_grid"))
+        add(Row(ROW_PAIR, "Сеть", s.grid.title.lowercase() + if (s.grid.reason.isNotBlank()) " · ${s.grid.reason}" else "", statusColor(s), "d_grid"))
         pair("Сеть — мощность", EnergyRoles.Kind.POWER, s.grid.power, "d_grid_p")
         s.grid.phases.forEach { p ->
             val name = if (s.grid.phases.size == 3) " L${p.index}" else ""

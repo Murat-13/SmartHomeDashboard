@@ -47,7 +47,10 @@ internal data class EnergyState(
         /** Начало текущего отключения, мс по часам (UTC); null — неизвестно или сеть есть. */
         val outageSince: Long?,
         val outageText: String
-    )
+    ) {
+        /** Надпись: предупреждение — сеть есть (причина в подписи), «неисправна» — только авария. */
+        val title: String get() = if (status == GridStatus.FAULTY && level == Level.WARN) GridStatus.PRESENT.title else status.title
+    }
 
     data class Channel(val index: Int, val power: EnergyMeasure, val voltage: EnergyMeasure, val current: EnergyMeasure)
     data class Pv(val power: EnergyMeasure, val channels: List<Channel>, /** Сколько входов дали мощность в сумму; меньше [total] — итог частичный. */ val covered: Int, val total: Int)

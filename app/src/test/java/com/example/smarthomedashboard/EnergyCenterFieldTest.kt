@@ -39,6 +39,13 @@ class EnergyCenterFieldTest {
         assertEquals(EnergyQuality.STALE, EnergyModel.steadySoc(stale, small, 14.3).quality)
     }
 
+    @Test fun voltageWarningKeepsGridPresentTitle() {
+        val grid = EnergyDemo.state(EnergyConfig(), EnergyDemo.scenario("V01"), 0, EnergyMemory(), 50_000L, 1_700_000_050_000L).grid
+        // 245 В — порог предупреждения: сеть есть, причина — в подписи; «неисправна» — только аварийный уровень.
+        assertEquals("СЕТЬ ЕСТЬ", grid.copy(status = EnergyState.GridStatus.FAULTY, level = EnergyState.Level.WARN).title)
+        assertEquals("СЕТЬ НЕИСПРАВНА", grid.copy(status = EnergyState.GridStatus.FAULTY, level = EnergyState.Level.CRIT).title)
+    }
+
     @Test fun celsiusSpellingsAreAccepted() {
         listOf("°C", "C°", "℃", "°С").forEach { assertEquals(it, 1.0, EnergyUnits.factor(EnergyRoles.Kind.TEMPERATURE, it)) }
         assertNull(EnergyUnits.factor(EnergyRoles.Kind.TEMPERATURE, "%"))
