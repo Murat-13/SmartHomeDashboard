@@ -10,7 +10,12 @@ import kotlin.math.roundToLong
  * Сессия соединения с HA для оценки достоверности. [synced] — в этой сессии получен
  * первоначальный снимок состояний; до этого значения в хранилище остаются от прошлой сессии.
  */
-data class HaSession(val connected: Boolean = false, val synced: Boolean = false)
+data class HaSession(
+    val connected: Boolean = false,
+    val synced: Boolean = false,
+    /** Ключ опознанного сервера HA этой сессии ([PowerHistoryRecorder.instanceKey]); null — сервер ещё не опознан. */
+    val serverKey: String? = null
+)
 
 /** Достоверность одного показания. Глобальное хранилище состояний не очищается. */
 internal sealed interface BatteryReading {

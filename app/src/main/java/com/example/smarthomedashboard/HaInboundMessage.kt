@@ -4,7 +4,13 @@ import org.json.JSONObject
 import java.util.concurrent.Semaphore
 
 /** Подготовленное полное состояние одной сущности; принадлежит одному входящему сообщению. */
-data class HaEntityState(val entityId: String, val state: String, val attributes: JSONObject)
+data class HaEntityState(
+    val entityId: String,
+    val state: String,
+    val attributes: JSONObject,
+    /** Метки времени HA этого состояния; null — HA их не прислал (старые версии, тесты). */
+    val times: HaStateTimes? = null
+)
 
 /** Разбирается на последовательном потоке чтения OkHttp, до передачи на главный поток. */
 internal data class HaInboundMessage(
@@ -28,7 +34,7 @@ internal data class HaInboundMessage(
                 val id = (item.opt("entity_id") as? String)?.takeIf { it.isNotBlank() } ?: continue
                 val attrs = item.optJSONObject("attributes") ?: JSONObject()
                 val state = item.opt("state") as? String
-                if (state != null) states.add(HaEntityState(id, state, attrs))
+                if (state != null) states.add(HaEntityState(id, state, attrs, HaStateTimes.fromState(item)))
                 entities.add(HaEntity(id, displayName(id, item, attrs), id.substringBefore(".")))
             }
             return if (isCurrent()) HaInboundMessage(json, states, entities) else null

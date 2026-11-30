@@ -18,6 +18,10 @@ data class MainUiState(
     val syntheticForecasts: Map<String, JSONArray?> = emptyMap(),
     val pendingCommands: Map<String, PendingCommand> = emptyMap(),
     val staleEntities: Set<String> = emptySet(),
+    /** Метки времени HA по сущностям ([HaStateTimes]); показ возраста и свежести «Энергоцентра». */
+    val entityTimes: Map<String, HaStateTimes> = emptyMap(),
+    /** Сдвиг часов планшета относительно HA, мс (планшет − HA). */
+    val haClockOffsetMs: Long = 0L,
     /** Соединение и синхронизация текущей сессии; не зависит от статуса-текста ошибки команды. */
     val haSession: HaSession = HaSession(),
     val hourlyForecasts: Map<String, JSONArray?> = emptyMap(),

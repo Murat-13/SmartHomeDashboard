@@ -53,7 +53,12 @@ class HomeAssistantWebSocket(
      */
     private val onEndpointSwitched: () -> Unit = {},
     /** Сущности, чьё состояние панель уже показывает: кого из них в снимке нет, того в Home Assistant больше нет. */
-    private val knownEntities: () -> Set<String> = { emptySet() }
+    private val knownEntities: () -> Set<String> = { emptySet() },
+    /**
+     * Метки времени состояния из события ([HaStateTimes]) и время события по часам HA (`time_fired`, мс; null — нет).
+     * Вызывается до [onStateChanged] той же сущности. По умолчанию ничего не делает: прежние клиенты не меняются.
+     */
+    private val onStateTimes: (entityId: String, times: HaStateTimes?, firedMs: Long?) -> Unit = { _, _, _ -> }
 ) {
     private val hosts = (listOf(host) + alternateHosts).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     private val handler = Handler(Looper.getMainLooper())
@@ -481,11 +486,12 @@ class HomeAssistantWebSocket(
                 if (event.optString("event_type") == "state_changed") {
                     val data = event.optJSONObject("data")
                     val state = data?.optJSONObject("new_state")
+                    val fired = HaTime.parse(event.optString("time_fired").takeIf { it.isNotBlank() })
                     if (state != null) deliverState(data.optString("entity_id"),
-                        state.optString("state", "unknown"), state.optJSONObject("attributes") ?: JSONObject())
+                        state.optString("state", "unknown"), state.optJSONObject("attributes") ?: JSONObject(), HaStateTimes.fromState(state), fired)
                     // Сущность удалили или переименовали: прежнее значение больше не «свежее» (аудит 25.11.2026, HA-03).
                     else if (data != null && data.has("new_state") && data.isNull("new_state") && data.optString("entity_id").isNotBlank())
-                        deliverState(data.optString("entity_id"), GONE, JSONObject())
+                        deliverState(data.optString("entity_id"), GONE, JSONObject(), null, fired)
                 }
                 forecastSubscriptions[json.optInt("id")]?.let { request ->
                     if (event.has("forecast") && request.status != ForecastStatus.COMPLETE) {
@@ -502,14 +508,14 @@ class HomeAssistantWebSocket(
                     added.keys().forEach { entityId ->
                         val state = added.optJSONObject(entityId)
                         deliverState(entityId, state?.optString("s") ?: "unknown",
-                            state?.optJSONObject("a") ?: JSONObject())
+                            state?.optJSONObject("a") ?: JSONObject(), state?.let(HaStateTimes::fromCompressed), null)
                     }
                 }
                 event.optJSONObject("c")?.let { changed ->
                     changed.keys().forEach { entityId ->
                         changed.optJSONObject(entityId)?.optJSONObject("+")?.let {
                             // Патч только атрибутов (без "s") не затирает прежнее достоверное состояние на «unknown».
-                            if (it.has("s")) deliverState(entityId, it.optString("s"), it.optJSONObject("a") ?: JSONObject())
+                            if (it.has("s")) deliverState(entityId, it.optString("s"), it.optJSONObject("a") ?: JSONObject(), HaStateTimes.fromCompressed(it), null)
                         }
                     }
                 }
@@ -538,8 +544,9 @@ class HomeAssistantWebSocket(
         return emptyList()
     }
 
-    private fun deliverState(entityId: String, state: String, attributes: JSONObject) {
+    private fun deliverState(entityId: String, state: String, attributes: JSONObject, times: HaStateTimes? = null, firedMs: Long? = null) {
         stateRequest?.changed?.add(entityId)
+        onStateTimes(entityId, times, firedMs)
         onStateChanged(entityId, state, attributes)
     }
 

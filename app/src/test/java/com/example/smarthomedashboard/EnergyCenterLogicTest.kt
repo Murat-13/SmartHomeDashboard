@@ -130,8 +130,12 @@ class EnergyCenterLogicTest {
         listOf("unavailable", "unknown").forEach { word ->
             val s = state(c, reference + ("bat_soc" to word) + ("pv_power" to word))
             assertNull(s.battery.soc.value)
-            assertNull(s.pv.power.value)
-            assertFalse(s.flows.pv.active)
+            // Общий датчик солнца недоступен — вместо прочерка сумма входов с пометкой «расчёт» (EC-AUD-020).
+            assertEquals(EnergyQuality.ESTIMATED, s.pv.power.quality)
+            assertTrue(s.pv.power.reason, s.pv.power.reason.startsWith("общий датчик"))
+            val none = state(c, reference + ("bat_soc" to word) + ("pv_power" to word) + ("pv1_power" to word) + ("pv2_power" to word))
+            assertNull(none.pv.power.value)
+            assertFalse(none.flows.pv.active)
             assertNull(s.battery.estimate.remainingKwh)
         }
         val missing = state(c, reference - "house_power")

@@ -11,6 +11,18 @@ internal class DashboardDeviceState {
     val syntheticForecasts = mutableMapOf<String, JSONArray?>()
 
     val staleEntities = mutableSetOf<String>()
+    /** Метки времени HA по сущностям (часы сервера); нет записи — HA меток не прислал. */
+    val entityTimes = mutableMapOf<String, HaStateTimes>()
+    /** Сдвиг часов планшета относительно HA (по времени событий). */
+    val clock = HaClockOffset()
+
+    private val eventTimes = HashMap<String, HaStateTimes>()
+
+    /** Метки состояния из события: приходят до самого состояния ([entityChanged]). */
+    fun timesChanged(id: String, times: HaStateTimes?, firedMs: Long?, receivedMs: Long = System.currentTimeMillis()) {
+        if (times != null) eventTimes[id] = times else eventTimes.remove(id)
+        if (firedMs != null) clock.observe(firedMs, receivedMs)
+    }
 
     // Почасовой прогноз — отдельно от атрибута forecast (там дневной). Нет записи — данные ещё не пришли.
     val hourlyForecasts = mutableMapOf<String, JSONArray?>()
@@ -47,10 +59,23 @@ internal class DashboardDeviceState {
     fun markDisconnected() { staleEntities.addAll(singleStates.keys); clearClimateForecasts() }
 
     fun applySnapshot(states: List<HaEntityState>) {
-        states.forEach { entityChanged(it.entityId, it.state, it.attributes) }
+        // Новый снимок с прежней меткой времени не делает значение свежее: метка — от HA, а не время приёма.
+        states.forEach {
+            apply(it.entityId, it.state, it.attributes)
+            if (it.times != null) entityTimes[it.entityId] = it.times else entityTimes.remove(it.entityId)
+        }
     }
 
+    /**
+     * Событие изменения: метки времени — из события; без них (старый HA, тесты) — момент приёма по часам HA: событие
+     * и есть свидетельство изменения сейчас. Снимок ([applySnapshot]) такого свидетельства не даёт.
+     */
     fun entityChanged(id: String, state: String, attributes: JSONObject?) {
+        entityTimes[id] = eventTimes.remove(id) ?: HaStateTimes(updated = System.currentTimeMillis() - clock.offsetMs)
+        apply(id, state, attributes)
+    }
+
+    private fun apply(id: String, state: String, attributes: JSONObject?) {
         staleEntities.remove(id)
         singleStates[id] = state
         val complete = copyAttributes(attributes)
@@ -96,7 +121,9 @@ internal class DashboardDeviceState {
         syntheticForecasts = syntheticForecasts.toMap(),
         hourlyForecasts = hourlyForecasts.toMap(), hourlyUnsupported = hourlyUnsupported.toSet(),
         dailyForecasts = dailyForecasts.toMap(), dailyUnsupported = dailyUnsupported.toSet(),
-        staleEntities = staleEntities.toSet()
+        staleEntities = staleEntities.toSet(),
+        entityTimes = entityTimes.toMap(),
+        haClockOffsetMs = clock.offsetMs
     )
 
     private fun copyAttributes(source: JSONObject?) = JSONObject().also { copy ->

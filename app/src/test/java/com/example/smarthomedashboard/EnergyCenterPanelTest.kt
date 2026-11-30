@@ -112,7 +112,8 @@ class EnergyCenterPanelTest {
         }
         viewModel.energy.io = Executor { it.run() }
         state.value = state.value.copy(haSession = HaSession(connected = true))
-        viewModel.onStatesSnapshot(values.map { (id, v) -> HaEntityState(id, v, attributes(id)) })
+        // Как настоящий HA: снимок несёт last_updated — без него свежесть не подтверждена (EC-AUD-001).
+        viewModel.onStatesSnapshot(values.map { (id, v) -> HaEntityState(id, v, attributes(id), HaStateTimes(updated = System.currentTimeMillis())) })
         state.value = state.value.copy(haSession = HaSession(connected = true, synced = true))
         ArchitectureTestAccess.methods(activity).single { it.name == "refreshBottomPanel" && it.parameterTypes.isEmpty() }.apply { isAccessible = true }.invoke(activity)
         layout()
@@ -353,8 +354,9 @@ class EnergyCenterEditorTest {
     @Before fun setUp() {
         val inverter = InverterModernConfig().let { c -> c.withRow(c.row(InverterModernConfig.ROLE_GRID_VOLTAGE)!!.copy(entityId = "sensor.grid_voltage")) }
         manager.saveTiles(listOf(tile, TileEntity("inv", InverterModernConfig.TYPE, "grid", "Инвертор", 400, 20, 1, 1, config = inverter.writeTo("{}"))))
-        model.onStatesSnapshot(listOf(HaEntityState("sensor.grid_voltage", "228", JSONObject().put("friendly_name", "Напряжение сети").put("unit_of_measurement", "V")),
-            HaEntityState("sensor.pv_total", "1.5", JSONObject().put("friendly_name", "Солнце всего").put("unit_of_measurement", "kW")),
+        val now = HaStateTimes(updated = System.currentTimeMillis())
+        model.onStatesSnapshot(listOf(HaEntityState("sensor.grid_voltage", "228", JSONObject().put("friendly_name", "Напряжение сети").put("unit_of_measurement", "V"), now),
+            HaEntityState("sensor.pv_total", "1.5", JSONObject().put("friendly_name", "Солнце всего").put("unit_of_measurement", "kW"), now),
             HaEntityState("select.priority", "SBU", JSONObject().put("options", JSONArray(listOf("SBU", "UTI"))))))
         ReflectionHelpers.getField<MutableStateFlow<MainUiState>>(model, "_uiState").let { it.value = it.value.copy(haSession = HaSession(true, true)) }
         ReflectionHelpers.getField<MutableStateFlow<MainUiState>>(model, "_uiState").let { flow ->

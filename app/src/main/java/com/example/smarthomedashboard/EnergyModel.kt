@@ -18,7 +18,9 @@ internal data class EnergyState(
     val sky: Sky,
     /** Источники, работающие сейчас с резерва или расходящиеся: для диагностики и блокировки автоматики. */
     val backups: List<String>,
-    val conflicts: List<String>
+    val conflicts: List<String>,
+    /** Критичные роли без пригодного значения при живой связи с HA (недоступно, устарело, не подтверждено, ошибка). */
+    val dataGaps: List<String> = emptyList()
 ) {
     enum class Link(val title: String?) { OK(null), SYNCING("Синхронизация с Home Assistant…"), OFFLINE("Нет связи с Home Assistant") }
     enum class GridStatus(val title: String) { PRESENT("СЕТЬ ЕСТЬ"), ABSENT("СЕТИ НЕТ"), FAULTY("СЕТЬ НЕИСПРАВНА"), UNKNOWN("НЕТ ДАННЫХ") }
@@ -72,7 +74,9 @@ internal data class EnergyState(
                      val powered: Boolean?, val light: Light, /** Подтверждённый ручной байпас в обход инвертора. */ val bypass: Boolean)
 
     data class Inv(val name: String, val model: String, val modeRaw: String?, val mode: String, val online: Boolean?,
-                   val fault: String?, val warning: String?, val loadPct: Double?, val temperature: EnergyMeasure)
+                   val fault: String?, val warning: String?, val loadPct: Double?, val temperature: EnergyMeasure,
+                   /** Датчик аварии инвертора или BMS выбран, но значения нет: «аварии нет» не утверждается (EC-AUD-030). */
+                   val faultUnknown: Boolean = false)
 
     /** Поток по проводу: [watts] ≥ 0; [inward] — к инвертору (для дома — от инвертора к дому). Неподтверждённый поток не активен. */
     data class Flow(val active: Boolean = false, val watts: Double = 0.0, val inward: Boolean = true)
@@ -91,6 +95,20 @@ internal class EnergyMemory {
     val batteryAverage = EnergyPowerAverage()
     /** Оценка энергии АКБ с обучением (её ведёт [EnergyHub]); null — считается по заряду и паспортной ёмкости. */
     var estimator: ((socPct: Double?, averageW: Double?, idleW: Double) -> EnergyBatteryEstimate?)? = null
+
+    /**
+     * Копия для показа: плитка считает состояние по ней, не трогая память системы — выдержки, гистерезис и среднее
+     * мощности меняет только [EnergyHub.process] (EC-AUD-033).
+     */
+    fun copy(): EnergyMemory = EnergyMemory().also { c ->
+        c.sources.restore(sources)
+        c.gridTracker.restore(gridTracker)
+        c.batteryAverage.restore(batteryAverage)
+        c.estimator = estimator
+    }
+
+    /** Всё забыть: другой сервер, другие датчики или топология. */
+    fun reset() { sources.clear(); gridTracker.reset(); batteryAverage.reset() }
 }
 
 /** Подтверждённое состояние сети: пропажа — сразу, возврат — после выдержки; начало отключения. */
@@ -105,6 +123,12 @@ internal class EnergyGridTracker {
     /** Время следующей проверки выдержки (как [now] в [update]); null — ждать нечего. */
     var nextCheckAt: Long? = null
         private set
+
+    fun restore(other: EnergyGridTracker) {
+        status = other.status; level = other.level; outageSince = other.outageSince; returnSince = other.returnSince; nextCheckAt = other.nextCheckAt
+    }
+
+    fun reset() { status = null; level = EnergyState.Level.OK; outageSince = null; returnSince = null; nextCheckAt = null }
 
     fun update(raw: EnergyState.GridStatus, now: Long, wallNow: Long, confirmMs: Long): EnergyState.GridStatus {
         val previous = status
@@ -149,6 +173,7 @@ internal class EnergyPowerAverage(private val windowMs: Long = 180_000L) {
 
     val current get() = value
     fun reset() { value = null }
+    fun restore(other: EnergyPowerAverage) { value = other.value; at = other.at; since = other.since }
 }
 
 /** Чистый расчёт [EnergyState] из показаний. Отсутствующее и недостоверное остаётся неизвестным, а не нулём. */
@@ -193,9 +218,34 @@ internal object EnergyModel {
         }
         val defs = config.catalog().associateBy { it.id }
         val backups = tele.all.filter { it.value.backup }.keys.map { defs[it]?.label ?: it }
-        val conflicts = tele.all.filter { it.value.conflict }.keys.map { defs[it]?.label ?: it }
+        val conflicts = tele.all.filter { it.value.conflict }.keys.map { defs[it]?.label ?: it } +
+            cellOrderProblems(config, tele) + duplicateChannels(pv)
+        val gaps = if (link != EnergyState.Link.OK) emptyList() else CRITICAL.flatMap { base ->
+            config.catalog().filter { it.id == base || (base.startsWith("bat_") && it.id.matches(Regex("bat\\d+_" + base.removePrefix("bat_")))) }
+        }.mapNotNull { def ->
+            val m = tele.of(def.id)
+            // «Не подтверждено» — не потеря данных: число могло просто не меняться (ночью, в покое).
+            def.label.takeIf { m.configured && (m.quality == EnergyQuality.UNAVAILABLE || m.quality == EnergyQuality.STALE || m.quality == EnergyQuality.INVALID) }
+        }
         return EnergyState(demo, link, grid, pv, battery, house, inverter, flows, balance,
-            hint(link, grid, house, battery, inverter, flows), sky(tele), backups, conflicts)
+            hint(link, grid, house, battery, inverter, flows), sky(tele), backups, conflicts, gaps)
+    }
+
+    /** Роли, без которых нельзя судить о системе: их потеря при живой связи — событие «нет данных». */
+    private val CRITICAL = listOf(EnergyRoles.BAT_SOC, EnergyRoles.BAT_POWER, EnergyRoles.GRID_PRESENT, EnergyRoles.GRID_VOLTAGE,
+        EnergyRoles.GRID_POWER, EnergyRoles.HOUSE_POWER, EnergyRoles.INV_FAULT, EnergyRoles.BAT_FAULT)
+
+    /** «Минимум ячейки» больше «максимума» — датчики перепутаны или врут; разброс по ним не считается. */
+    private fun cellOrderProblems(config: EnergyConfig, tele: EnergyTelemetry): List<String> = config.batteries.indices.mapNotNull { i ->
+        val lo = tele.of(EnergyRoles.bat(i + 1, "cell_min")).live
+        val hi = tele.of(EnergyRoles.bat(i + 1, "cell_max")).live
+        if (lo != null && hi != null && lo > hi) "${config.batteries[i].name}: минимум ячейки больше максимума" else null
+    }
+
+    /** Два входа солнца на одном датчике — одна физическая точка, в сумму идёт один раз. */
+    private fun duplicateChannels(pv: EnergyState.Pv): List<String> {
+        val ids = pv.channels.mapNotNull { c -> c.power.entityId.takeIf { it.isNotBlank() } }
+        return ids.groupBy { it }.filter { it.value.size > 1 }.keys.map { "Входы солнца на одном датчике: $it" }
     }
 
     // ---- Сеть ----
@@ -315,17 +365,25 @@ internal object EnergyModel {
             EnergyState.Channel(i, power, voltage, current)
         }
         val total = tele.of(EnergyRoles.PV_POWER)
-        if (total.configured) return EnergyState.Pv(total, channels, channels.count { it.power.live != null || it.power.number != null }, channels.size)
-        val withPower = channels.filter { it.power.configured }
-        if (withPower.isEmpty()) return EnergyState.Pv(EnergyMeasure.NONE, channels, 0, channels.size)
-        val live = withPower.mapNotNull { it.power.number }
-        // Общий датчик не суммируется с входами; если части входов нет — итог частичный («из N»), а не полный.
-        val power = when {
-            live.isEmpty() -> withPower.first().power
-            live.size == withPower.size -> EnergyMeasure(live.sum().coerceAtLeast(0.0), quality = EnergyQuality.VALID, reason = "сумма входов")
-            else -> EnergyMeasure(live.sum().coerceAtLeast(0.0), quality = EnergyQuality.PARTIAL, reason = "${live.size} из ${withPower.size} входов")
+        // Сумма входов (EC-AUD-020): полнота — по числу MPPT топологии, а не по выбранным датчикам; один датчик на двух
+        // входах считается один раз; входы без значения делают итог частичным («1 из 2»), а не полным.
+        val seen = HashSet<String>()
+        val counted = channels.filter { it.power.number != null && (it.power.entityId.isBlank() || seen.add(it.power.entityId)) }
+        val sum = if (counted.isEmpty()) null else {
+            val watts = counted.sumOf { it.power.number!! }.coerceAtLeast(0.0)
+            if (counted.size == config.mpptCount && seen.size + counted.count { it.power.entityId.isBlank() } == counted.size)
+                EnergyMeasure(watts, quality = EnergyQuality.VALID, reason = "сумма входов")
+            else EnergyMeasure(watts, quality = EnergyQuality.PARTIAL, reason = "${counted.size} из ${config.mpptCount} входов")
         }
-        return EnergyState.Pv(power, channels, live.size, withPower.size)
+        if (total.configured) {
+            // Общий датчик главнее суммы; не отвечает — сумма входов вместо него (с пометкой), а не прочерк.
+            if (total.live != null || sum == null) return EnergyState.Pv(total, channels, counted.size, config.mpptCount)
+            return EnergyState.Pv(sum.copy(quality = if (sum.quality == EnergyQuality.VALID) EnergyQuality.ESTIMATED else sum.quality,
+                reason = "общий датчик: ${total.reason.ifBlank { total.quality.title }}; ${sum.reason}"), channels, counted.size, config.mpptCount)
+        }
+        val withPower = channels.filter { it.power.configured }
+        if (withPower.isEmpty()) return EnergyState.Pv(EnergyMeasure.NONE, channels, 0, config.mpptCount)
+        return EnergyState.Pv(sum ?: withPower.first().power, channels, counted.size, config.mpptCount)
     }
 
     private fun product(a: EnergyMeasure, b: EnergyMeasure): EnergyMeasure {
@@ -371,7 +429,8 @@ internal object EnergyModel {
             else {
                 val lo = tele.of(EnergyRoles.bat(i + 1, "cell_min")).live
                 val hi = tele.of(EnergyRoles.bat(i + 1, "cell_max")).live
-                if (lo != null && hi != null) (hi - lo) * 1_000 else null
+                // Минимум больше максимума — не «отрицательный разбаланс», а неверные данные (EC-AUD-030).
+                if (lo != null && hi != null && hi >= lo) (hi - lo) * 1_000 else null
             }
         }
         return deltas.maxOrNull()
@@ -434,6 +493,8 @@ internal object EnergyModel {
             ?.let { raw -> raw.trim().takeIf { it.lowercase() !in setOf("on", "true", "yes", "да") && it.toDoubleOrNull() == null } ?: raw.trim().toDoubleOrNull()?.let { "код ${it.toInt()}" } ?: "" }
         val bmsFault = (1..config.batteries.size).firstNotNullOfOrNull { flag(EnergyRoles.bat(it, "fault"))?.let { text -> "BMS" + if (text.isBlank()) "" else ": $text" } }
         val fault = flag(EnergyRoles.INV_FAULT) ?: bmsFault
+        val faultRoles = listOf(EnergyRoles.INV_FAULT) + (1..config.batteries.size).map { EnergyRoles.bat(it, "fault") }
+        val faultUnknown = fault == null && faultRoles.any { tele.of(it).configured && tele.of(it).quality != EnergyQuality.VALID }
         val load = tele.of(EnergyRoles.INV_LOAD).live
             ?: house.power.live?.takeIf { config.ratedPowerW > 0 }?.let { abs(it) * 100 / config.ratedPowerW }
         val mode = when {
@@ -443,7 +504,7 @@ internal object EnergyModel {
             else -> ""
         }
         return EnergyState.Inv(config.inverterName, config.inverterModel, modeRaw, mode, online, fault, flag(EnergyRoles.INV_WARNING), load,
-            tele.of(EnergyRoles.INV_TEMPERATURE))
+            tele.of(EnergyRoles.INV_TEMPERATURE), faultUnknown)
     }
 
     /** Подпись режима по тексту датчика. Числовые коды у каждого инвертора свои — показываются как есть. */

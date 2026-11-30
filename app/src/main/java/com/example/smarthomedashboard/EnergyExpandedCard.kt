@@ -467,7 +467,8 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
             val value = EnergyText.value(kind, m) + when {
                 m.backup -> " · резервный датчик"
                 m.conflict -> " · расходится с резервным"
-                m.quality == EnergyQuality.STALE -> " · устарело"
+                m.quality == EnergyQuality.STALE -> " · устарело" + if (m.reason.isNotBlank()) " (${m.reason})" else ""
+                m.quality == EnergyQuality.UNCONFIRMED -> " · не подтверждено" + if (m.reason.isNotBlank()) " (${m.reason})" else ""
                 m.quality == EnergyQuality.PARTIAL -> " · частично (${m.reason})"
                 m.quality == EnergyQuality.MANUAL -> " · вручную"
                 !m.shown && m.reason.isNotBlank() -> " (${m.reason})"
@@ -563,6 +564,9 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         }
         if (s.backups.isNotEmpty()) add(Row(ROW_PAIR, "На резервном датчике", s.backups.joinToString(", "), EnergyFlowView.AMBER, "d_backups"))
         if (s.conflicts.isNotEmpty()) add(Row(ROW_PAIR, "Датчики расходятся", s.conflicts.joinToString(", "), EnergyFlowView.AMBER, "d_conflicts"))
+        if (s.dataGaps.isNotEmpty()) add(Row(ROW_PAIR, "Нет данных", s.dataGaps.joinToString(", "), EnergyFlowView.AMBER, "d_gaps"))
+        hub?.takeIf { !s.demo }?.let { h -> add(Row(ROW_PAIR, "Сервер Home Assistant",
+            if (h.instance != null) "опознан" else "не опознан — история и журнал не пишутся", if (h.instance != null) EnergyFlowView.TEXT else EnergyFlowView.AMBER, "d_server")) }
 
         add(Row(ROW_HEADER, "Источники"))
         val defs = config.catalog()

@@ -369,6 +369,17 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
             tag = "ec_role_manual"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         }
+        // Подтверждение свежести (docs/energy-center.md, «Свежесть показаний»): heartbeat, метка устройства, допустимый возраст.
+        var heartbeat = role.fresh.heartbeat
+        val heartbeatLabel = kit.label("", 14f).apply { tag = "ec_role_heartbeat" }
+        fun showHeartbeat() { heartbeatLabel.text = if (heartbeat.isBlank()) "Heartbeat: не выбран" else "Heartbeat: ${kit.entityName(heartbeat)}\n$heartbeat" }
+        showHeartbeat()
+        val stampInput = kit.input(role.fresh.attribute, "атрибут с временем измерения (обычно пусто)").apply { tag = "ec_role_stamp" }
+        val defaultAge = EnergyRoles.defaultMaxAgeSec(def)
+        val ageInput = kit.input(if (role.fresh.maxAgeSec > 0) plain(role.fresh.maxAgeSec / 60.0) else "",
+            if (defaultAge > 0) "по умолчанию ${defaultAge / 60} мин" else "по умолчанию без предела").apply {
+            tag = "ec_role_max_age"; inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
         fun redraw() {
             sourcesBox.removeAllViews()
             role.sources.forEachIndexed { index, source ->
@@ -420,10 +431,26 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
         if (def.manual) { content.addView(kit.label("Значение вручную (если датчика нет)", 14f)); content.addView(manualInput) }
         content.addView(kit.label("Своя подпись", 14f))
         content.addView(labelInput)
+        if (def.kind != EnergyRoles.Kind.TEXT) {
+            content.addView(kit.label("Подтверждение свежести", 14f))
+            content.addView(kit.label("Если число долго не меняется, панель не может знать, живой ли датчик. Значение старше допустимого " +
+                "показывается серым с пометкой «не подтверждено» и не идёт в историю, обучение и оповещения. Heartbeat — сущность, " +
+                "которая обновляется, пока устройство на связи (например, «последнее обновление» инвертора).", 13f))
+            content.addView(heartbeatLabel)
+            val heartbeatButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            heartbeatButtons.addView(kit.button("Выбрать heartbeat", "ec_role_heartbeat_pick") { kit.pickEntity(heartbeat) { picked -> heartbeat = picked; showHeartbeat() } })
+            heartbeatButtons.addView(kit.button("Убрать", "ec_role_heartbeat_clear") { heartbeat = ""; showHeartbeat() })
+            content.addView(heartbeatButtons)
+            content.addView(stampInput)
+            content.addView(kit.label("Допустимый возраст, мин", 14f))
+            content.addView(ageInput)
+        }
         val dialog = AlertDialog.Builder(this).setTitle(def.label).setView(ScrollView(this).apply { addView(content) })
             .setPositiveButton("Готово") { _, _ ->
                 val manual = if (def.manual) BatteryFormat.number(manualInput.text.toString()) else null
-                val next = role.copy(label = labelInput.text.toString().trim(), manual = manual, sources = role.sources.filter { it.entityId.isNotBlank() })
+                val ageSec = BatteryFormat.number(ageInput.text.toString())?.takeIf { it.isFinite() && it > 0 }?.let { (it * 60).toInt().coerceIn(60, 7 * 86_400) } ?: 0
+                val fresh = EnergyConfig.Freshness(heartbeat.trim(), stampInput.text.toString().trim(), ageSec)
+                val next = role.copy(label = labelInput.text.toString().trim(), manual = manual, sources = role.sources.filter { it.entityId.isNotBlank() }, fresh = fresh)
                 draft.update { it.withRole(next) }
                 rebuildRoles(); render()
             }
@@ -520,8 +547,23 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
             Toast.makeText(this, "Плитка изменена другим экраном. Закройте редактор и откройте её заново.", Toast.LENGTH_LONG).show()
             return false
         }
-        tileManager.updateTile(draft.applyTo(latest))
-        Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show()
+        // Одна энергосистема — одни настройки (EC-AUD-033): у других плиток этой системы меняется всё, кроме вида и демонстрации.
+        val saved = draft.applyTo(latest)
+        val system = EnergyConfig.from(saved.config)
+        var synced = 0
+        val tiles = tileManager.loadTiles().map { tile ->
+            if (tile.id == saved.id) return@map saved
+            if (tile.type != EnergyConfig.TYPE || system.demo.enabled) return@map tile
+            val other = EnergyConfig.from(tile.config)
+            if (other.systemId != system.systemId || other.demo.enabled || other.readOnly || other.systemPart() == system.systemPart()) return@map tile
+            synced++
+            tile.copy(config = other.withSystemOf(system).writeTo(tile.config))
+        }
+        if (!tileManager.saveTiles(tiles)) {
+            Toast.makeText(this, "Не удалось сохранить", Toast.LENGTH_LONG).show()
+            return false
+        }
+        Toast.makeText(this, if (synced > 0) "Сохранено; настройки энергосистемы обновлены ещё в $synced плитк${if (synced == 1) "е" else "ах"}" else "Сохранено", Toast.LENGTH_SHORT).show()
         setResult(Activity.RESULT_OK)
         finish()
         return true

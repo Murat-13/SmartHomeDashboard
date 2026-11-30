@@ -101,10 +101,21 @@ internal class EnergyAlertEngine {
             "Внимание. Батарея перегрелась.", EnergyText.celsius(batT), recoverTitle = "АКБ остыла")
         level(EnergyEvent.CELL_IMBALANCE, beyond(EnergyEvent.CELL_IMBALANCE, cellDeltaMv, above = true, margin = 15.0), "Разбаланс ячеек АКБ",
             "Ячейки батареи разошлись по напряжению.", cellDeltaMv?.let { "${EnergyText.number(it, 0)} мВ" }.orEmpty(), recoverTitle = "Ячейки выровнялись")
-        level(EnergyEvent.FAULT, if (state.link != EnergyState.Link.OK) null else state.inverter.fault != null, "Авария",
+        // Датчик аварии пропал — авария не «снята», а неизвестна (EC-AUD-030).
+        val fault: Boolean? = when {
+            state.link != EnergyState.Link.OK -> null
+            state.inverter.fault != null -> true
+            state.inverter.faultUnknown -> null
+            else -> false
+        }
+        level(EnergyEvent.FAULT, fault, "Авария",
             "Внимание. Авария. ${speak(state.inverter.fault.orEmpty())}", state.inverter.fault.orEmpty(), recoverTitle = "Авария снята")
-        level(EnergyEvent.DATA_LOST, state.link == EnergyState.Link.OFFLINE, "Нет связи с Home Assistant",
-            "Нет связи с домом. Данные энергосистемы не обновляются.", "", recoverTitle = "Связь с Home Assistant восстановлена")
+        // Нет связи с HA или пропали данные критичной роли при живой связи (EC-AUD-030).
+        val offline = state.link == EnergyState.Link.OFFLINE
+        level(EnergyEvent.DATA_LOST, if (state.link == EnergyState.Link.SYNCING) null else offline || state.dataGaps.isNotEmpty(),
+            if (offline) "Нет связи с Home Assistant" else "Нет данных: " + state.dataGaps.joinToString(", ").take(120),
+            if (offline) "Нет связи с домом. Данные энергосистемы не обновляются." else "Данные энергосистемы не обновляются.",
+            state.dataGaps.joinToString(", ").take(200), recoverTitle = "Данные энергосистемы снова поступают")
         level(EnergyEvent.RESERVE_SHORT, reserveShort, "Резерва может не хватить до утра", "Заряда батареи может не хватить до утра.", "")
         val trouble = state.backups + state.conflicts.map { "$it (расхождение)" }
         level(EnergyEvent.SOURCE_SWITCH, if (state.link != EnergyState.Link.OK) null else trouble.isNotEmpty(), "Датчик заменён резервным или расходится",

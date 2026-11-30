@@ -46,9 +46,20 @@ internal data class EnergyConfig(
         val manual: Double? = null,
         val label: String = "",
         val decimals: Int? = null,
-        val hidden: Boolean = false
+        val hidden: Boolean = false,
+        /** Как подтверждается свежесть значения (docs/energy-center.md, «Свежесть показаний»). */
+        val fresh: Freshness = Freshness()
     ) {
         val configured get() = sources.any { it.entityId.isNotBlank() } || manual != null
+    }
+
+    /**
+     * Подтверждение свежести роли: [heartbeat] — сущность HA, которая обновляется, пока устройство на связи (её время,
+     * а если состояние — метка времени, то она; «выкл»/«offline» — устройство не на связи); [attribute] — атрибут
+     * источника с меткой времени измерения устройства. [maxAgeSec] 0 — допустимый возраст по умолчанию для роли.
+     */
+    data class Freshness(val heartbeat: String = "", val attribute: String = "", val maxAgeSec: Int = 0) {
+        val custom get() = heartbeat.isNotBlank() || attribute.isNotBlank() || maxAgeSec > 0
     }
 
     data class Battery(
@@ -137,6 +148,23 @@ internal data class EnergyConfig(
     data class Demo(val enabled: Boolean = false, val scenario: String = "V01")
 
     fun role(id: String): Role = roles[id] ?: Role(id)
+
+    /** Настройки системы без того, что у каждой плитки своё (вид, демонстрация, сырой JSON): у плиток одной системы — одинаковые. */
+    fun systemPart(): EnergyConfig = copy(display = Display(), demo = Demo(), readOnly = false, raw = "{}")
+
+    /** Настройки системы из [source], а вид, демонстрация и незнакомые поля — свои. */
+    fun withSystemOf(source: EnergyConfig): EnergyConfig = source.copy(display = display, demo = demo, readOnly = readOnly, raw = raw)
+
+    /** Эпоха привязки датчиков: топология и источники ролей. Другая эпоха — другие физические точки (EC-AUD-017). */
+    fun mappingEpoch(): String = buildString {
+        append(mpptCount).append('|').append(gridPhases).append('|')
+        batteries.forEach { append(it.id).append(':').append(it.cells.size).append(',') }
+        roles.toSortedMap().forEach { (id, role) ->
+            role.sources.filter { it.entityId.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { sources ->
+                append(id).append('=').append(sources.joinToString("+") { "${it.entityId.trim()}/${it.attribute}/${it.unit}/${it.invert}" }).append(';')
+            }
+        }
+    }.let { Integer.toHexString(it.hashCode()) + "-" + it.length }
     fun withRole(role: Role): EnergyConfig = copy(roles = roles + (role.id to role))
     val capacityKwh: Double get() = batteries.sumOf { it.capacityKwh.coerceAtLeast(0.0) }
 
@@ -145,62 +173,90 @@ internal data class EnergyConfig(
 
     /** Сущности HA, от которых зависит плитка: все источники ролей, ячейки, управление и правила. */
     val entityIds: Set<String> get() = LinkedHashSet<String>().also { ids ->
-        roles.values.forEach { role -> role.sources.forEach { if (it.entityId.isNotBlank()) ids += it.entityId.trim() } }
+        roles.values.forEach { role ->
+            role.sources.forEach { if (it.entityId.isNotBlank()) ids += it.entityId.trim() }
+            if (role.fresh.heartbeat.isNotBlank()) ids += role.fresh.heartbeat.trim()
+        }
         batteries.forEach { battery -> battery.cells.forEach { if (it.isNotBlank()) ids += it.trim() } }
         controls.forEach { control -> listOf(control.entityId, control.readbackEntity).forEach { if (it.isNotBlank()) ids += it.trim() } }
         rules.forEach { rule -> if (rule.haAutomation.isNotBlank()) ids += rule.haAutomation.trim() }
     }
 
+    /**
+     * JSON блока. Неизвестные поля прежнего JSON ([raw]) сохраняются и во вложенных объектах (EC-AUD-036): известные ключи
+     * пишутся поверх старого объекта, элементы массивов сопоставляются по id (роли, АКБ, управление, правила) или по
+     * сущности (источники роли).
+     */
     fun toJson(): JSONObject {
         val json = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+        fun old(key: String): JSONObject = json.optJSONObject(key)?.let { JSONObject(it.toString()) } ?: JSONObject()
+        fun oldById(array: JSONArray?, key: String = "id"): Map<String, JSONObject> = buildMap {
+            if (array != null) for (i in 0 until array.length()) array.optJSONObject(i)?.let { o -> o.optString(key).takeIf { it.isNotBlank() }?.let { put(it, o) } }
+        }
         json.put("version", VERSION)
         json.put("system_id", systemId)
-        json.put("inverter", JSONObject().put("name", inverterName).put("model", inverterModel).put("rated_w", ratedPowerW))
-        json.put("topology", JSONObject().put("mppt", mpptCount).put("grid_phases", gridPhases)
+        json.put("inverter", old("inverter").put("name", inverterName).put("model", inverterModel).put("rated_w", ratedPowerW))
+        val oldTopology = old("topology")
+        val oldBatteries = oldById(oldTopology.optJSONArray("batteries"))
+        json.put("topology", oldTopology.put("mppt", mpptCount).put("grid_phases", gridPhases)
             .put("batteries", JSONArray().also { array ->
                 batteries.forEach { b ->
-                    array.put(JSONObject().put("id", b.id).put("name", b.name).put("chemistry", b.chemistry)
+                    array.put((oldBatteries[b.id]?.let { JSONObject(it.toString()) } ?: JSONObject()).put("id", b.id).put("name", b.name).put("chemistry", b.chemistry)
                         .put("capacity_kwh", b.capacityKwh).put("cells", JSONArray(b.cells)))
                 }
             }))
-        json.put("battery", JSONObject().put("reserve_pct", battery.reservePct).put("target_pct", battery.targetPct)
+        json.put("battery", old("battery").put("reserve_pct", battery.reservePct).put("target_pct", battery.targetPct)
             .put("eta_charge", battery.etaCharge).put("eta_discharge", battery.etaDischarge)
             .put("estimation", battery.estimation.key).put("idle_w", battery.idleW))
-        json.put("grid", JSONObject().put("nominal_v", grid.nominalV).put("absent_below_v", grid.absentBelowV)
+        json.put("grid", old("grid").put("nominal_v", grid.nominalV).put("absent_below_v", grid.absentBelowV)
             .put("low_warn_v", grid.lowWarnV).put("low_crit_v", grid.lowCritV).put("high_warn_v", grid.highWarnV)
             .put("high_crit_v", grid.highCritV).put("hysteresis_v", grid.hysteresisV).put("nominal_hz", grid.nominalHz)
             .put("warn_hz", grid.warnHz).put("crit_hz", grid.critHz).put("return_confirm_s", grid.returnConfirmSec)
             .put("primary_recover_s", grid.primaryRecoverSec))
+        val oldRoles = old("roles")
         json.put("roles", JSONObject().also { obj ->
-            roles.values.filter { it.configured || it.label.isNotBlank() || it.hidden || it.decimals != null }.forEach { role ->
-                obj.put(role.id, JSONObject().apply {
+            roles.values.filter { it.configured || it.label.isNotBlank() || it.hidden || it.decimals != null || it.fresh.custom }.forEach { role ->
+                val previous = oldRoles.optJSONObject(role.id)?.let { JSONObject(it.toString()) } ?: JSONObject()
+                val oldSources = oldById(previous.optJSONArray("sources"), "entity_id")
+                obj.put(role.id, previous.apply {
                     put("sources", JSONArray().also { array ->
                         role.sources.filter { it.entityId.isNotBlank() }.forEach { s ->
-                            array.put(JSONObject().put("entity_id", s.entityId.trim()).put("attribute", s.attribute)
-                                .put("unit", s.unit).put("invert", s.invert))
+                            array.put((oldSources[s.entityId.trim()]?.let { JSONObject(it.toString()) } ?: JSONObject())
+                                .put("entity_id", s.entityId.trim()).put("attribute", s.attribute).put("unit", s.unit).put("invert", s.invert))
                         }
                     })
-                    role.manual?.let { put("manual", it) }
+                    if (role.manual != null) put("manual", role.manual) else remove("manual")
                     put("label", role.label)
-                    role.decimals?.let { put("decimals", it) }
+                    if (role.decimals != null) put("decimals", role.decimals) else remove("decimals")
                     put("hidden", role.hidden)
+                    if (role.fresh.custom) put("fresh", (optJSONObject("fresh") ?: JSONObject()).put("heartbeat", role.fresh.heartbeat.trim())
+                        .put("attribute", role.fresh.attribute.trim()).put("max_age_s", role.fresh.maxAgeSec)) else remove("fresh")
                 })
             }
         })
-        json.put("display", JSONObject().put("fps", display.fps.key).put("weather", display.weather).put("hint", display.hint)
+        json.put("display", old("display").put("fps", display.fps.key).put("weather", display.weather).put("hint", display.hint)
             .put("battery_label", display.batteryLabel))
-        json.put("alerts", alerts.toJson())
-        json.put("controls", JSONArray().also { array -> controls.forEach { array.put(it.toJson()) } })
-        json.put("rules", JSONArray().also { array -> rules.forEach { array.put(it.toJson()) } })
-        json.put("smart", JSONObject().put("mode", smart.mode.key).put("local_executor", smart.localExecutor)
+        json.put("alerts", alerts.toJson().let { known -> old("alerts").also { o -> known.keys().forEach { k -> o.put(k, known.get(k)) } } })
+        val oldControls = oldById(json.optJSONArray("controls"))
+        json.put("controls", JSONArray().also { array -> controls.forEach { c -> array.put(merge(oldControls[c.id], c.toJson())) } })
+        val oldRules = oldById(json.optJSONArray("rules"))
+        json.put("rules", JSONArray().also { array -> rules.forEach { r -> array.put(merge(oldRules[r.id], r.toJson())) } })
+        json.put("smart", old("smart").put("mode", smart.mode.key).put("local_executor", smart.localExecutor)
             .put("armed_instance", smart.armedInstance).put("armed_device", smart.armedDevice).put("morning_hour", smart.morningHour)
             .put("tariff_day", smart.tariffDay).put("tariff_night", smart.tariffNight)
             .put("night_from", smart.nightFromHour).put("night_to", smart.nightToHour))
-        json.put("history", JSONObject().put("raw_days", history.rawDays).put("minute_days", history.minuteDays)
+        json.put("history", old("history").put("raw_days", history.rawDays).put("minute_days", history.minuteDays)
             .put("hour_days", history.hourDays).put("day_years", history.dayYears).put("event_days", history.eventDays)
             .put("limit_mb", history.limitMb))
-        json.put("demo", JSONObject().put("enabled", demo.enabled).put("scenario", demo.scenario))
+        json.put("demo", old("demo").put("enabled", demo.enabled).put("scenario", demo.scenario))
         return json
+    }
+
+    /** Известные ключи [known] поверх прежнего объекта [previous]: незнакомые поля прежнего остаются. */
+    private fun merge(previous: JSONObject?, known: JSONObject): JSONObject {
+        val result = previous?.let { JSONObject(it.toString()) } ?: JSONObject()
+        known.keys().forEach { k -> result.put(k, known.get(k)) }
+        return result
     }
 
     /** Блок [KEY] записывается в config плитки; остальные ключи остаются как были. Блок новой версии не трогается. */
@@ -291,8 +347,11 @@ internal data class EnergyConfig(
                         }
                     }.orEmpty()
                     val manual = if (r.has("manual") && !r.isNull("manual")) r.optDouble("manual").takeIf { it.isFinite() } else null
+                    val fresh = r.optJSONObject("fresh")?.let { f ->
+                        Freshness(f.optString("heartbeat").trim(), f.optString("attribute").trim(), f.optInt("max_age_s", 0).coerceIn(0, 7 * 86_400))
+                    } ?: Freshness()
                     roles[id] = Role(id, sources, manual, r.optString("label"),
-                        if (r.has("decimals") && !r.isNull("decimals")) r.optInt("decimals").coerceIn(0, 4) else null, r.optBoolean("hidden", false))
+                        if (r.has("decimals") && !r.isNull("decimals")) r.optInt("decimals").coerceIn(0, 4) else null, r.optBoolean("hidden", false), fresh)
                 }
             }
             val reserve = num(batteryJson, "reserve_pct", 30.0, 0.0, 100.0)
@@ -427,6 +486,18 @@ internal object EnergyRoles {
     const val WEATHER = "weather"
     const val SUN = "sun"
     const val PV_FORECAST = "pv_forecast"
+
+    /**
+     * Допустимый возраст значения без heartbeat, с: столько число может не обновляться в HA, прежде чем станет
+     * «не подтверждено». Мощности, напряжения, токи и частота — 30 мин (они дрожат и обновляются часто), заряд АКБ — 3 ч;
+     * счётчики, температуры, датчики «да/нет» и тексты — без предела (меняются редко по природе). 0 — без предела.
+     */
+    fun defaultMaxAgeSec(def: Def): Int = when {
+        def.kind == Kind.PERCENT && def.id.endsWith("_soc") -> 3 * 3_600
+        def.kind == Kind.POWER || def.kind == Kind.APPARENT || def.kind == Kind.VOLTAGE || def.kind == Kind.CURRENT ||
+            def.kind == Kind.FREQUENCY -> 30 * 60
+        else -> 0
+    }
 
     fun pv(index: Int, what: String) = "pv${index}_$what"
     /** Роль отдельного блока АКБ (со второго; первый и общая шина — без номера). */

@@ -36,6 +36,8 @@ class MainViewModel : ViewModel() {
     /** Расчёты плиток «Энергоцентр» (docs/energy-center.md): память энергосистем переживает пересоздание UI. */
     internal val energy = EnergyHub().also { hub ->
         hub.inputs = { EnergyInputs.from(_uiState.value.haSession, devices) }
+        // Плитка «Энергоцентр» появилась, а сервер этой сессии ещё не спрашивали: опознать.
+        hub.needInstance = { if (_uiState.value.connectionStatus == ConnectionStatus.Connected && !identifying) identifyServer(generation) }
         hub.reader = { type, params, result -> webSocket?.read(type, params, result = result) ?: result(null) }
         hub.notify = { service, title, message -> callService("notify", service, "", EnergyCommands.notifyData(title, message)) }
         hub.commands = EnergyCommands(
@@ -81,6 +83,22 @@ class MainViewModel : ViewModel() {
     private val identifyHandler = Handler(Looper.getMainLooper())
     private var identifyRetry: Runnable? = null
     private var identifyAttempt = 0
+    /**
+     * Эпоха личности сервера: растёт при каждом подключении, переходе на другой адрес и разрыве. Ответ get_config
+     * прежней эпохи не применяется — иначе ключ старого сервера достался бы данным нового (аудит EC-AUD-004).
+     */
+    private var identityEpoch = 0
+    /** Запрос get_config этой эпохи уже идёт или ждёт повтора. */
+    private var identifying = false
+
+    /** Новая сессия или адрес: сервер ещё не опознан — «Энергоцентр» не пишет историю и не привязывает команды. */
+    private fun quarantineServer() {
+        identityEpoch++
+        identifying = false
+        devices.clock.reset()
+        energy.setInstance(null)
+        _uiState.update { it.copy(haSession = it.haSession.copy(serverKey = null)) }
+    }
 
     /**
      * Сервер HA определяется по get_config (только чтение), чтобы истории разных домов не смешивались.
@@ -90,30 +108,39 @@ class MainViewModel : ViewModel() {
     private fun identifyServer(currentGeneration: Int) {
         cancelIdentify()
         identifyAttempt = 0
-        requestIdentity(currentGeneration)
+        // Сервер нужен истории мощности и «Энергоцентру»; без них get_config не спрашивается.
+        if (powerHistory == null && !energy.needsInstance) return
+        identifying = true
+        requestIdentity(currentGeneration, identityEpoch)
     }
 
-    private fun requestIdentity(currentGeneration: Int) {
-        val history = powerHistory ?: return
+    private fun requestIdentity(currentGeneration: Int, epoch: Int) {
         val client = webSocket ?: return
         client.read("get_config") { config ->
-            if (generation != currentGeneration || _uiState.value.connectionStatus != ConnectionStatus.Connected) return@read
+            if (generation != currentGeneration || epoch != identityEpoch || _uiState.value.connectionStatus != ConnectionStatus.Connected) return@read
+            identifying = false
             if (config == null) {
                 val delay = IDENTIFY_RETRY_MS[identifyAttempt.coerceAtMost(IDENTIFY_RETRY_MS.lastIndex)]
                 identifyAttempt++
+                identifying = true
                 identifyRetry = Runnable {
                     identifyRetry = null
-                    requestIdentity(currentGeneration)
+                    requestIdentity(currentGeneration, epoch)
                 }.also { identifyHandler.postDelayed(it, delay) }
                 return@read
             }
-            PowerHistoryRecorder.instanceKey(config)?.let { key -> history.setInstance(key); energy.setInstance(key) }
+            PowerHistoryRecorder.instanceKey(config)?.let { key ->
+                powerHistory?.setInstance(key)
+                energy.setInstance(key)
+                _uiState.update { it.copy(haSession = it.haSession.copy(serverKey = key)) }
+            }
         }
     }
 
     private fun cancelIdentify() {
         identifyRetry?.let { identifyHandler.removeCallbacks(it) }
         identifyRetry = null
+        identifying = false
     }
 
     internal var tokenRevision = -1L
@@ -188,6 +215,7 @@ class MainViewModel : ViewModel() {
         commands.reset()
         commands.disconnected()
         powerHistory?.onDisconnected()
+        quarantineServer()
         val currentGeneration = ++generation
         webSocket?.disconnect()
         configuration = nextConfiguration
@@ -208,6 +236,9 @@ class MainViewModel : ViewModel() {
                 }
             },
             knownEntities = { if (generation == currentGeneration) devices.singleStates.filterValues { it != "unavailable" }.keys else emptySet() },
+            onStateTimes = { entityId, times, fired ->
+                if (generation == currentGeneration) devices.timesChanged(entityId, times, fired)
+            },
             onStatesSnapshot = { states ->
                 if (generation == currentGeneration) {
                     snapshotDepth++
@@ -230,6 +261,7 @@ class MainViewModel : ViewModel() {
             },
             onConnected = {
                 if (generation == currentGeneration) {
+                    quarantineServer()
                     _uiState.update {
                         it.copy(connectionStatus = ConnectionStatus.Connected, haSession = HaSession(connected = true))
                     }
@@ -243,6 +275,7 @@ class MainViewModel : ViewModel() {
                     commands.disconnected()
                     powerHistory?.onDisconnected()
                     energy.onDisconnected()
+                    quarantineServer()
                     _uiState.update { it.copy(connectionStatus = ConnectionStatus.Disconnected, haSession = HaSession()) }
                 }
             },
@@ -258,6 +291,8 @@ class MainViewModel : ViewModel() {
             onEndpointSwitched = {
                 if (generation == currentGeneration) {
                     powerHistory?.onEndpointSwitched()
+                    // Адреса могут вести к разным HA: до ответа get_config «Энергоцентр» сервер не знает.
+                    quarantineServer()
                     identifyServer(currentGeneration)
                     connectedCallback?.invoke()
                 }
@@ -300,6 +335,7 @@ class MainViewModel : ViewModel() {
 
     fun disconnectWebSocket() {
         cancelIdentify()
+        quarantineServer()
         commands.reset()
         commands.disconnected()
         // Запись истории одна на приложение: новая панель уже могла её взять (BUG-01).

@@ -332,6 +332,9 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
     /** Время идёт без нового показания (раз в несколько секунд): закрывает минуты и копит энергию. */
     fun tick(ts: Long) = SERIES.forEach { series -> tracks[series.key]?.let { advance(series, it, ts) } }
 
+    /** Всё с начала (другой сервер или другие датчики): недописанное уже сброшено в базу вызывающим. */
+    fun reset() { tracks.clear(); samples.clear(); minutes.clear(); energy.clear(); today.clear(); todayDay = Long.MIN_VALUE }
+
     /** Связь потеряна: значения больше не действуют, пока не придут новые. */
     fun breakAll(ts: Long) {
         tick(ts)
