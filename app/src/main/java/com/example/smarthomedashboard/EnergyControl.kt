@@ -111,6 +111,9 @@ internal class EnergyCommands(
     private val last = HashMap<String, Status>()
     private var nextOp = 1L
 
+    /** Статусы функций, которых больше нет (удалены плитка, система или функция), не копятся (EC-AUD-034). */
+    fun retain(keys: Set<String>) { last.keys.retainAll(keys + pending.keys) }
+
     /** Результат команды: для журнала и перерисовки. Вызывается при каждом изменении состояния команды. */
     var onChange: ((systemId: String, control: EnergyControlConfig, status: Status) -> Unit)? = null
 

@@ -431,6 +431,7 @@ internal class DashboardPanelController(
         viewModel.retainInverterTrackers(tileManager.getAllTiles().filter { it.type == InverterModernConfig.TYPE }.mapTo(HashSet()) { it.id })
         // «Энергоцентр»: запись истории, оповещения и автоматика идут по настройкам плиток, на какой бы странице они ни были.
         viewModel.energy.attach(activity.applicationContext)
+        tileManager.getAllTiles().filter { it.type == EnergyConfig.TYPE }.map { it.id }.toSet().let { ids -> viewModel.energyTabs.keys.retainAll(ids) }   // вкладки удалённых плиток не копятся (EC-AUD-034)
         viewModel.energy.setConfigs(tileManager.getAllTiles().filter { it.type == EnergyConfig.TYPE }.map { energyConfigs.of(it) })
         viewModel.energy.onChanged = ::energyChanged
 
@@ -1325,12 +1326,17 @@ internal class DashboardPanelController(
         if (modernExpansion.isOpen && modernExpansion.tileId == tile.id) (modernExpansion.card as? EnergyExpandedCard)?.let { expanded ->
             // В демонстрации раскрытая карточка показывает тот же выдуманный сценарий, что и плитка; данные дома не читаются.
             val state = if (config.demo.enabled) card?.flow?.boundState ?: return@let else viewModel.energy.state(config, inputs)
-            expanded.bind(tile.title, config, state, viewModel.energy)
+            // Демонстрация — без живого хаба: ни ёмкости, ни советов, ни фактов дома во вкладках (EC-AUD-040).
+            expanded.bind(tile.title, config, state, if (config.demo.enabled) null else viewModel.energy)
         }
     }
 
     /** У энергосистемы что-то изменилось помимо показаний (команда, прогноз, событие): обновить открытую карточку. */
     private fun energyChanged(systemId: String) {
+        // Плитки этой системы на экране — тоже: статус сети мог смениться без нового события HA (выдержка возврата).
+        tileManager.getAllTiles().filter { it.type == EnergyConfig.TYPE && energyConfigs.of(it).systemId == systemId }.forEach { tile ->
+            (viewForTile(tile.id) as? FrameLayout)?.let { view -> renderEnergy(tile, view) }
+        }
         val id = modernExpansion.tileId ?: return
         if (!modernExpansion.isOpen) return
         val tile = tileManager.getAllTiles().find { it.id == id && it.type == EnergyConfig.TYPE } ?: return

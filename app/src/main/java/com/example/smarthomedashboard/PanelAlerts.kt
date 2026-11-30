@@ -329,10 +329,11 @@ internal object PanelAlerts {
     fun energy(phrase: String?, shared: AlertEvent?, tone: Boolean, night: Boolean) {
         if (app == null || !enabled || SafeStart.active) return
         val s = settings()
-        if (shared != null && !monitor.cooldown(shared, android.os.SystemClock.uptimeMillis())) return
         val minute = java.util.Calendar.getInstance().let { it.get(java.util.Calendar.HOUR_OF_DAY) * 60 + it.get(java.util.Calendar.MINUTE) }
         val volume = if (night) s.volumePercent.coerceIn(0, 100) / 100f else s.volumeAt(minute)
         if (volume <= 0f || (phrase == null && !tone)) return
+        // Перерыв между повторами тратится только на то, что действительно прозвучит (EC-AUD-031).
+        if (shared != null && !monitor.cooldown(shared, android.os.SystemClock.uptimeMillis())) return
         sayEnergy(phrase, tone, volume)
     }
 

@@ -109,7 +109,11 @@ internal class EnergyHub {
     private val runDirty = Runnable { dirty.toList().also { dirty.clear() }.forEach { id -> systems[id]?.let(::process) } }
     private val heartbeat = object : Runnable {
         override fun run() {
-            if (systems.isEmpty()) return
+            if (systems.isEmpty()) {
+                // Систем не осталось, а команда ещё ждёт: тайм-аут всё равно наступит (EC-AUD-034).
+                if (commands?.anyPending == true) { commands?.tick(); main.postDelayed(this, HEARTBEAT_MS) }
+                return
+            }
             systems.values.forEach(::process)
             main.postDelayed(this, HEARTBEAT_MS)
         }
@@ -188,7 +192,8 @@ internal class EnergyHub {
             list.forEach { c -> c.entityIds.forEach { entity -> entityIndex.getOrPut(entity) { HashSet() }.add(id) } }
         }
         main.removeCallbacks(heartbeat)
-        if (systems.isNotEmpty()) main.postDelayed(heartbeat, HEARTBEAT_MS)
+        if (systems.isNotEmpty() || commands?.anyPending == true) main.postDelayed(heartbeat, HEARTBEAT_MS)
+        commands?.retain(groups.flatMap { (id, list) -> list.flatMap { c -> c.controls.map { "$id|${it.id}" } } }.toSet())
         systems.values.forEach(::schedule)
         if (systems.isNotEmpty() && instance == null) needInstance?.invoke()
     }
@@ -256,7 +261,12 @@ internal class EnergyHub {
         val tele = EnergyTelemetry.read(config, source, system.memory.sources, now)
         val state = EnergyModel.compute(config, tele, system.memory, now, wall, source = source)
         system.telemetry = tele
+        val previous = system.state
         system.state = state
+        // Выдержка (возврат сети) идёт в памяти системы: пересчёт — ровно когда она кончится, а не со следующим тактом;
+        // плитки перерисовываются при смене статуса сети или связи (показ теперь на копии памяти — EC-AUD-033).
+        system.memory.gridTracker.nextCheckAt?.let { at -> main.postDelayed({ systems[system.id]?.let(::schedule) }, (at - now).coerceAtLeast(0L) + 20L) }
+        if (previous != null && (previous.grid.status != state.grid.status || previous.link != state.link)) onChanged?.invoke(system.id)
         system.cellDeltaMv = state.battery.cellDeltaMv
         system.estimator?.update(state.battery.soc.live, state.battery.power.live, wall)
         // Расходятся настройки плиток — истории и журнала нет: неизвестно, чьим датчикам верить.

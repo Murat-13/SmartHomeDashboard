@@ -29,6 +29,8 @@ internal class EnergyCenterCard(context: Context) : FrameLayout(context), Modern
     private val tick = object : Runnable {
         override fun run() {
             if (!attached) return
+            // Плитка скрыта (страница перелистнута, раскрыта поверх, затемнение) — пересчёт не нужен (EC-AUD-034).
+            if (!isShown) { schedule(); return }
             val current = config
             // В демонстрации панель тоже зовётся: раскрытая карточка показывает тот же шаг сценария.
             refresh?.invoke() ?: current?.takeIf { it.demo.enabled }?.let(::showDemo)

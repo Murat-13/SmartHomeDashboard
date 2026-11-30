@@ -233,6 +233,30 @@ class EnergyCenterAuditBTest {
         assertNull(plant.memory.gridTracker.nextCheckAt)
     }
 
+    @Test fun gridReturnIsConfirmedWhenHoldEndsWithoutNewEvent() {
+        PanelAlerts.enabled = false
+        val w = World(context)
+        w.hub.setInstance("A")
+        w.hub.setConfigs(listOf(live()))
+        var changed = 0
+        w.hub.onChanged = { changed++ }
+        day(w)
+        w.pass(20)
+        w.ha.set("s.grid_voltage", "0"); w.pass(10)
+        val plant = w.hub.find("main")!!
+        assertEquals(EnergyState.GridStatus.ABSENT, plant.state!!.grid.status)
+        // Сеть вернулась: одно событие, дальше — ни событий, ни такта хаба (он раз в 10 с).
+        w.mono += 1_000; w.ha.now += 1_000
+        w.ha.set("s.grid_voltage", "230"); w.hub.onEntity("s.grid_voltage")
+        shadowOf(Looper.getMainLooper()).idleFor(1_100, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals("выдержка возврата идёт", EnergyState.GridStatus.ABSENT, plant.state!!.grid.status)
+        val before = changed
+        w.mono += 5_500; w.ha.now += 5_500
+        shadowOf(Looper.getMainLooper()).idleFor(5_500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals("подтверждено по окончании выдержки", EnergyState.GridStatus.PRESENT, plant.state!!.grid.status)
+        assertTrue("плиткам сказано перерисоваться", changed > before)
+    }
+
     @Test fun removingLastTileFlushesPendingHistory() {
         PanelAlerts.enabled = false
         val w = World(context)

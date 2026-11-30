@@ -267,6 +267,15 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         bgShader = LinearGradient(0f, 0f, w, h, intArrayOf(BG_TOP, BG_MID, BG_BOTTOM), null, Shader.TileMode.CLAMP)
         fun set(r: RectF, l: Float, t: Float, rr: Float, b: Float) = r.set(w * l, h * t, w * rr, h * b)
         when {
+            // Узкая высокая мини-плитка: блоки строками на всю ширину — главные числа и статус целиком (EC-AUD-032).
+            detail == Detail.MINI && tall -> {
+                set(rStatus, 0.05f, 0.03f, 0.95f, 0.15f)
+                set(rPv, 0.05f, 0.17f, 0.95f, 0.33f)
+                set(rHouse, 0.05f, 0.35f, 0.95f, 0.51f)
+                set(rGrid, 0.05f, 0.53f, 0.95f, 0.69f)
+                set(rBat, 0.04f, 0.73f, 0.96f, 0.96f)
+                rInv.setEmpty()
+            }
             detail == Detail.MINI -> {
                 set(rStatus, 0.04f, 0.05f, 0.96f, 0.30f)
                 set(rPv, 0.04f, 0.34f, 0.34f, 0.62f)
@@ -457,8 +466,12 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         run {
             val r = rStatus
             val iconW = r.height() * 0.9f
-            put(Zone.STATUS, s.grid.status.title, r.centerX() + iconW * 0.35f, r.centerY() + r.height() * 0.19f, r.height() * 0.50f, statusColor,
-                Paint.Align.CENTER, true, r.width() - iconW * 1.5f)
+            // В мини-демонстрации справа — пометка «ДЕМО»: статус занимает место между значком и ней.
+            val demoW = if (detail == Detail.MINI && s.demo) textPaint.apply { typeface = bold; textSize = r.height() * 0.22f }.measureText("ДЕМО") + r.height() * 0.35f else 0f
+            val room = r.width() - iconW * 1.5f - demoW
+            put(Zone.STATUS, s.grid.status.title, if (demoW > 0f) r.left + iconW * 1.2f + room / 2f else r.centerX() + iconW * 0.35f,
+                r.centerY() + r.height() * 0.19f, r.height() * 0.50f, statusColor, Paint.Align.CENTER, true, room,
+                minScale = if (detail == Detail.MINI) MINI_MIN_SCALE else 0.62f)
             if (detail != Detail.MINI && hintOn) {
                 val line = when {
                     s.grid.status == EnergyState.GridStatus.FAULTY || s.grid.status == EnergyState.GridStatus.UNKNOWN -> s.grid.reason.ifBlank { s.hint }
@@ -631,9 +644,10 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     }
 
     private fun miniLabels(s: EnergyState) {
+        // Числа в мини-плитке уменьшаются, а не обрезаются многоточием (EC-AUD-032).
         fun cell(zone: Zone, r: RectF, caption: String, value: String, color: Int) {
             put(zone, caption, r.centerX(), r.top + r.height() * 0.34f, r.height() * 0.24f, SECONDARY, Paint.Align.CENTER, false, r.width() * 0.92f)
-            put(zone, value, r.centerX(), r.top + r.height() * 0.80f, r.height() * 0.36f, color, Paint.Align.CENTER, true, r.width() * 0.92f)
+            put(zone, value, r.centerX(), r.top + r.height() * 0.80f, r.height() * 0.36f, color, Paint.Align.CENTER, true, r.width() * 0.92f, MINI_MIN_SCALE)
         }
         cell(Zone.PV, rPv, "Солнце", power(s.pv.power), valueColor(s.pv.power, SUN))
         cell(Zone.HOUSE, rHouse, "Дом", power(s.house.power), valueColor(s.house.power, HOME))
@@ -642,10 +656,12 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         val r = rInner
         val soc = s.battery.soc.takeIf { it.shown }?.value
         put(Zone.BATTERY, if (soc == null) "—" else EnergyText.percent(soc), r.left + r.width() * 0.04f, r.centerY() + r.height() * 0.22f, r.height() * 0.62f,
-            if (soc == null) NEUTRAL else Color.WHITE, bold = true, maxWidth = r.width() * 0.40f)
+            if (soc == null) NEUTRAL else Color.WHITE, bold = true, maxWidth = r.width() * 0.40f, minScale = MINI_MIN_SCALE)
         put(Zone.BATTERY, power(s.battery.power, signed = true), r.right - r.width() * 0.04f, r.centerY() + r.height() * 0.17f, r.height() * 0.46f,
-            valueColor(s.battery.power, Color.WHITE), Paint.Align.RIGHT, true, r.width() * 0.48f)
-        if (s.demo) put(Zone.STATUS, "ДЕМО", width * 0.05f, rStatus.top + rStatus.height() * 0.42f, rStatus.height() * 0.26f, AMBER, bold = true)
+            valueColor(s.battery.power, Color.WHITE), Paint.Align.RIGHT, true, r.width() * 0.48f, MINI_MIN_SCALE)
+        // «ДЕМО» — в правом верхнем углу поля статуса: слева значок сети, по центру статус (раньше пометка наезжала на значок).
+        if (s.demo) put(Zone.STATUS, "ДЕМО", rStatus.right - rStatus.height() * 0.25f, rStatus.top + rStatus.height() * 0.30f, rStatus.height() * 0.22f,
+            AMBER, Paint.Align.RIGHT, bold = true)
     }
 
     private fun channelLine(pv: EnergyState.Pv): String {
@@ -1258,6 +1274,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     }
 
     companion object {
+        /** Мини-плитка: число уменьшается до этой доли, прежде чем обрезаться. */
+        const val MINI_MIN_SCALE = 0.3f
         const val MIN_TEXT_DP = 11f
         /** «Авто»: свой кадр, если окно не рисовалось столько мс (10 кадров/с); при разговоре и в облегчённом режиме — реже. */
         const val AUTO_OWN_MS = 100L

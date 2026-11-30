@@ -79,6 +79,18 @@ class EnergyCenterDeepTest {
             "grid_power" to "1100", "house_power" to "1600", "bat_power" to "unavailable", "bat_soc" to "unavailable", "inv_mode" to "Line"),
         "Снова ясный день" to emptyMap())
 
+    /** Что обязано быть на большой плитке после шага (не просто «что-то изменилось» — EC-AUD-038). */
+    private val expected = listOf(
+        listOf("СЕТЬ ЕСТЬ", "2,84 кВт", "1,62 кВт", "78%", "+1,10 кВт", "230 В"),
+        listOf("СЕТЬ ЕСТЬ", "1,80 кВт", "2,10 кВт", "52%", "+800 Вт"),
+        listOf("СЕТЬ ЕСТЬ", "250 Вт", "2,05 кВт", "52%"),
+        listOf("СЕТЬ ЕСТЬ", "1,00 кВт", "42%", "+1,00 кВт"),
+        listOf("СЕТИ НЕТ", "1,40 кВт", "40%", "−1,50 кВт"),
+        listOf("СЕТИ НЕТ", "14%", "−950 Вт"),
+        listOf("СЕТЬ ЕСТЬ", "15%", "+2,00 кВт"),
+        listOf("СЕТЬ ЕСТЬ", "600 Вт", "1,60 кВт"),
+        listOf("СЕТЬ ЕСТЬ", "2,84 кВт", "78%"))
+
     private fun send(values: Map<String, String>, push: Boolean) = values.forEach { (role, value) ->
         val attributes = JSONObject().apply { unit(role)?.let { put("unit_of_measurement", it) } }
         if (push) ha.push(entity(role), value, attributes) else ha.set(entity(role), value, attributes)
@@ -111,6 +123,8 @@ class EnergyCenterDeepTest {
             val now = labels(big)
             log("Энергоцентр, шаг ${index + 1} «$title»: $now")
             assertTrue("На плитке нет подписей: $title", now.isNotBlank())
+            expected[index].forEach { text -> assertTrue("Шаг «$title»: нет «$text» в $now", now.split(" | ").contains(text)) }
+            assertTrue("Шаг «$title»: многоточие в $now", now.split(" | ").none { it.endsWith("…") })
             if (index in 1 until steps.lastIndex) assertNotEquals("Плитка не изменилась на шаге «$title»", previous, now)
             previous = now
         }

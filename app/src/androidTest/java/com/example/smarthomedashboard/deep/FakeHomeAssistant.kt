@@ -40,17 +40,22 @@ internal class FakeHomeAssistant(val token: String = "FAKE-DEEP-TEST-TOKEN") : A
         server.start()
     }
 
+    /** Как настоящий HA: метки времени — момент записи состояния (по ним «Энергоцентр» судит о свежести). */
     fun set(entityId: String, state: String, attributes: JSONObject = JSONObject()) {
+        val now = iso(System.currentTimeMillis())
         states[entityId] = JSONObject().put("entity_id", entityId).put("state", state).put("attributes", attributes)
-            .put("last_changed", "2026-11-07T10:00:00+00:00").put("last_updated", "2026-11-07T10:00:00+00:00")
+            .put("last_changed", now).put("last_updated", now).put("last_reported", now)
     }
+
+    private fun iso(ms: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", java.util.Locale.US)
+        .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(ms))
 
     /** Событие state_changed всем подписанным клиентам. */
     fun push(entityId: String, state: String, attributes: JSONObject = JSONObject()) {
         set(entityId, state, attributes)
         sockets.forEach { (socket, subscription) ->
             socket.send(JSONObject().put("id", subscription).put("type", "event").put("event", JSONObject()
-                .put("event_type", "state_changed").put("data", JSONObject().put("entity_id", entityId)
+                .put("event_type", "state_changed").put("time_fired", iso(System.currentTimeMillis())).put("data", JSONObject().put("entity_id", entityId)
                     .put("new_state", states[entityId]))).toString())
         }
     }

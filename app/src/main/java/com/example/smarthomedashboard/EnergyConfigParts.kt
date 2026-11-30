@@ -49,7 +49,7 @@ internal data class EnergyAlertConfig(
 ) {
     fun rule(event: EnergyEvent): EnergyAlertRule = rules[event]
         ?: EnergyAlertRule(enabled = event.defaultOn, threshold = event.threshold, night = event.critical,
-            delaySec = if (event == EnergyEvent.GRID_LOST || event == EnergyEvent.FAULT || event == EnergyEvent.HOUSE_DARK) 0 else 30)
+            delaySec = if (event == EnergyEvent.GRID_LOST || event == EnergyEvent.GRID_BACK || event == EnergyEvent.FAULT || event == EnergyEvent.HOUSE_DARK) 0 else 30)
 
     fun with(event: EnergyEvent, rule: EnergyAlertRule) = copy(rules = rules + (event to rule))
 

@@ -23,6 +23,7 @@ internal class EnergyAlertEngine {
 
     private val tracks = HashMap<EnergyEvent, Track>()
     private var primed = false
+    private var gridBackSince: Long? = null
 
     /** [now] — монотонные мс; [quiet] — сейчас тихие часы. */
     fun evaluate(state: EnergyState, config: EnergyConfig, cellDeltaMv: Double?, reserveShort: Boolean?, now: Long, quiet: Boolean): List<Fired> {
@@ -53,7 +54,8 @@ internal class EnergyAlertEngine {
             if (!track.announced && now - track.since >= rule.delaySec * 1_000L) {
                 track.announced = true
                 track.repeatedAt = now
-                out += Fired(event, title, phrase, detail, journal = false, sound = rule.sound && loud, voice = rule.voice && loud, push = rule.push)
+                // Телефон в тихие часы — как звук: только если правило разрешено ночью (EC-AUD-031).
+                out += Fired(event, title, phrase, detail, journal = false, sound = rule.sound && loud, voice = rule.voice && loud, push = rule.push && loud)
             } else if (track.announced && rule.repeatMin > 0 && now - track.repeatedAt >= rule.repeatMin * 60_000L) {
                 track.repeatedAt = now
                 out += Fired(event, title, phrase, detail, journal = false, sound = rule.sound && loud, voice = rule.voice && loud, push = false)
@@ -76,12 +78,18 @@ internal class EnergyAlertEngine {
         val wasLost = tracks[EnergyEvent.GRID_LOST]?.active == true
         level(EnergyEvent.GRID_LOST, gridLost, "Внешняя сеть пропала", "Внимание. Внешняя сеть пропала." +
             (if (state.flows.battery.active && state.flows.battery.inward) " Дом работает от батареи." else ""), state.hint, recoverTitle = "Внешняя сеть вернулась")
-        // «Сеть вернулась» звучит только если до этого мы сами видели, что её нет.
-        if (primed && wasLost && gridLost == false) {
+        // «Сеть вернулась» звучит только если до этого мы сами видели, что её нет, — после своей задержки и по тихим часам,
+        // как остальные события (EC-AUD-031). Пропала снова до конца задержки — «вернулась» не объявляется.
+        if (primed && wasLost && gridLost == false) gridBackSince = now
+        if (gridLost == true) gridBackSince = null
+        gridBackSince?.let { since ->
             val rule = alerts.rule(EnergyEvent.GRID_BACK)
-            val loud = !quiet || rule.night
-            if (rule.enabled) out += Fired(EnergyEvent.GRID_BACK, "Внешняя сеть вернулась", "Внешняя сеть появилась.", "", journal = false,
-                sound = rule.sound && loud, voice = rule.voice && loud, push = rule.push)
+            if (now - since >= rule.delaySec * 1_000L) {
+                gridBackSince = null
+                val loud = !quiet || rule.night
+                if (rule.enabled) out += Fired(EnergyEvent.GRID_BACK, "Внешняя сеть вернулась", "Внешняя сеть появилась.", "", journal = false,
+                    sound = rule.sound && loud, voice = rule.voice && loud, push = rule.push && loud)
+            }
         }
         level(EnergyEvent.GRID_QUALITY, if (grid == EnergyState.GridStatus.UNKNOWN) null else grid == EnergyState.GridStatus.FAULTY,
             "Сеть вне нормы", "Внимание. Сеть неисправна. ${speak(state.grid.reason)}.", state.grid.reason, recoverTitle = "Сеть снова в норме")
@@ -130,7 +138,7 @@ internal class EnergyAlertEngine {
     fun active(event: EnergyEvent) = tracks[event]?.active == true
     val activeEvents: List<EnergyEvent> get() = tracks.filter { it.value.active == true }.keys.sortedBy { it.ordinal }
 
-    fun reset() { tracks.clear(); primed = false }
+    fun reset() { tracks.clear(); primed = false; gridBackSince = null }
 
     private fun speak(text: String) = text.replace(" В", " вольт").replace(" Гц", " герц").replace(":", ",").trim().trimEnd('.')
 
