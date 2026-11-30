@@ -60,7 +60,11 @@ internal data class EnergyState(
         val reservePct: Double,
         val targetPct: Double,
         val label: String,
-        val blocks: List<Block>
+        val blocks: List<Block>,
+        /** Разброс напряжений ячеек, мВ (наибольший по блокам); null — данных нет. */
+        val cellDeltaMv: Double? = null,
+        /** Порог оповещения «Разбаланс ячеек», мВ: выше — показать предупреждением. */
+        val cellLimitMv: Double = 100.0
     )
 
     data class House(val power: EnergyMeasure, val voltage: EnergyMeasure, val frequency: EnergyMeasure,
@@ -150,7 +154,8 @@ internal class EnergyPowerAverage(private val windowMs: Long = 180_000L) {
 /** Чистый расчёт [EnergyState] из показаний. Отсутствующее и недостоверное остаётся неизвестным, а не нулём. */
 internal object EnergyModel {
     /** [now] — монотонные мс (для выдержек), [wallNow] — часы UTC (для начала отключения). */
-    fun compute(config: EnergyConfig, tele: EnergyTelemetry, memory: EnergyMemory, now: Long, wallNow: Long, demo: Boolean = false): EnergyState {
+    fun compute(config: EnergyConfig, tele: EnergyTelemetry, memory: EnergyMemory, now: Long, wallNow: Long, demo: Boolean = false,
+                source: EnergyInputs? = null): EnergyState {
         val idle = config.battery.idleW
         val link = when {
             !tele.connected -> EnergyState.Link.OFFLINE
@@ -160,7 +165,8 @@ internal object EnergyModel {
         val grid = grid(config, tele, memory.gridTracker, now, wallNow)
         val pv = pv(config, tele)
         val house = house(config, tele, idle)
-        val battery = battery(config, tele, memory, now, idle)
+        val battery = battery(config, tele, memory, now, idle).copy(cellDeltaMv = cellDelta(config, source, tele),
+            cellLimitMv = config.alerts.rule(EnergyEvent.CELL_IMBALANCE).threshold ?: EnergyEvent.CELL_IMBALANCE.threshold ?: 100.0)
         val inverter = inverter(config, tele, house)
 
         fun flow(m: EnergyMeasure, allowed: Boolean = true): EnergyState.Flow {
@@ -352,6 +358,24 @@ internal object EnergyModel {
     }
 
     // ---- АКБ ----
+
+    /**
+     * Разброс ячеек, мВ: по списку ячеек каждого блока (нужен [source]), иначе по датчикам «минимум / максимум».
+     * Блоки не смешиваются — берётся наибольший разброс.
+     */
+    fun cellDelta(config: EnergyConfig, source: EnergyInputs?, tele: EnergyTelemetry): Double? {
+        val deltas = config.batteries.mapIndexedNotNull { i, battery ->
+            val cells = if (source == null) emptyList()
+                else battery.cells.mapNotNull { EnergyTelemetry.source(EnergyRoles.Kind.VOLTAGE, EnergyConfig.Source(it), source).live }
+            if (cells.size >= 2 && cells.size == battery.cells.size) (cells.max() - cells.min()) * 1_000
+            else {
+                val lo = tele.of(EnergyRoles.bat(i + 1, "cell_min")).live
+                val hi = tele.of(EnergyRoles.bat(i + 1, "cell_max")).live
+                if (lo != null && hi != null) (hi - lo) * 1_000 else null
+            }
+        }
+        return deltas.maxOrNull()
+    }
 
     private fun battery(config: EnergyConfig, tele: EnergyTelemetry, memory: EnergyMemory, now: Long, idle: Double): EnergyState.Bat {
         val blocks = config.batteries.mapIndexed { i, b ->

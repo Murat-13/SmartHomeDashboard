@@ -329,8 +329,9 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
             preview.bind(EnergyDemo.state(config, scenario, EnergyDemo.stepAt(scenario, (now - demoStartedAt) / 1_000L), demoMemory, now, System.currentTimeMillis()))
             previewNote.text = "Демонстрация: ${scenario.title}"
         } else {
-            val tele = EnergyTelemetry.read(config, EnergyInputs.from(model), memory.sources, now)
-            preview.bind(EnergyModel.compute(config.copy(grid = config.grid.copy(returnConfirmSec = 0)), tele, memory, now, System.currentTimeMillis()))
+            val inputs = EnergyInputs.from(model)
+            val tele = EnergyTelemetry.read(config, inputs, memory.sources, now)
+            preview.bind(EnergyModel.compute(config.copy(grid = config.grid.copy(returnConfirmSec = 0)), tele, memory, now, System.currentTimeMillis(), source = inputs))
             val configured = config.roles.values.count { it.configured }
             previewNote.text = if (configured == 0) "Датчики ещё не выбраны: на плитке прочерки. Нажмите на блок схемы или на строку справа."
                 else "Предпросмотр по данным панели. Нажмите на блок схемы, чтобы открыть его датчики."

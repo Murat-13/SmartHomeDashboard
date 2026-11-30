@@ -159,7 +159,7 @@ internal class EnergyHub {
     fun state(config: EnergyConfig, source: EnergyInputs = inputs(), now: Long = clock(), wallNow: Long = wallClock()): EnergyState {
         val memory = systems[config.systemId]?.memory ?: orphans.getOrPut(config.systemId) { EnergyMemory() }
         val tele = EnergyTelemetry.read(config, source, memory.sources, now)
-        return EnergyModel.compute(config, tele, memory, now, wallNow)
+        return EnergyModel.compute(config, tele, memory, now, wallNow, source = source)
     }
 
     /** Один проход: показания → состояние → история, оценка АКБ, оповещения, команды и автоматика. */
@@ -171,10 +171,10 @@ internal class EnergyHub {
         load(system)
         val source = inputs()
         val tele = EnergyTelemetry.read(config, source, system.memory.sources, now)
-        val state = EnergyModel.compute(config, tele, system.memory, now, wall)
+        val state = EnergyModel.compute(config, tele, system.memory, now, wall, source = source)
         system.telemetry = tele
         system.state = state
-        system.cellDeltaMv = cellDelta(config, source, tele)
+        system.cellDeltaMv = state.battery.cellDeltaMv
         system.estimator?.update(state.battery.soc.live, state.battery.power.live, wall)
         val namespace = key(system)
         if (namespace != null) {
@@ -200,20 +200,6 @@ internal class EnergyHub {
                 }
             }
         }
-    }
-
-    /** Разброс ячеек: по списку ячеек каждого блока, иначе по датчикам «минимум / максимум». Блоки не смешиваются. */
-    private fun cellDelta(config: EnergyConfig, source: EnergyInputs, tele: EnergyTelemetry): Double? {
-        val deltas = config.batteries.mapIndexedNotNull { i, battery ->
-            val cells = battery.cells.mapNotNull { EnergyTelemetry.source(EnergyRoles.Kind.VOLTAGE, EnergyConfig.Source(it), source).live }
-            if (cells.size >= 2 && cells.size == battery.cells.size) (cells.max() - cells.min()) * 1_000
-            else {
-                val lo = tele.of(EnergyRoles.bat(i + 1, "cell_min")).live
-                val hi = tele.of(EnergyRoles.bat(i + 1, "cell_max")).live
-                if (lo != null && hi != null) (hi - lo) * 1_000 else null
-            }
-        }
-        return deltas.maxOrNull()
     }
 
     // ---- История ----

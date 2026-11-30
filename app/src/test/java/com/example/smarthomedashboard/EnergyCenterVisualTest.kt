@@ -130,7 +130,7 @@ class EnergyCenterVisualTest {
     @Test fun referenceSceneShowsSketchNumbersAndOnlyConfirmedFlows() {
         val v = view("V01", 1536, 864)
         val texts = v.labels.map { it.text }
-        listOf("СЕТЬ ЕСТЬ", "2,84 кВт", "0 Вт", "1,62 кВт", "78%", "+1,10 кВт", "52,8 В", "≈ 11,7 кВт·ч", "До 100% ≈ 3 ч", "Резерв 30%", "50,0 Гц",
+        listOf("СЕТЬ ЕСТЬ", "2,84 кВт", "0 Вт", "1,62 кВт", "78%", "+1,10 кВт", "52,8 В · ", "Δ 18 мВ", "≈ 11,7 кВт·ч", "До 100% ≈ 3 ч", "Резерв 30%", "50,0 Гц",
             "P1 200 В · P2 199 В", "230 В", "Инвертор", "ДЕМО").forEach { assertTrue("нет подписи «$it» среди $texts", it in texts) }
         assertTrue(texts.any { it.contains("до резерва 7,2 кВт·ч") })
         assertFalse("при 0 Вт по проводу сети точки не бегут", v.wireActive(EnergyFlowView.Zone.GRID))
@@ -152,6 +152,27 @@ class EnergyCenterVisualTest {
         val body = v.zoneRect(EnergyFlowView.Zone.BATTERY)
         assertTrue(reserve.left > body.left + body.width() * 0.28f && reserve.left < body.left + body.width() * 0.36f)
         assertTrue(v.contentDescription.contains("Сеть есть") && v.contentDescription.contains("78%"))
+    }
+
+    @Test fun cellImbalanceSitsNextToBatteryVoltageInSameFontAndTurnsAmberOverLimit() {
+        listOf(1536 to 864, 960 to 540, 620 to 980, 1100 to 980).forEach { (w, h) ->
+            val v = view("V01", w, h)
+            val volts = v.labels.first { it.zone == EnergyFlowView.Zone.BATTERY && it.text.startsWith("52,8 В") }
+            val cells = v.labels.first { it.zone == EnergyFlowView.Zone.BATTERY && it.text.startsWith("Δ 18 мВ") }
+            assertEquals("${w}x$h: шрифт разбаланса = шрифт напряжения", volts.size, cells.size, 0.01f)
+            assertEquals(volts.baseline, cells.baseline, 0.01f)
+            assertTrue("${w}x$h: разбаланс справа от напряжения", cells.left >= volts.right - 1f)
+            assertEquals(EnergyFlowView.TEXT, cells.color)
+        }
+        // Разбаланс выше порога оповещения — янтарный.
+        val scenario = EnergyDemo.Scenario("cells", "", listOf(EnergyDemo.Step(mapOf("bat_power" to "-800", "bat_voltage" to "51.6", "bat_soc" to "40",
+            "bat_cell_min" to "3.180", "bat_cell_max" to "3.315"))))
+        val v = EnergyFlowView(activity)
+        v.bind(EnergyDemo.state(EnergyConfig(), scenario, 0, EnergyMemory(), 0, 0))
+        host(v, 1536, 864)
+        val cells = v.labels.first { it.text.startsWith("Δ 135 мВ") }
+        assertEquals(EnergyFlowView.AMBER, cells.color)
+        save(v, "разбаланс_ячеек")
     }
 
     @Test fun outageSceneIsRedWithoutGridWaveAndHouseStaysPowered() {

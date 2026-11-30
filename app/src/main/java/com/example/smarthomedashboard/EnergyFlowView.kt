@@ -572,7 +572,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         val middle = r.width() * (if (tall) 0.34f else 0.24f)
         put(Zone.BATTERY, b.direction.title, cx, r.top + h * 0.22f, h * 0.14f * k, directionColor(b.direction), Paint.Align.CENTER, false, middle)
         put(Zone.BATTERY, power(b.power, signed = true), cx, r.top + h * 0.55f, h * 0.34f, valueColor(b.power, Color.WHITE), Paint.Align.CENTER, true, middle, 0.4f)
-        if (full && !tall) put(Zone.BATTERY, EnergyText.volts(shown(b.voltage)), cx, r.top + h * 0.78f, h * 0.16f * k.coerceAtMost(1.1f), TEXT, Paint.Align.CENTER, false, middle)
+        // Напряжение и разбаланс ячеек — одной строкой, одним шрифтом (разбаланс — слово владельца 30.11: важно иметь на виду).
+        if (full && !tall) voltsAndCells(b, cx, r.top + h * 0.78f, h * 0.16f * k.coerceAtMost(1.1f), r.width() * 0.30f, null)
         if (!tall) {
             val right = r.right - pad
             val wide = r.width() * 0.30f
@@ -585,9 +586,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             put(Zone.BATTERY, e.etaText.takeIf { it != "—" }.orEmpty(), right, r.top + h * 0.78f, h * 0.17f * k, TEXT, Paint.Align.RIGHT, false, wide)
         } else {
             val eta = b.estimate.etaText.takeIf { it != "—" }
-            val volts = shown(b.voltage)?.takeIf { full }?.let { EnergyText.volts(it) }
-            put(Zone.BATTERY, listOfNotNull(volts, eta).joinToString(" · "), cx, r.top + h * 0.78f, h * 0.15f * k.coerceAtMost(1.1f), TEXT, Paint.Align.CENTER, false,
-                r.width() * 0.56f)
+            if (full) voltsAndCells(b, cx, r.top + h * 0.78f, h * 0.15f * k.coerceAtMost(1.1f), r.width() * 0.56f, eta)
+            else put(Zone.BATTERY, eta.orEmpty(), cx, r.top + h * 0.78f, h * 0.15f * k.coerceAtMost(1.1f), TEXT, Paint.Align.CENTER, false, r.width() * 0.56f)
         }
         // Резерв: подпись у маркера, в нижней полосе корпуса — ни с чем не пересекается.
         val marker = r.left + r.width() * (b.reservePct / 100.0).toFloat()
@@ -598,6 +598,36 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         val left = marker + h * 0.05f + width <= r.right - pad
         put(Zone.BATTERY, text, if (left) marker + h * 0.05f else marker - h * 0.05f, r.bottom - h * 0.035f, size, SECONDARY,
             if (left) Paint.Align.LEFT else Paint.Align.RIGHT)
+    }
+
+    /**
+     * «52,8 В · Δ 16 мВ[ · хвост]» по центру [cx]: общий размер под [maxWidth]; разбаланс выше порога оповещения — янтарный.
+     * Нет напряжения или разбаланса — только то, что есть.
+     */
+    private fun voltsAndCells(b: EnergyState.Bat, cx: Float, baseline: Float, size: Float, maxWidth: Float, tail: String?) {
+        val volts = shown(b.voltage)?.let { EnergyText.volts(it) }
+        val delta = b.cellDeltaMv?.takeIf { it.isFinite() && it >= 0 }
+        val cells = delta?.let { "Δ ${EnergyText.number(it, 0)} мВ" }
+        val parts = listOfNotNull(volts?.let { it to TEXT }, cells?.let { it to if (delta >= b.cellLimitMv) AMBER else TEXT }, tail?.let { it to TEXT })
+        if (parts.isEmpty()) {
+            if (tail == null) put(Zone.BATTERY, EnergyText.volts(null), cx, baseline, size, TEXT, Paint.Align.CENTER, false, maxWidth)
+            return
+        }
+        val dot = " · "
+        val whole = parts.joinToString(dot) { it.first }
+        if (size < MIN_TEXT_DP * density * 0.75f) return
+        val s = fitted(whole, size, maxWidth, heavy = false)
+        // Одна часть или не влезает и в 62 % — обычная подпись (с обрезкой «…»), одним цветом.
+        if (parts.size == 1 || s < size * 0.62f) {
+            put(Zone.BATTERY, whole, cx, baseline, size, parts.singleOrNull()?.second ?: TEXT, Paint.Align.CENTER, false, maxWidth); return
+        }
+        textPaint.typeface = regular; textPaint.textSize = s
+        var x = cx - textPaint.measureText(whole) / 2f
+        parts.forEachIndexed { i, (text, color) ->
+            val piece = if (i < parts.lastIndex) text + dot else text
+            put(Zone.BATTERY, piece, x, baseline, s, color)
+            x += textPaint.apply { typeface = regular; textSize = s }.measureText(piece)
+        }
     }
 
     private fun miniLabels(s: EnergyState) {
@@ -1223,6 +1253,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         append(", дом ").append(power(s.house.power))
         append(", батарея ").append(s.battery.soc.takeIf { it.shown }?.value?.let { EnergyText.percent(it) } ?: "заряд неизвестен")
         append(", ").append(s.battery.direction.title.lowercase()).append(" ").append(power(s.battery.power))
+        s.battery.cellDeltaMv?.takeIf { it.isFinite() }?.let { append(", разброс ячеек ").append(EnergyText.number(it, 0)).append(" мВ") }
         if (s.battery.estimate.etaText != "—") append(", ").append(s.battery.estimate.etaText)
     }
 
