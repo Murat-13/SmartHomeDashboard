@@ -56,7 +56,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
     private val demoMark = text("ДЕМО", 18f, EnergyFlowView.AMBER, bold = true).apply { tag = "ec_x_demo"; visibility = GONE }
     private val tabButtons = LinkedHashMap<Tab, TextView>()
     private val content = FrameLayout(context).apply { tag = "ec_x_content" }
-    val flow = EnergyFlowView(context).apply { tag = "ec_x_flow" }
+    val flow = EnergyFlowView(context).apply { tag = "ec_x_flow"; demoMark = false }
     private val pages = HashMap<Tab, View>()
     private val lists = HashMap<Tab, LinearLayout>()
     private val signatures = HashMap<Tab, String>()

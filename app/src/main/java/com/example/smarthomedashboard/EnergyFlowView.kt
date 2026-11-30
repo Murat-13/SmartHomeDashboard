@@ -80,6 +80,9 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     private var fps = EnergyConfig.Fps.AUTO
     private var weatherOn = true
     private var hintOn = true
+    /** Рисовать ли на схеме пометку «ДЕМО». В раскрытой карточке она уже есть в заголовке — второй не нужно. */
+    var demoMark = true
+
     var detail = Detail.FULL
         private set
     var tall = false
@@ -565,7 +568,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             if (s.house.frequency.shown && s.house.powered == true) put(Zone.HOUSE, EnergyText.hertz(s.house.frequency.value), houseWire.sx + unit * 0.12f, houseWire.sy - unit * 0.26f, size, SECONDARY)
         }
         batteryLabels(s, k, full)
-        if (s.demo) {
+        if (s.demo && demoMark) {
             if (tall) put(Zone.STATUS, "ДЕМО", width * 0.022f, height * 0.115f, unit * 0.42f, AMBER, bold = true)
             else put(Zone.STATUS, "ДЕМО", width * 0.5f, rStatus.centerY() + unit * 0.16f, unit * 0.46f, AMBER, Paint.Align.CENTER, true)
         }

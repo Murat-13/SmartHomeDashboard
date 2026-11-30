@@ -123,6 +123,11 @@ class EnergyCenterAuditGTest {
             assertTrue("$tab: вкладка не пустая", texts.isNotEmpty())
             // Без живого хаба: ни сервера HA, ни обученной ёмкости, ни истории дома.
             assertTrue("$tab: $texts", texts.none { it.contains("Сервер Home Assistant") || it.contains("Ёмкость по наблюдениям") || it.contains("История доступна с") })
+            if (tab == EnergyExpandedCard.Tab.OVERVIEW) {
+                // «ДЕМО» — один раз, в заголовке карточки; на схеме второй пометки нет.
+                assertEquals("$tab: $texts", 1, texts.count { it == "ДЕМО" })
+                assertTrue(card.flow.labels.none { it.text == "ДЕМО" })
+            }
             save(card, "audit-tab-${tab.name.lowercase()}")
         }
     }
