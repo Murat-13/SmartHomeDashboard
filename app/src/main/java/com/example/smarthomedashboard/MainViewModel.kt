@@ -133,6 +133,9 @@ class MainViewModel : ViewModel() {
                 }.also { identifyHandler.postDelayed(it, delay) }
                 return@read
             }
+            (config as? JSONObject)?.optString("time_zone")?.takeIf { it.isNotBlank() }?.let { id ->
+                java.util.TimeZone.getTimeZone(id).takeIf { it.id == id }?.let { energy.zone = it }
+            }
             PowerHistoryRecorder.instanceKey(config)?.let { key ->
                 powerHistory?.setInstance(key)
                 energy.setInstance(key)

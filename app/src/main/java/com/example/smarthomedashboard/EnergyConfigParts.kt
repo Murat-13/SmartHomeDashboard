@@ -171,7 +171,11 @@ internal data class EnergyRuleConfig(
     /** Что сделать: функция управления и значение. */
     val controlId: String = "",
     val value: String = "",
-    val cooldownMin: Int = 30
+    val cooldownMin: Int = 30,
+    /** Версия правила, которую владелец разрешил ([semanticHash]); другая — правило выключено до новой приёмки (EC-AUD-008). */
+    val armedHash: String = "",
+    /** В сохранённом правиле было то, что панель не поняла (час, порог, условие): разрешить его нельзя, поля сохраняются. */
+    val damaged: String = ""
 ) {
     enum class Executor(val key: String, val title: String) {
         LOCAL("local", "Этот планшет"), HA("ha", "Сервер Home Assistant");
@@ -181,9 +185,42 @@ internal data class EnergyRuleConfig(
     /** Условие по показанию: «заряд АКБ < 40». Все условия правила должны выполняться одновременно. */
     data class Condition(val what: String, val below: Boolean, val value: Double)
 
+    /** Смысл правила: что, когда и при каких условиях. Имя и пауза в него не входят. */
+    fun semanticHash(): String = listOf(executor.key, haAutomation, fromMinute, toMinute, days, controlId, value,
+        conditions.joinToString(";") { "${it.what}${if (it.below) "<" else ">"}${it.value}" }).joinToString("|").let { Integer.toHexString(it.hashCode()) }
+
+    /** Разрешено владельцем именно в этой версии и не повреждено. */
+    val effectiveArmed get() = armed && damaged.isEmpty() && armedHash == semanticHash()
+
+    /** Разрешить текущую версию правила. */
+    fun armedNow(): EnergyRuleConfig = copy(armed = true, armedHash = semanticHash())
+
+    /**
+     * Почему правило нельзя разрешить; null — можно (EC-AUD-008). Ошибка не превращает правило в круглосуточное или
+     * безусловное: такое правило просто не разрешается.
+     */
+    fun problem(config: EnergyConfig): String? {
+        if (damaged.isNotEmpty()) return damaged
+        conditions.forEach { c ->
+            if (c.what !in SUBJECTS) return "неизвестное условие «${c.what}»"
+            if (!c.value.isFinite()) return "порог условия — не число"
+            if (c.what == SOC && c.value !in 0.0..100.0) return "порог заряда — от 0 до 100 %"
+            if (c.what == GRID && c.value !in 0.0..1.0) return "условие сети — «есть» или «нет»"
+        }
+        if (executor == Executor.HA) return if (haAutomation.startsWith("automation.")) null else "не выбрана автоматизация Home Assistant"
+        val control = config.controls.firstOrNull { it.id == controlId } ?: return "не выбрана функция управления"
+        if (control.policy == EnergyPolicy.FORBIDDEN) return "функция «${control.label}» запрещена"
+        if (value.isBlank()) return "не задано значение"
+        val cap = EnergyCapabilities.of(control.kind) ?: return "функция «${control.label}» закрыта"
+        // Временное действие (включить заряд от сети, нагрузку, автоматизацию) у правила планшета — без предела на стороне HA:
+        // выключится, только если планшет жив. Такое правило — серверу (EC-AUD-005, D.3).
+        if (cap.stop != null && value != cap.stop) return "«${control.label}: $value» — временное действие: его предел должен быть на стороне Home Assistant"
+        return null
+    }
+
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("armed", armed).put("executor", executor.key)
         .put("ha_automation", haAutomation).put("from_min", fromMinute).put("to_min", toMinute).put("days", days)
-        .put("control", controlId).put("value", value).put("cooldown_min", cooldownMin)
+        .put("control", controlId).put("value", value).put("cooldown_min", cooldownMin).put("armed_hash", armedHash)
         .put("conditions", JSONArray().also { array ->
             conditions.forEach { array.put(JSONObject().put("what", it.what).put("below", it.below).put("value", it.value)) }
         })
@@ -195,19 +232,33 @@ internal data class EnergyRuleConfig(
         const val HOUSE = "house"
         val SUBJECTS = linkedMapOf(SOC to "Заряд АКБ, %", PV to "Солнце, Вт", HOUSE to "Дом, Вт", GRID to "Сеть есть (1) / нет (0)")
 
+        /**
+         * Разбор без молчаливых исправлений (EC-AUD-008): неверный час, порог или незнакомое условие не выбрасываются и не
+         * становятся нулём — правило помечается повреждённым и не исполняется; исходный JSON сохраняется при записи.
+         */
         fun fromJson(json: JSONObject): EnergyRuleConfig? {
             val id = json.optString("id").takeIf { it.isNotBlank() } ?: return null
+            val problems = ArrayList<String>()
             val conditions = json.optJSONArray("conditions")?.let { a ->
                 (0 until a.length()).mapNotNull { i ->
-                    val c = a.optJSONObject(i) ?: return@mapNotNull null
-                    val value = c.optDouble("value").takeIf { it.isFinite() } ?: return@mapNotNull null
-                    Condition(c.optString("what"), c.optBoolean("below", true), value).takeIf { it.what in SUBJECTS }
+                    val c = a.optJSONObject(i) ?: run { problems += "условие №${i + 1} не читается"; return@mapNotNull null }
+                    val value = c.optDouble("value").takeIf { it.isFinite() } ?: run { problems += "порог условия №${i + 1} — не число"; return@mapNotNull null }
+                    val condition = Condition(c.optString("what"), c.optBoolean("below", true), value)
+                    if (condition.what !in SUBJECTS) problems += "незнакомое условие «${condition.what}»"
+                    condition
                 }
             }.orEmpty()
+            fun minute(key: String): Int {
+                if (!json.has(key)) return 0
+                val v = json.optInt(key, -1)
+                if (v !in 0..1_439 || json.opt(key) !is Number) { problems += "неверное время ($key)"; return 0 }
+                return v
+            }
+            val from = minute("from_min")
+            val to = minute("to_min")
             return EnergyRuleConfig(id, json.optString("name"), json.optBoolean("armed", false), Executor.of(json.optString("executor")),
-                json.optString("ha_automation").trim(), json.optInt("from_min", 0).coerceIn(0, 1_439), json.optInt("to_min", 0).coerceIn(0, 1_439),
-                json.optInt("days", 0) and 0x7F, conditions, json.optString("control"), json.optString("value"),
-                json.optInt("cooldown_min", 30).coerceIn(1, 1_440))
+                json.optString("ha_automation").trim(), from, to, json.optInt("days", 0) and 0x7F, conditions, json.optString("control"), json.optString("value"),
+                json.optInt("cooldown_min", 30).coerceIn(1, 1_440), json.optString("armed_hash"), problems.joinToString("; "))
         }
     }
 }

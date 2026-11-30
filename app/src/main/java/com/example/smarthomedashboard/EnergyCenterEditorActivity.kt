@@ -40,6 +40,8 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
     private var model = MainUiState()
     private var previewJob: Job? = null
     internal val kit = ModernEditorKit(this) { model }
+    /** Единица сущности в HA (для текста автоматизации); null — неизвестна. */
+    internal fun unitOf(id: String): String? = model.entityAttributes[id]?.optString("unit_of_measurement")?.takeIf { it.isNotBlank() }
     private val memory = EnergyMemory()
     private val demoMemory = EnergyMemory()
     private lateinit var rolesBox: LinearLayout

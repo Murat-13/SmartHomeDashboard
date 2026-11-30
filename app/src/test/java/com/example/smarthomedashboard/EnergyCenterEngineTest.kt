@@ -497,14 +497,16 @@ class EnergyCenterEngineTest {
     // ---- Автоматика ----
 
     private val nightCharge = EnergyRuleConfig("n", "Ночной заряд", armed = true, fromMinute = 23 * 60, toMinute = 6 * 60, controlId = "p", value = "UTI",
-        conditions = listOf(EnergyRuleConfig.Condition(EnergyRuleConfig.SOC, below = true, value = 60.0)), cooldownMin = 30)
+        conditions = listOf(EnergyRuleConfig.Condition(EnergyRuleConfig.SOC, below = true, value = 60.0)), cooldownMin = 30).armedNow()
+    /** Расписание без отсрочки после запуска, состояние правил прочитано (этап D). */
+    private fun automation() = EnergyAutomation().apply { load(null); startupGraceMs = 0 }
     private val auto = EnergyConfig(controls = listOf(priority, current), rules = listOf(nightCharge),
         smart = EnergyConfig.Smart(EnergyConfig.SmartMode.AUTO, localExecutor = true, armedInstance = "ha1"))
     private val zone = TimeZone.getTimeZone("UTC")
     private fun wall(dayOfWeekMonday0: Int, hourOfDay: Int, minuteOfHour: Int = 0) = (4 + dayOfWeekMonday0) * EnergyStore.DAY_MS + hourOfDay * hour + minuteOfHour * minute  // 05.01.1970 — понедельник
 
     @Test fun localRuleFiresOnlyInsideWindowWhenArmedAndInputsLive() {
-        val a = EnergyAutomation()
+        val a = automation()
         val low = demoState("V04")          // заряд 42 %, сеть есть
         assertEquals(1, a.due(auto, low, "ha1", 0, wall(0, 23, 30), zone).size)
         assertEquals("через полночь", 1, a.due(auto, low, "ha1", 0, wall(1, 5, 59), zone).size)
@@ -525,7 +527,7 @@ class EnergyCenterEngineTest {
     }
 
     @Test fun copyOnAnotherTabletOrFromBackupDoesNotRunAutomation() {
-        val a = EnergyAutomation()
+        val a = automation()
         val low = demoState("V04")
         val mine = auto.copy(smart = auto.smart.copy(armedDevice = "планшет-1"))
         assertEquals(1, a.due(mine, low, "ha1", 0, wall(0, 23, 30), zone, device = "планшет-1").size)
@@ -575,30 +577,32 @@ class EnergyCenterEngineTest {
     }
 
     @Test fun cooldownDaysAndConflictGroup() {
-        val a = EnergyAutomation()
+        val a = automation()
         val low = demoState("V04")
-        a.fired(nightCharge, 0)
-        assertTrue(a.due(auto, low, "ha1", 29 * minute, wall(0, 23, 30), zone).isEmpty())
-        assertEquals(1, a.due(auto, low, "ha1", 31 * minute, wall(0, 23, 59), zone).size)
+        // Случай окна выполнен — в том же окне повтора нет (этап D, EC-AUD-012); следующей ночью — новый случай.
+        a.outcome(a.due(auto, low, "ha1", 0, wall(0, 23, 30), zone).single(), null, 0, wall(0, 23, 30))
+        assertTrue(a.due(auto, low, "ha1", 29 * minute, wall(0, 23, 59), zone).isEmpty())
+        assertTrue(a.due(auto, low, "ha1", 5 * hour, wall(1, 4), zone).isEmpty())
+        assertEquals(1, a.due(auto, low, "ha1", 24 * hour, wall(1, 23, 30), zone).size)
         // Только по вторникам: окно, начавшееся во вторник вечером, действует и в среду до шести утра.
-        val tuesday = auto.copy(rules = listOf(nightCharge.copy(days = 1 shl 1)))
-        val b = EnergyAutomation()
+        val tuesday = auto.copy(rules = listOf(nightCharge.copy(days = 1 shl 1).armedNow()))
+        val b = automation()
         assertTrue(b.due(tuesday, low, "ha1", 0, wall(0, 23, 30), zone).isEmpty())
         assertEquals(1, b.due(tuesday, low, "ha1", 0, wall(1, 23, 30), zone).size)
         assertEquals(1, b.due(tuesday, low, "ha1", 0, wall(2, 3), zone).size)
         assertTrue(b.due(tuesday, low, "ha1", 0, wall(1, 3), zone).isEmpty())
         // Два правила одной группы («режим») — выполняется первое.
-        val second = nightCharge.copy(id = "m", name = "Другое", controlId = "p", value = "SOL")
-        assertEquals(listOf("n"), EnergyAutomation().due(auto.copy(rules = listOf(nightCharge, second)), low, "ha1", 0, wall(0, 23, 30), zone).map { it.rule.id })
+        val second = nightCharge.copy(id = "m", name = "Другое", controlId = "p", value = "SOL").armedNow()
+        assertEquals(listOf("n"), automation().due(auto.copy(rules = listOf(nightCharge, second)), low, "ha1", 0, wall(0, 23, 30), zone).map { it.rule.id })
         // Правило сервера панель сама не выполняет.
-        assertTrue(EnergyAutomation().due(auto.copy(rules = listOf(nightCharge.copy(executor = EnergyRuleConfig.Executor.HA, haAutomation = "automation.x"))), low, "ha1", 0, wall(0, 23, 30), zone).isEmpty())
+        assertTrue(automation().due(auto.copy(rules = listOf(nightCharge.copy(executor = EnergyRuleConfig.Executor.HA, haAutomation = "automation.x"))), low, "ha1", 0, wall(0, 23, 30), zone).isEmpty())
     }
 
     @Test fun yamlForHomeAssistantIsGeneratedInsteadOfWritingToServer() {
         val config = auto.withRole(EnergyConfig.Role(EnergyRoles.BAT_SOC, listOf(EnergyConfig.Source("sensor.bms_soc"))))
-        val yaml = EnergyAutomation.yaml(nightCharge, priority, config)
-        listOf("alias: \"Энергоцентр: Ночной заряд\"", "at: \"23:00:00\"", "entity_id: sensor.bms_soc", "below: 60", "service: select.select_option",
-            "entity_id: select.priority", "option: \"UTI\"", "mode: single").forEach { assertTrue(it, yaml.contains(it)) }
+        val yaml = EnergyYaml.compile(nightCharge, config) { "%" }.text!!
+        listOf("alias: \"Энергоцентр: Ночной заряд\"", "at: \"23:00:00\"", "entity_id: sensor.bms_soc", "below: 60", "action: select.select_option",
+            "entity_id: select.priority", "option: \"UTI\"", "mode: single", "initial_state: false").forEach { assertTrue(it, yaml.contains(it)) }
         assertTrue(EnergyAutomation.describe(nightCharge, priority).contains("С 23:00 до 06:00"))
     }
 
@@ -711,9 +715,9 @@ class EnergyCenterEngineTest {
         PanelAlerts.enabled = false
         val w = World()
         val always = EnergyRuleConfig("r", "Сеть первой при низком заряде", armed = true, controlId = "p", value = "UTI",
-            conditions = listOf(EnergyRuleConfig.Condition(EnergyRuleConfig.SOC, below = true, value = 40.0)), cooldownMin = 30)
+            conditions = listOf(EnergyRuleConfig.Condition(EnergyRuleConfig.SOC, below = true, value = 40.0)), cooldownMin = 30).armedNow()
         val config = liveConfig().copy(controls = listOf(priority), rules = listOf(always),
-            smart = EnergyConfig.Smart(EnergyConfig.SmartMode.AUTO, localExecutor = true, armedInstance = "ha1"))
+            smart = EnergyConfig.Smart(EnergyConfig.SmartMode.AUTO, localExecutor = true, armedInstance = "ha1", armedDevice = EnergyHub.deviceId(context)))
         w.ha.states["select.priority"] = "SBU"; w.ha.attributes["select.priority"] = JSONObject().put("options", JSONArray(listOf("SBU", "UTI")))
         w.hub.attach(context); w.hub.setInstance("ha1"); w.hub.setConfigs(listOf(config))
         w.set(day); w.pass(60)

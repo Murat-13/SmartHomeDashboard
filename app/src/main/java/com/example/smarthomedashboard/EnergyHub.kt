@@ -53,7 +53,7 @@ internal class EnergyHub {
 
         /** Забыть всё, что относилось к прежнему серверу или прежним датчикам. Пишущий код уже сбросил недописанное. */
         internal fun forget() {
-            memory.reset(); alerts.reset(); recorder.reset(); estimator = null; estimatorSaved = -1
+            memory.reset(); alerts.reset(); recorder.reset(); automation.reset(); estimator = null; estimatorSaved = -1
             state = null; telemetry = null; nightForecast = null; dayForecast = null; advice = emptyList(); cellDeltaMv = null
             loadedFor = null; backfilled = false; outageEpisode = ""; forecastAt = 0L; maintainedAt = 0L
             generation++
@@ -78,6 +78,8 @@ internal class EnergyHub {
         private set
     /** Последний опознанный сервер: возврат к нему после карантина не стирает память, другой — стирает. */
     private var lastInstance: String? = null
+    /** Часовой пояс HA (из get_config); до ответа — пояс планшета. Окна правил и сутки считаются по нему. */
+    var zone: java.util.TimeZone = java.util.TimeZone.getDefault()
     var inputs: () -> EnergyInputs = { NO_INPUTS }
     /** Чтение истории HA (только команды чтения): задаёт ViewModel. */
     var reader: ((String, JSONObject, (Any?) -> Unit) -> Unit)? = null
@@ -249,15 +251,20 @@ internal class EnergyHub {
         commands?.let { cmd ->
             cmd.tick()
             if (!cmd.canWrite || system.conflict != null || instance == null) return@let
-            system.automation.due(config, state, instance, now, wall, device = device).forEach { due ->
-                val refused = cmd.execute(config, due.control, due.rule.value, "автоматика: ${due.rule.name}", automated = true)
-                system.automation.fired(due.rule, now)
+            system.automation.due(config, state, instance, now, wall, zone, device = device, entityState = { source.state(it) }).forEach { due ->
+                val refused = cmd.execute(config, due.control, due.rule.value, "$AUTOMATION_INITIATOR: ${due.rule.name}", automated = true)
+                system.automation.outcome(due, refused, now, wall)
                 // «Уже установлено» — не ошибка: правило добилось своего раньше.
-                if (refused != null && refused != "Уже установлено") {
+                if (refused != null && refused != EnergyAutomation.ALREADY) {
                     journal(namespace, wall, "automation", 1, "Автоматика: «${due.rule.name}» не выполнено", refused)
                     fire(system, namespace, EnergyAlertEngine.Fired(EnergyEvent.AUTOMATION, "Автоматика: действие не выполнено", "", "${due.rule.name}: $refused",
                         journal = false, sound = false, voice = false, push = config.alerts.rule(EnergyEvent.AUTOMATION).let { it.enabled && it.push }), wall)
                 }
+            }
+            // Случай окна и итог правила — в базу: после перезапуска в том же окне повтора нет (EC-AUD-012).
+            if (system.automation.dirty && namespace != null) {
+                val saved = system.automation.save()
+                db()?.let { db -> io.execute { try { db.put(namespace, KV_AUTOMATION, saved) } catch (_: RuntimeException) {} } }
             }
         }
     }
@@ -282,6 +289,7 @@ internal class EnergyHub {
                 val saved = db.get(namespace, KV_ESTIMATOR)
                 val today = db.energy(namespace, day, day).mapValues { it.value.first }
                 val outage = db.openEpisode(namespace, EnergyEvent.GRID_LOST.key)
+                val automation = db.get(namespace, KV_AUTOMATION)
                 val openCommand = db.get(namespace, KV_OPEN_COMMAND)?.let { runCatching { JSONObject(it) }.getOrNull() }
                 if (openCommand != null) {
                     db.addEvent(namespace, wallClock(), "command", 1, "${openCommand.optString("label")}: ${openCommand.optString("target")} — результат неизвестен",
@@ -293,6 +301,7 @@ internal class EnergyHub {
                     system.estimator = EnergyBatteryEstimator.restore(saved, config.capacityKwh, config.battery)
                     system.estimatorSaved = system.estimator?.windows ?: 0
                     system.recorder.loadToday(day, today)
+                    system.automation.load(automation)
                     // Отключение началось до перезапуска и ещё длится: время начала — из журнала.
                     if (outage != null) {
                         system.outageEpisode = outage.episode
@@ -474,6 +483,8 @@ internal class EnergyHub {
 
     private fun commandChanged(systemId: String, control: EnergyControlConfig, status: EnergyCommands.Status) {
         val system = systems[systemId]
+        // Ручная команда важнее правил этой группы (EC-AUD-012): правила ждут, а не возвращают прежнее значение.
+        if (status.phase == EnergyCommands.Phase.SENDING && !status.initiator.startsWith(AUTOMATION_INITIATOR)) system?.automation?.manual(control.kind.group, wallClock())
         // Незавершённое намерение — в базу (обезличенно: функция, цель, время): после перезапуска панель скажет, что
         // результат команды неизвестен, и не повторит её (EC-AUD-019, C).
         system?.let(::key)?.let { namespace -> db()?.let { db ->
@@ -585,6 +596,8 @@ internal class EnergyHub {
         const val BACKFILL_MIN_GAP_MS = 5 * 60_000L
         const val BACKFILL_PAUSE_MS = 2_000L
         const val KV_ESTIMATOR = "battery_estimator"
+        const val KV_AUTOMATION = "automation_state"
+        const val AUTOMATION_INITIATOR = "автоматика"
         const val KV_OPEN_COMMAND = "open_command"
         private val sharedIo: Executor by lazy { Executors.newSingleThreadExecutor { Thread(it, "energy-center-io").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } } }
         private val NO_INPUTS = object : EnergyInputs {

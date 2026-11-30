@@ -190,7 +190,7 @@ internal object EnergyEditorDialogs {
             val config = editor.draft.config
             if (config.rules.isEmpty()) list.addView(kit.label("Правил пока нет.", 14f))
             config.rules.forEach { rule ->
-                list.addView(kit.button("${rule.name.ifBlank { "Правило" }} · ${if (rule.armed) "разрешено" else "не разрешено"}\n" +
+                list.addView(kit.button("${rule.name.ifBlank { "Правило" }} · ${if (rule.effectiveArmed) "разрешено" else "не разрешено"}\n" +
                     EnergyAutomation.describe(rule, config.controls.firstOrNull { it.id == rule.controlId }), "ec_rule_${rule.id}") { rule(editor, rule, ::redraw) }
                     .apply { gravity = android.view.Gravity.START })
             }
@@ -259,16 +259,29 @@ internal object EnergyEditorDialogs {
         val below = spinner(editor, listOf("меньше", "больше"), if (first?.below == false) 1 else 0, "ec_rule_below")
         val threshold = number(editor, plain(first?.value), "значение", "ec_rule_threshold")
         val cooldown = number(editor, original.cooldownMin.toString(), "30", "ec_rule_cooldown")
-        val armed = switch(editor, "Разрешить правило", "ec_rule_armed", writeBlock == null && original.armed).apply { isEnabled = writeBlock == null }
-        fun build(): EnergyRuleConfig {
+        val armed = switch(editor, "Разрешить правило", "ec_rule_armed", writeBlock == null && original.effectiveArmed).apply { isEnabled = writeBlock == null }
+        var armedTouched = false
+        armed.setOnCheckedChangeListener { _, _ -> armedTouched = true }
+        // Остальные условия редактор не показывает, но и не теряет (EC-AUD-008).
+        val extra = original.conditions.drop(1)
+        /** Правило из полей; ошибка ввода — не «весь день» и не «без условия», а отказ сохранить (EC-AUD-008). */
+        fun build(): Pair<EnergyRuleConfig?, String?> {
             val what = subjects[subject.selectedItemPosition.coerceAtLeast(0)]
             val number = BatteryFormat.number(threshold.text.toString())
-            return original.copy(name = name.text.toString().trim().ifBlank { "Правило" }, executor = executors[executor.selectedItemPosition.coerceAtLeast(0)],
+            val fromMin = minutes(from.text.toString()) ?: return null to "Неверное время «с»: нужно ЧЧ:ММ"
+            val toMin = minutes(to.text.toString()) ?: return null to "Неверное время «до»: нужно ЧЧ:ММ"
+            if (what.isNotEmpty() && (number == null || !number.isFinite())) return null to "Порог условия — не число"
+            val conditions = (if (what.isNotEmpty()) listOf(EnergyRuleConfig.Condition(what, below.selectedItemPosition == 0, number!!)) else emptyList()) + extra
+            val next = original.copy(name = name.text.toString().trim().ifBlank { "Правило" }, executor = executors[executor.selectedItemPosition.coerceAtLeast(0)],
                 haAutomation = automation.trim(), controlId = controls.getOrNull(control.selectedItemPosition - 1)?.id.orEmpty(), value = value.text.toString().trim(),
-                fromMinute = minutes(from.text.toString()) ?: 0, toMinute = minutes(to.text.toString()) ?: 0,
+                fromMinute = fromMin, toMinute = toMin,
                 days = days.foldIndexed(0) { i, mask, view -> if (view.isChecked) mask or (1 shl i) else mask },
-                conditions = if (what.isNotEmpty() && number != null) listOf(EnergyRuleConfig.Condition(what, below.selectedItemPosition == 0, number)) else emptyList(),
-                cooldownMin = cooldown.text.toString().toIntOrNull()?.coerceIn(1, 1_440) ?: 30, armed = writeBlock == null && armed.isChecked)
+                conditions = conditions, damaged = "",
+                cooldownMin = cooldown.text.toString().toIntOrNull()?.coerceIn(1, 1_440) ?: 30)
+            // Разрешение — версии правила: изменили смысл и не разрешили заново — правило выключено (EC-AUD-008).
+            val keep = writeBlock == null && armed.isChecked && (armedTouched || next.semanticHash() == original.semanticHash())
+            if (keep) next.problem(config)?.let { return null to "Разрешить нельзя: $it" }
+            return (if (keep) next.armedNow() else next.copy(armed = false, armedHash = "")) to null
         }
         val content = kit.column(
             kit.label("Название", 14f), name, kit.label("Кто выполняет", 14f), executor,
@@ -283,13 +296,17 @@ internal object EnergyEditorDialogs {
             kit.label("Время: с — до (ЧЧ:ММ; одинаковое — весь день; через полночь можно)", 14f), from, to,
             kit.label("Дни недели (ничего не выбрано — каждый день)", 14f), daysRow,
             kit.label("Условие по живым данным", 14f), subject, below, threshold,
+            kit.label(if (extra.isEmpty()) "" else "Ещё условий: ${extra.size} — сохраняются как были (здесь не редактируются).", 13f),
             kit.label("Пауза между срабатываниями, мин", 14f), cooldown, armed,
             kit.label(if (writeBlock != null) "Разрешение правил и экспорт YAML отключены в этой версии." else
                 "Новое и перенесённое с другого планшета правило всегда выключено, пока вы его не разрешите.", 13f),
             kit.button("Текст автоматизации для Home Assistant (YAML)…", "ec_rule_yaml") {
                 if (writeBlock != null) return@button
-                val rule = build()
-                val text = EnergyAutomation.yaml(rule, controls.firstOrNull { it.id == rule.controlId }, editor.draft.config)
+                val rule = build().first ?: return@button
+                val compiled = EnergyYaml.compile(rule, editor.draft.config) { id -> editor.unitOf(id) }
+                val text = compiled.text ?: run {
+                    android.widget.Toast.makeText(editor, "Текст не составлен: ${compiled.refusal}", android.widget.Toast.LENGTH_LONG).show(); return@button
+                }
                 val view = TextView(editor).apply { this.text = text; setTextIsSelectable(true); setTextColor(Color.WHITE); typeface = android.graphics.Typeface.MONOSPACE; tag = "ec_rule_yaml_text"
                     val pad = kit.dp(16); setPadding(pad, pad, pad, pad) }
                 kit.show(AlertDialog.Builder(editor).setTitle("Автоматизация для Home Assistant")
@@ -303,7 +320,10 @@ internal object EnergyEditorDialogs {
         val builder = AlertDialog.Builder(editor).setTitle(if (isNew) "Новое правило" else original.name.ifBlank { "Правило" })
             .setView(ScrollView(editor).apply { addView(content) })
             .setPositiveButton("Готово") { _, _ ->
-                val next = build()
+                val (next, error) = build()
+                if (next == null) { android.widget.Toast.makeText(editor, "$error. Правило не изменено.", android.widget.Toast.LENGTH_LONG).show(); return@setPositiveButton }
+                if (original.effectiveArmed && !next.effectiveArmed && writeBlock == null)
+                    android.widget.Toast.makeText(editor, "Правило изменено — разрешите его заново", android.widget.Toast.LENGTH_LONG).show()
                 editor.draft.update { c -> c.copy(rules = if (c.rules.any { it.id == next.id }) c.rules.map { if (it.id == next.id) next else it } else c.rules + next) }
                 done()
             }.setNegativeButton("Отмена", null)

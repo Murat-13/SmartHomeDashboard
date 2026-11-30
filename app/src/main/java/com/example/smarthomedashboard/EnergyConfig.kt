@@ -240,7 +240,11 @@ internal data class EnergyConfig(
         val oldControls = oldById(json.optJSONArray("controls"))
         json.put("controls", JSONArray().also { array -> controls.forEach { c -> array.put(merge(oldControls[c.id], c.toJson())) } })
         val oldRules = oldById(json.optJSONArray("rules"))
-        json.put("rules", JSONArray().also { array -> rules.forEach { r -> array.put(merge(oldRules[r.id], r.toJson())) } })
+        // Повреждённое правило пишется как было (снимается только разрешение): непонятое панелью не теряется (EC-AUD-008).
+        json.put("rules", JSONArray().also { array -> rules.forEach { r ->
+            val previous = oldRules[r.id]
+            array.put(if (r.damaged.isNotEmpty() && previous != null) JSONObject(previous.toString()).put("armed", r.armed) else merge(previous, r.toJson()))
+        } })
         json.put("smart", old("smart").put("mode", smart.mode.key).put("local_executor", smart.localExecutor)
             .put("armed_instance", smart.armedInstance).put("armed_device", smart.armedDevice).put("morning_hour", smart.morningHour)
             .put("tariff_day", smart.tariffDay).put("tariff_night", smart.tariffNight)

@@ -287,10 +287,11 @@ class EnergyCenterPanelTest {
 
     @Test fun observationInterlockBlocksManualRulesAndPushBeforeTransport() {
         val automation = EnergyRuleConfig("server", "Серверное правило", executor = EnergyRuleConfig.Executor.HA, haAutomation = "automation.synthetic")
-        val local = EnergyRuleConfig("r", "Ночной заряд", armed = true, controlId = priority.id, value = "UTI")
+        val local = EnergyRuleConfig("r", "Ночной заряд", armed = true, controlId = priority.id, value = "UTI").armedNow()
         val base = energyConfig()
         val config = base.copy(
-            smart = EnergyConfig.Smart(EnergyConfig.SmartMode.AUTO, localExecutor = true, armedInstance = "fake-instance"),
+            smart = EnergyConfig.Smart(EnergyConfig.SmartMode.AUTO, localExecutor = true, armedInstance = "fake-instance",
+                armedDevice = EnergyHub.deviceId(activity)),
             rules = listOf(local, automation),
             alerts = EnergyAlertConfig(pushService = "notify.synthetic").with(
                 EnergyEvent.GRID_LOST, EnergyAlertRule(enabled = true, push = true)
@@ -300,7 +301,9 @@ class EnergyCenterPanelTest {
         viewModel.energy.setInstance("fake-instance")
         event(automation.haAutomation, "on")
         val plant = checkNotNull(viewModel.energy.find(config.systemId))
+        plant.automation.startupGraceMs = 0
         viewModel.energy.process(plant)
+        advance(50)   // сохранённое состояние правил прочитано (этап D)
         assertEquals(local, plant.automation.due(config, checkNotNull(plant.state), viewModel.energy.instance,
             viewModel.energy.clock(), viewModel.energy.wallClock(), device = viewModel.energy.device).single().rule)
         val x = openExpanded()

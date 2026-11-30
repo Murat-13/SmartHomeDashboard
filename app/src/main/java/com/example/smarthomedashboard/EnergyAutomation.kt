@@ -12,9 +12,30 @@ import java.util.Calendar
  * «догоняется»: после простоя панель смотрит только на то, что есть сейчас. В демонстрации правила не работают.
  */
 internal class EnergyAutomation {
-    class Due(val rule: EnergyRuleConfig, val control: EnergyControlConfig)
+    class Due(val rule: EnergyRuleConfig, val control: EnergyControlConfig, val occurrence: String, val windowEndWall: Long)
 
+    /**
+     * Что правило уже сделало в своём случае окна (EC-AUD-012): переживает перезапуск ([save]/[load]) — после рестарта в
+     * активном окне и в повторный час перевода часов действие не дублируется. [done] снимается, когда условия правила
+     * увидены невыполненными: новый эпизод в том же окне — новое действие (с паузой).
+     */
+    private data class Memo(val occurrence: String, val firedWall: Long, val done: Boolean)
+
+    private val memos = HashMap<String, Memo>()
     private val firedAt = HashMap<String, Long>()
+    private val retryAfter = HashMap<String, Long>()
+    /** Группа функций (режим, заряд…) занята правилом до конца его окна и не меньше [DWELL_MS]: второе правило не спорит. */
+    private val leases = HashMap<String, Pair<String, Long>>()
+    /** Ручная команда этой группы важнее правил до этого времени (часы). */
+    private val manualHold = HashMap<String, Long>()
+    /** Сохранённое состояние прочитано: до этого правила молчат — иначе после перезапуска возможен повтор. */
+    var loaded = false
+        private set
+    private var firstSeen: Long? = null
+    /** Отсрочка после запуска (в тестах расписания — 0). */
+    internal var startupGraceMs = STARTUP_GRACE_MS
+    var dirty = false
+        private set
 
     /** Почему автоматика сейчас не действует; null — действует. */
     fun idleReason(config: EnergyConfig, state: EnergyState, instance: String?, device: String? = null): String? = when {
@@ -23,39 +44,133 @@ internal class EnergyAutomation {
         !config.smart.localExecutor -> "этот планшет не назначен исполнителем"
         instance == null -> "сервер Home Assistant ещё не определён"
         config.smart.armedInstance != instance -> "автоматика разрешалась для другого сервера Home Assistant"
-        device != null && config.smart.armedDevice.isNotEmpty() && config.smart.armedDevice != device -> "автоматика разрешалась на другом планшете"
+        // Серверного арбитра между планшетами нет: правила исполняет только тот планшет, на котором их разрешили (EC-AUD-012).
+        device != null && config.smart.armedDevice != device -> "автоматика разрешалась на другом планшете"
         state.link != EnergyState.Link.OK -> "нет связи с Home Assistant"
         state.conflicts.isNotEmpty() -> "датчики расходятся: ${state.conflicts.first()}"
         state.inverter.fault != null -> "авария"
+        state.inverter.faultUnknown -> "состояние аварии неизвестно"
         else -> null
     }
 
-    /** Правила, которые пора выполнить сейчас. [wallNow] — часы (мс), [now] — монотонные мс. */
+    /**
+     * Правила, которые пора выполнить сейчас. [wallNow] — часы (мс), [now] — монотонные мс, [zone] — пояс HA.
+     * [entityState] — состояние сущности HA (серверное правило ещё включено — локальное ждёт).
+     */
     fun due(config: EnergyConfig, state: EnergyState, instance: String?, now: Long, wallNow: Long,
-            zone: java.util.TimeZone = java.util.TimeZone.getDefault(), device: String? = null): List<Due> {
+            zone: java.util.TimeZone = java.util.TimeZone.getDefault(), device: String? = null,
+            entityState: (String) -> String? = { null }): List<Due> {
         if (idleReason(config, state, instance, device) != null) return emptyList()
+        if (!loaded) return emptyList()
+        // Отсрочка после запуска: сначала свежие данные, потом решения (опасного «догона» нет).
+        val since = firstSeen ?: now.also { firstSeen = it }
+        if (now - since < startupGraceMs) return emptyList()
         val calendar = Calendar.getInstance(zone).apply { timeInMillis = wallNow }
         val minute = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
         val weekday = (calendar.get(Calendar.DAY_OF_WEEK) + 5) % 7   // 0 — понедельник
         val groups = HashSet<String>()
-        return config.rules.filter { it.armed && it.executor == EnergyRuleConfig.Executor.LOCAL }.mapNotNull { rule ->
-            val control = config.controls.firstOrNull { it.id == rule.controlId } ?: return@mapNotNull null
-            if (!inWindow(rule, minute, weekday)) return@mapNotNull null
-            if (rule.conditions.any { !holds(it, state) }) return@mapNotNull null
-            val last = firedAt[rule.id]
-            if (last != null && now - last < rule.cooldownMin * 60_000L) return@mapNotNull null
-            // Два правила одной группы (режим, заряд…) одновременно не выполняются: первое по списку.
-            if (!groups.add(control.kind.group)) return@mapNotNull null
-            Due(rule, control)
+        val out = ArrayList<Due>()
+        config.rules.filter { it.effectiveArmed && it.executor == EnergyRuleConfig.Executor.LOCAL }.forEach { rule ->
+            if (rule.problem(config) != null) return@forEach
+            val control = config.controls.firstOrNull { it.id == rule.controlId } ?: return@forEach
+            if (!inWindow(rule, minute, weekday)) return@forEach
+            val occurrence = occurrence(rule, calendar, minute)
+            val memo = memos[rule.id]?.takeIf { it.occurrence == occurrence }
+            if (rule.conditions.any { !holds(it, state) }) {
+                // Условия перестали выполняться — следующий эпизод того же окна может снова действовать.
+                if (memo?.done == true) { memos[rule.id] = memo.copy(done = false); dirty = true }
+                return@forEach
+            }
+            if (memo?.done == true) return@forEach
+            val last = memos[rule.id]?.firedWall
+            if (last != null && wallNow - last in 0 until rule.cooldownMin * 60_000L) return@forEach
+            firedAt[rule.id]?.let { if (now - it < rule.cooldownMin * 60_000L) return@forEach }
+            retryAfter[rule.id]?.let { if (now < it) return@forEach }
+            // Перенос «сервер → планшет»: пока серверная автоматизация правила включена, планшет её не дублирует.
+            if (rule.haAutomation.isNotBlank() && entityState(rule.haAutomation) != "off") return@forEach
+            val group = control.kind.group
+            manualHold[group]?.let { if (wallNow < it) return@forEach }
+            leases[group]?.let { (owner, until) -> if (owner != rule.id && wallNow < until) return@forEach }
+            if (!groups.add(group)) return@forEach
+            out += Due(rule, control, occurrence, windowEnd(rule, calendar, minute))
         }
+        return out
     }
 
-    /** Правило выполнено (или попытка сделана): следующая — не раньше паузы правила. */
-    fun fired(rule: EnergyRuleConfig, now: Long) { firedAt[rule.id] = now }
+    /**
+     * Итог попытки: отправлено или «уже установлено» — случай окна занят, группа удержана; отказ — повтор не раньше
+     * [RETRY_MS] и пауза правила не тратится (EC-AUD-012).
+     */
+    fun outcome(due: Due, refused: String?, now: Long, wallNow: Long) {
+        if (refused == null || refused == ALREADY) {
+            memos[due.rule.id] = Memo(due.occurrence, wallNow, done = true)
+            firedAt[due.rule.id] = now
+            retryAfter.remove(due.rule.id)
+            leases[due.control.kind.group] = due.rule.id to maxOf(due.windowEndWall, wallNow + DWELL_MS)
+            dirty = true
+        } else retryAfter[due.rule.id] = now + RETRY_MS
+    }
 
-    fun forget(ruleIds: Set<String>) { firedAt.keys.retainAll(ruleIds) }
+    /** Ручная команда группы: правила этой группы ждут [MANUAL_HOLD_MS] (ручное важнее автоматического). */
+    fun manual(group: String, wallNow: Long) { manualHold[group] = wallNow + MANUAL_HOLD_MS; leases.remove(group) }
+
+    fun forget(ruleIds: Set<String>) {
+        firedAt.keys.retainAll(ruleIds); retryAfter.keys.retainAll(ruleIds)
+        if (memos.keys.retainAll(ruleIds)) dirty = true
+        leases.values.removeAll { it.first !in ruleIds }
+    }
+
+    /** Сохранённое состояние правил (JSON); null — нечего сохранять. */
+    fun save(): String {
+        dirty = false
+        val json = org.json.JSONObject()
+        memos.forEach { (id, m) -> json.put(id, org.json.JSONObject().put("occ", m.occurrence).put("at", m.firedWall).put("done", m.done)) }
+        return json.toString()
+    }
+
+    fun load(saved: String?) {
+        memos.clear()
+        saved?.let { text ->
+            runCatching { org.json.JSONObject(text) }.getOrNull()?.let { json ->
+                json.keys().forEach { id -> json.optJSONObject(id)?.let { m -> memos[id] = Memo(m.optString("occ"), m.optLong("at"), m.optBoolean("done")) } }
+            }
+        }
+        loaded = true
+        dirty = false
+    }
+
+    /** Другой сервер или очистка истории: состояние правил прежнего пространства имён к новому не относится. */
+    fun reset() { memos.clear(); firedAt.clear(); retryAfter.clear(); leases.clear(); manualHold.clear(); loaded = false; firstSeen = null; dirty = false }
 
     companion object {
+        const val ALREADY = "Уже установлено"
+        const val STARTUP_GRACE_MS = 60_000L
+        const val RETRY_MS = 5 * 60_000L
+        const val DWELL_MS = 10 * 60_000L
+        const val MANUAL_HOLD_MS = 2 * 3_600_000L
+
+        /**
+         * Случай окна: дата начала окна в поясе HA (для окна через полночь после полуночи — вчерашняя). Повторный час при
+         * переводе часов назад — тот же случай.
+         */
+        fun occurrence(rule: EnergyRuleConfig, now: Calendar, minute: Int): String {
+            val start = now.clone() as Calendar
+            if (rule.fromMinute > rule.toMinute && minute < rule.toMinute) start.add(Calendar.DAY_OF_MONTH, -1)
+            return "%04d-%02d-%02d@%d".format(start.get(Calendar.YEAR), start.get(Calendar.MONTH) + 1, start.get(Calendar.DAY_OF_MONTH), rule.fromMinute)
+        }
+
+        /** Конец текущего окна (часы, мс). Весь день — до полуночи. */
+        fun windowEnd(rule: EnergyRuleConfig, now: Calendar, minute: Int): Long {
+            val end = now.clone() as Calendar
+            end.set(Calendar.SECOND, 0); end.set(Calendar.MILLISECOND, 0)
+            when {
+                rule.fromMinute == rule.toMinute -> { end.add(Calendar.DAY_OF_MONTH, 1); end.set(Calendar.HOUR_OF_DAY, 0); end.set(Calendar.MINUTE, 0) }
+                rule.fromMinute < rule.toMinute || minute < rule.toMinute -> { end.set(Calendar.HOUR_OF_DAY, rule.toMinute / 60); end.set(Calendar.MINUTE, rule.toMinute % 60) }
+                else -> { end.add(Calendar.DAY_OF_MONTH, 1); end.set(Calendar.HOUR_OF_DAY, rule.toMinute / 60); end.set(Calendar.MINUTE, rule.toMinute % 60) }
+            }
+            return end.timeInMillis
+        }
+
         /** Окно времени правила; через полночь — допустимо; день недели — по началу окна. */
         fun inWindow(rule: EnergyRuleConfig, minute: Int, weekday: Int): Boolean {
             fun dayOk(day: Int) = rule.days == 0 || rule.days and (1 shl day) != 0
@@ -68,16 +183,17 @@ internal class EnergyAutomation {
             }
         }
 
-        /** Условие по живому показанию; неизвестное значение условие не выполняет. */
+        /** Условие по живому показанию; неизвестное значение условие не выполняет. Сеть «есть» — только в норме. */
         fun holds(condition: EnergyRuleConfig.Condition, state: EnergyState): Boolean {
             val value: Double = when (condition.what) {
                 EnergyRuleConfig.SOC -> state.battery.soc.live
                 EnergyRuleConfig.PV -> state.pv.power.live
                 EnergyRuleConfig.HOUSE -> state.house.power.live
+                // «Сеть неисправна» — ни «есть», ни «нет»: условие не выполняется (EC-AUD-002).
                 EnergyRuleConfig.GRID -> when (state.grid.status) {
-                    EnergyState.GridStatus.PRESENT, EnergyState.GridStatus.FAULTY -> 1.0
+                    EnergyState.GridStatus.PRESENT -> 1.0
                     EnergyState.GridStatus.ABSENT -> 0.0
-                    EnergyState.GridStatus.UNKNOWN -> null
+                    EnergyState.GridStatus.FAULTY, EnergyState.GridStatus.UNKNOWN -> null
                 }
                 else -> null
             } ?: return false
@@ -90,50 +206,12 @@ internal class EnergyAutomation {
             rule.conditions.forEach { c -> append(", если ").append(EnergyRuleConfig.SUBJECTS[c.what] ?: c.what).append(if (c.below) " меньше " else " больше ").append(EnergyText.number(c.value, 0)) }
             if (rule.executor == EnergyRuleConfig.Executor.HA) append(" — выполняет Home Assistant: ").append(rule.haAutomation.ifBlank { "автоматизация не выбрана" })
             else append(" → ").append(control?.label ?: "функция не выбрана").append(": ").append(rule.value.ifBlank { "значение не задано" })
+            if (rule.damaged.isNotEmpty()) append(" · повреждено: ").append(rule.damaged)
         }
 
         fun clock(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
         val DAYS = listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 
-        /**
-         * Текст автоматизации для Home Assistant (YAML): панель не умеет сама записывать автоматизации на сервер, поэтому
-         * даёт готовый текст — его добавляют в HA вручную, а потом привязывают к правилу как `automation.*`.
-         */
-        fun yaml(rule: EnergyRuleConfig, control: EnergyControlConfig?, config: EnergyConfig): String = buildString {
-            fun source(role: String) = config.role(role).sources.firstOrNull()?.entityId ?: "sensor.ВЫБЕРИТЕ_ДАТЧИК"
-            append("# Энергоцентр: «").append(rule.name).append("». Добавьте в automations.yaml и проверьте сущности.\n")
-            append("- id: energy_center_").append(rule.id.filter { it.isLetterOrDigit() || it == '_' }).append('\n')
-            append("  alias: \"Энергоцентр: ").append(rule.name.replace("\"", "'")).append("\"\n")
-            append("  mode: single\n")
-            append("  trigger:\n")
-            if (rule.fromMinute != rule.toMinute) append("    - platform: time\n      at: \"").append(clock(rule.fromMinute)).append(":00\"\n")
-            rule.conditions.forEach { c ->
-                when (c.what) {
-                    EnergyRuleConfig.GRID -> append("    - platform: state\n      entity_id: ").append(source(EnergyRoles.GRID_PRESENT)).append("\n      to: \"").append(if (c.below) "off" else "on").append("\"\n")
-                    else -> {
-                        val role = when (c.what) { EnergyRuleConfig.SOC -> EnergyRoles.BAT_SOC; EnergyRuleConfig.PV -> EnergyRoles.PV_POWER; else -> EnergyRoles.HOUSE_POWER }
-                        append("    - platform: numeric_state\n      entity_id: ").append(source(role)).append("\n      ").append(if (c.below) "below: " else "above: ")
-                            .append(EnergyText.number(c.value, 0).replace(',', '.')).append('\n')
-                    }
-                }
-            }
-            append("  condition:\n")
-            if (rule.fromMinute != rule.toMinute) append("    - condition: time\n      after: \"").append(clock(rule.fromMinute)).append(":00\"\n      before: \"").append(clock(rule.toMinute)).append(":00\"\n")
-            rule.conditions.filter { it.what != EnergyRuleConfig.GRID }.forEach { c ->
-                val role = when (c.what) { EnergyRuleConfig.SOC -> EnergyRoles.BAT_SOC; EnergyRuleConfig.PV -> EnergyRoles.PV_POWER; else -> EnergyRoles.HOUSE_POWER }
-                append("    - condition: numeric_state\n      entity_id: ").append(source(role)).append("\n      ").append(if (c.below) "below: " else "above: ")
-                    .append(EnergyText.number(c.value, 0).replace(',', '.')).append('\n')
-            }
-            append("  action:\n")
-            val entity = control?.entityId?.ifBlank { null } ?: "select.ВЫБЕРИТЕ_СУЩНОСТЬ"
-            when (entity.substringBefore('.')) {
-                "select", "input_select" -> append("    - service: ").append(entity.substringBefore('.')).append(".select_option\n      target:\n        entity_id: ").append(entity)
-                    .append("\n      data:\n        option: \"").append(rule.value).append("\"\n")
-                "number", "input_number" -> append("    - service: ").append(entity.substringBefore('.')).append(".set_value\n      target:\n        entity_id: ").append(entity)
-                    .append("\n      data:\n        value: ").append(rule.value.replace(',', '.')).append('\n')
-                else -> append("    - service: homeassistant.turn_").append(if (rule.value == "off") "off" else "on").append("\n      target:\n        entity_id: ").append(entity).append('\n')
-            }
-        }
     }
 }
 

@@ -397,11 +397,11 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         config.rules.forEach { rule ->
             val control = config.controls.firstOrNull { it.id == rule.controlId }
             val permission = when {
-                !rule.armed -> "не разрешено"
+                !rule.effectiveArmed -> if (rule.armed) "изменено после разрешения — разрешите заново" else "не разрешено"
                 writeBlock != null -> "сохранённое разрешение"
                 else -> "разрешено"
             }
-            add(Row(ROW_PAIR, rule.name.ifBlank { "Правило" }, permission, if (rule.armed && writeBlock == null) EnergyFlowView.GRID else EnergyFlowView.NEUTRAL, "rule_${rule.id}"))
+            add(Row(ROW_PAIR, rule.name.ifBlank { "Правило" }, permission, if (rule.effectiveArmed && writeBlock == null) EnergyFlowView.GRID else EnergyFlowView.NEUTRAL, "rule_${rule.id}"))
             add(Row(ROW_NOTE, EnergyAutomation.describe(rule, control), EnergyFlowView.SECONDARY, "rule_d_${rule.id}"))
             if (rule.executor == EnergyRuleConfig.Executor.HA && rule.haAutomation.isNotBlank() && commands != null) {
                 // Правило сервера: панель только включает и выключает готовую автоматизацию и показывает её состояние.
