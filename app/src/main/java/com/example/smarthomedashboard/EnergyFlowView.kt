@@ -434,7 +434,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
                 val cut = spaces.minByOrNull { abs(it - text.length / 2) }
                 if (cut == null) listOf(text) else listOf(text.substring(0, cut), text.substring(cut + 1))
             }
-        }.map { it.trim().replaceFirstChar { c -> c.uppercase() } }
+        }.mapIndexed { i, line -> line.trim().let { if (i == 0 || parts.size >= 2) it.replaceFirstChar { c -> c.uppercase() } else it } }
         // Обе строки — одного размера: по более длинной.
         size = lines.minOf { fitted(it, size, limit, heavy = false) }
         val step = size * 1.2f

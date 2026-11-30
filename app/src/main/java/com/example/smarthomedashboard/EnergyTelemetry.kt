@@ -308,7 +308,7 @@ internal object EnergyUnits {
         val lower = raw.lowercase(Locale.ROOT)
         when (kind) {
             EnergyRoles.Kind.PERCENT -> return if (lower == "%") 1.0 else null
-            EnergyRoles.Kind.TEMPERATURE -> return if (lower in setOf("°c", "c", "°с", "°f", "f", "k")) 1.0 else null
+            EnergyRoles.Kind.TEMPERATURE -> return if (lower in setOf("°c", "c", "°с", "с", "c°", "с°", "℃", "°f", "f", "k")) 1.0 else null
             EnergyRoles.Kind.BINARY, EnergyRoles.Kind.TEXT, EnergyRoles.Kind.NUMBER -> return 1.0
             else -> {}
         }

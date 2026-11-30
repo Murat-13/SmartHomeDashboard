@@ -302,6 +302,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
             s.link.title != null -> s.link.title
             s.conflicts.isNotEmpty() -> "датчики расходятся: ${s.conflicts.first()}"
             s.backups.isNotEmpty() -> "работает резервный датчик: ${s.backups.first()}"
+            s.attention.isNotEmpty() -> "замечания: ${s.attention.first().lowercase()}" + if (s.attention.size > 1) " и ещё ${s.attention.size - 1}" else ""
             else -> "в порядке"
         }
         add(Row(ROW_PAIR, "Данные", quality.orEmpty(), if (quality == "в порядке") EnergyFlowView.GRID else EnergyFlowView.AMBER, "quality"))

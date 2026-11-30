@@ -20,7 +20,9 @@ internal data class EnergyState(
     val backups: List<String>,
     val conflicts: List<String>,
     /** Критичные роли без пригодного значения при живой связи с HA (недоступно, устарело, не подтверждено, ошибка). */
-    val dataGaps: List<String> = emptyList()
+    val dataGaps: List<String> = emptyList(),
+    /** Настроенные показания с замечанием — для сводки «Данные» (подробно — во вкладке «Диагностика»). */
+    val attention: List<String> = emptyList()
 ) {
     enum class Link(val title: String?) { OK(null), SYNCING("Синхронизация с Home Assistant…"), OFFLINE("Нет связи с Home Assistant") }
     enum class GridStatus(val title: String) { PRESENT("СЕТЬ ЕСТЬ"), ABSENT("СЕТИ НЕТ"), FAULTY("СЕТЬ НЕИСПРАВНА"), UNKNOWN("НЕТ ДАННЫХ") }
@@ -227,8 +229,11 @@ internal object EnergyModel {
             // «Не подтверждено» — не потеря данных: число могло просто не меняться (ночью, в покое).
             def.label.takeIf { m.configured && (m.quality == EnergyQuality.UNAVAILABLE || m.quality == EnergyQuality.STALE || m.quality == EnergyQuality.INVALID) }
         }
+        // Настроенные показания с замечанием (не подтверждено, неверное, устарело, недоступно) — для сводки «Данные».
+        val attention = tele.all.filter { (id, m) -> m.configured && defs.containsKey(id) && m.quality != EnergyQuality.VALID &&
+            m.quality != EnergyQuality.ESTIMATED && m.quality != EnergyQuality.PARTIAL && m.quality != EnergyQuality.MANUAL }.keys.map { defs[it]?.label ?: it }
         return EnergyState(demo, link, grid, pv, battery, house, inverter, flows, balance,
-            hint(link, grid, house, battery, inverter, flows), sky(tele), backups, conflicts, gaps)
+            hint(link, grid, house, battery, inverter, flows), sky(tele), backups, conflicts, gaps, attention = attention)
     }
 
     /** Роли, без которых нельзя судить о системе: их потеря при живой связи — событие «нет данных». */
@@ -436,13 +441,29 @@ internal object EnergyModel {
         return deltas.maxOrNull()
     }
 
+    /**
+     * Заряд, который в HA давно не менялся (подтверждение только по last_updated), — не обязательно застывший: при малой
+     * мощности он и не должен меняться. Если по свежей мощности АКБ за это время не могло уйти и 1 % ёмкости, значение
+     * считается подтверждённым. Метка устройства и heartbeat (STALE) так не обходятся.
+     */
+    internal fun steadySoc(soc: EnergyMeasure, power: EnergyMeasure, capacityKwh: Double): EnergyMeasure {
+        if (soc.quality != EnergyQuality.UNCONFIRMED || soc.value == null || !soc.reason.startsWith("не обновлялось")) return soc
+        val age = soc.ageMs ?: return soc
+        val watts = power.live ?: return soc
+        if (capacityKwh <= 0) return soc
+        val movedKwh = abs(watts) * age / 3_600_000.0 / 1_000.0
+        return if (movedKwh < capacityKwh * 0.01) soc.copy(quality = EnergyQuality.VALID, reason = "не менялся ${EnergyText.lasting(age)} — так и должно быть при этой мощности")
+            else soc
+    }
+
     private fun battery(config: EnergyConfig, tele: EnergyTelemetry, memory: EnergyMemory, now: Long, idle: Double): EnergyState.Bat {
         val blocks = config.batteries.mapIndexed { i, b ->
             val n = i + 1
             val voltage = tele.of(EnergyRoles.bat(n, "voltage"))
             val current = tele.of(EnergyRoles.bat(n, "current"))
             val direct = tele.of(EnergyRoles.bat(n, "power"))
-            EnergyState.Block(n, b.name, tele.of(EnergyRoles.bat(n, "soc")), if (direct.configured) direct else product(voltage, current),
+            val power = if (direct.configured) direct else product(voltage, current)
+            EnergyState.Block(n, b.name, steadySoc(tele.of(EnergyRoles.bat(n, "soc")), power, b.capacityKwh), power,
                 voltage, current, tele.of(EnergyRoles.bat(n, "temperature")), b.capacityKwh)
         }
         val single = blocks.size == 1
