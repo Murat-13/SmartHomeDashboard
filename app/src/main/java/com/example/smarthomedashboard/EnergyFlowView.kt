@@ -289,7 +289,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
                 set(rPv, 0.02f, 0.10f, 0.335f, 0.355f)
                 set(rGrid, 0.02f, 0.375f, 0.335f, 0.63f)
                 set(rInv, 0.43f, 0.215f, 0.57f, 0.535f)
-                set(rHouse, 0.69f, 0.20f, 0.98f, 0.57f)
+                set(rHouse, 0.67f, 0.20f, 0.98f, 0.57f)
                 set(rBat, 0.02f, 0.655f, 0.98f, 0.965f)
             }
         }
@@ -377,7 +377,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         var shown = text
         var width = textPaint.measureText(shown)
         if (width > maxWidth) {
-            s = (size * maxWidth / width * 0.985f).coerceAtLeast(size * minScale)
+            s = (size * maxWidth / width * 0.97f).coerceAtLeast(size * minScale)
             textPaint.textSize = s
             width = textPaint.measureText(shown)
             while (width > maxWidth && shown.length > 2) {
@@ -387,6 +387,35 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         }
         val left = when (align) { Paint.Align.LEFT -> x; Paint.Align.CENTER -> x - width / 2; else -> x - width }
         labels += Label(zone, shown, x, baseline, s, color, align, bold, left, left + width, baseline - s * 0.80f, baseline + s * 0.22f)
+    }
+
+    /**
+     * Доля ширины блока под значок слева. В вытянутом блоке — [max]; в почти квадратном (раскрытая карточка) значок уже,
+     * чтобы числу хватило места и оно не обрезалось.
+     */
+    private fun iconColumn(r: RectF, max: Float) = (max * (r.width() / r.height() / 1.9f).coerceAtMost(1f)).coerceAtLeast(max * 0.65f)
+    private fun pvColumn() = iconColumn(rPv, 0.31f)
+    private fun gridColumn() = iconColumn(rGrid, 0.28f)
+    private fun houseColumn() = if (tall) 0.34f else iconColumn(rHouse, 0.30f)
+
+    private fun gridIconSize() = min(rGrid.height() * 0.50f, rGrid.width() * (gridColumn() - 0.04f))
+    /** Правый край вышки в блоке «Внешняя сеть» (для проверок). */
+    internal fun gridIconRight() = rGrid.left + rGrid.width() * 0.06f + gridIconSize()
+
+    /** Размер жирной подписи, при котором [text] помещается в [maxWidth] (не больше [size]). */
+    private fun fitted(text: String, size: Float, maxWidth: Float): Float {
+        if (text.isEmpty()) return size
+        textPaint.typeface = bold; textPaint.textSize = size
+        var s = size
+        var width = textPaint.measureText(text)
+        // Ширина растёт с размером не строго пропорционально (подгонка шрифта под пиксели) — проверяем результат.
+        repeat(4) {
+            if (width <= maxWidth) return s
+            s *= maxWidth / width * 0.99f
+            textPaint.textSize = s
+            width = textPaint.measureText(text)
+        }
+        return s
     }
 
     private fun buildLabels() {
@@ -408,7 +437,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
                     s.grid.status == EnergyState.GridStatus.ABSENT && s.grid.outageText.isNotEmpty() && !tall -> s.hint.ifBlank { s.grid.outageText }
                     else -> s.hint
                 }
-                val limit = if (tall) width * 0.92f else (rHouse.left - rPv.right) * 0.98f
+                val limit = if (tall) width * 0.92f else (rHouse.left - rPv.right) * 0.92f
                 val hintX = if (tall) r.centerX() else (rPv.right + rHouse.left) / 2f
                 put(Zone.STATUS, line, hintX, r.bottom + r.height() * (if (tall) 0.48f else 0.40f), r.height() * 0.24f * k, SECONDARY, Paint.Align.CENTER, false, limit)
             }
@@ -416,12 +445,23 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         if (detail == Detail.MINI) { miniLabels(s); return }
         // Мощность у солнца, сети и дома — одного размера: как в блоке «Внешняя сеть» (слово владельца 30.11).
         // В книжной раскладке «Дом» ниже блока сети — тогда общий размер берётся по самому низкому блоку.
-        val valueSize = minOf(rGrid.height(), rPv.height(), if (tall) rHouse.height() else rHouse.height() * 0.72f) * 0.36f
+        val baseSize = minOf(rGrid.height(), rPv.height(), if (tall) rHouse.height() else rHouse.height() * 0.72f) * 0.36f
+        // Длинное число («2,84 кВт») ужалось бы под свою ширину и стало мельче короткого («0 Вт») — поэтому все три
+        // берут размер самого тесного, всегда одним размером.
+        val gridText = if (s.grid.status == EnergyState.GridStatus.ABSENT) "нет" else power(s.grid.power, signed = (s.grid.power.number ?: 0.0) < 0)
+        val pvX = rPv.left + rPv.width() * (0.035f + pvColumn() + 0.025f)
+        val gridX = rGrid.left + rGrid.width() * (0.06f + gridColumn())
+        val houseX = rHouse.left + rHouse.width() * (if (tall) 0.42f else 0.05f + houseColumn() + 0.03f)
+        val valueSize = minOf(
+            fitted(power(s.pv.power), baseSize, rPv.right - pvX - rPv.width() * 0.04f),
+            fitted(gridText, baseSize, rGrid.right - gridX - rGrid.width() * 0.04f),
+            fitted(power(s.house.power), baseSize, rHouse.right - houseX - rHouse.width() * 0.04f),
+        ).coerceAtLeast(baseSize * 0.4f)
 
         // Солнце.
         run {
             val r = rPv
-            val x = r.left + r.width() * 0.40f
+            val x = pvX
             val maxW = r.right - x - r.width() * 0.04f
             put(Zone.PV, "Солнце", x, r.top + r.height() * 0.27f, r.height() * 0.15f * k, SECONDARY, maxWidth = maxW)
             val partial = s.pv.power.quality == EnergyQuality.PARTIAL
@@ -434,11 +474,11 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         // Внешняя сеть.
         run {
             val r = rGrid
-            val x = r.left + r.width() * 0.34f
+            val x = gridX
             val maxW = r.right - x - r.width() * 0.04f
             val tint = if (s.grid.status == EnergyState.GridStatus.ABSENT) RED else SECONDARY
             put(Zone.GRID, "Внешняя сеть", x, r.top + r.height() * 0.27f, r.height() * 0.15f * k, tint, maxWidth = maxW)
-            val text = if (s.grid.status == EnergyState.GridStatus.ABSENT) "нет" else power(s.grid.power, signed = (s.grid.power.number ?: 0.0) < 0)
+            val text = gridText
             put(Zone.GRID, text, x, r.top + r.height() * 0.62f, valueSize, if (s.grid.status == EnergyState.GridStatus.ABSENT) RED else valueColor(s.grid.power, statusColor),
                 bold = true, maxWidth = maxW, minScale = 0.4f)
             val second = when {
@@ -452,7 +492,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         // Дом.
         run {
             val r = rHouse
-            val x = r.left + r.width() * (if (tall) 0.42f else 0.44f)
+            val x = houseX
             val maxW = r.right - x - r.width() * 0.04f
             val top = if (tall) r.top else r.top + r.height() * 0.14f
             val hgt = if (tall) r.height() else r.height() * 0.72f
@@ -504,7 +544,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         val cx = r.left + r.width() * (if (tall) 0.60f else 0.50f)
         val middle = r.width() * (if (tall) 0.34f else 0.24f)
         put(Zone.BATTERY, b.direction.title, cx, r.top + h * 0.22f, h * 0.14f * k, directionColor(b.direction), Paint.Align.CENTER, false, middle)
-        put(Zone.BATTERY, power(b.power, signed = true), cx, r.top + h * 0.54f, h * 0.30f, valueColor(b.power, Color.WHITE), Paint.Align.CENTER, true, middle, 0.4f)
+        put(Zone.BATTERY, power(b.power, signed = true), cx, r.top + h * 0.55f, h * 0.34f, valueColor(b.power, Color.WHITE), Paint.Align.CENTER, true, middle, 0.4f)
         if (full && !tall) put(Zone.BATTERY, EnergyText.volts(shown(b.voltage)), cx, r.top + h * 0.78f, h * 0.16f * k.coerceAtMost(1.1f), TEXT, Paint.Align.CENTER, false, middle)
         if (!tall) {
             val right = r.right - pad
@@ -612,7 +652,11 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             glass(canvas, rPv, SUN, unit * 0.42f, 1f)
             drawSky(canvas, s)
             glass(canvas, rGrid, statusColor, unit * 0.42f, glow)
-            drawPylon(canvas, rGrid.left + rGrid.width() * 0.06f, rGrid.top + rGrid.height() * 0.25f, rGrid.height() * 0.50f, statusColor)
+            run {
+                // Вышка — в своей колонке слева от текста (текст сразу за ней), в любой пропорции блока.
+                val size = gridIconSize()
+                drawPylon(canvas, rGrid.left + rGrid.width() * 0.06f, rGrid.centerY() - size / 2f, size, statusColor)
+            }
             drawInverter(canvas, s)
             glass(canvas, rHouse, HOME, unit * 0.42f, 1f)
             drawHouse(canvas, s)
@@ -649,7 +693,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
 
     private fun drawPrecipitation(canvas: Canvas, s: EnergyState) {
         val r = rPv
-        val box = min(r.height() * 0.84f, r.width() * 0.34f)
+        val box = min(r.height() * 0.84f, r.width() * pvColumn())
         val left = r.left + r.width() * 0.035f
         val top = r.centerY() - box / 2f
         val snow = s.sky.weather == EnergyState.Weather.SNOW
@@ -774,7 +818,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     /** Небо и панели в левой части блока «Солнце»: только здесь, чисел не перекрывает. */
     private fun drawSky(canvas: Canvas, s: EnergyState) {
         val r = rPv
-        val box = min(r.height() * 0.84f, r.width() * 0.34f)
+        val box = min(r.height() * 0.84f, r.width() * pvColumn())
         val left = r.left + r.width() * 0.035f
         val top = r.centerY() - box / 2f
         canvas.withClip(left, top, left + box, top + box) { drawSkyInside(this, s, left, top, box) }
@@ -908,7 +952,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     /** Дом: обобщённая миниатюра; окно — отдельный слой, его свет меняется плавно. */
     private fun drawHouse(canvas: Canvas, s: EnergyState) {
         val r = rHouse
-        val box = if (tall) min(r.height() * 0.86f, r.width() * 0.34f) else min(r.height() * 0.74f, r.width() * 0.36f)
+        val box = if (tall) min(r.height() * 0.86f, r.width() * houseColumn()) else min(r.height() * 0.74f, r.width() * houseColumn())
         val left = r.left + r.width() * 0.05f
         val top = r.centerY() - box * 0.50f
         val dark = s.house.powered == false

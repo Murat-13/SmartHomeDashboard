@@ -86,7 +86,8 @@ class EnergyCenterVisualTest {
     }
 
     private val sizes = listOf("эталон" to (1536 to 864), "стенд" to (1920 to 1200), "широкий" to (2000 to 1200), "плитка" to (960 to 540),
-        "небольшая" to (560 to 320), "средняя" to (440 to 250), "мини" to (300 to 170), "портрет" to (620 to 980))
+        "небольшая" to (560 to 320), "средняя" to (440 to 250), "мини" to (300 to 170), "портрет" to (620 to 980),
+        "раскрытая" to (1100 to 980))
 
     @Test fun everyScenarioRendersWithoutOverlapsAtAllSizes() {
         EnergyDemo.scenarios.forEach { scenario ->
@@ -94,8 +95,15 @@ class EnergyCenterVisualTest {
                 for (step in scenario.steps.indices) {
                     val v = view(scenario.id, size.first, size.second, step)
                     val name = "${scenario.id}_${sizeName}" + if (scenario.animated) "_$step" else ""
+                    if (sizeName == "эталон" || sizeName == "раскрытая" || sizeName == "портрет" || sizeName == "мини" || (sizeName == "плитка" && step == 0)) save(v, name)
                     assertLabelsFit(v, name)
-                    if (sizeName == "эталон" || sizeName == "портрет" || sizeName == "мини" || (sizeName == "плитка" && step == 0)) save(v, name)
+                    if (sizeName != "мини") v.labels.filter { it.zone == EnergyFlowView.Zone.GRID }.forEach {
+                        assertTrue("$name: вышка заезжает на «${it.text}»", v.gridIconRight() <= it.left)
+                    }
+                    if (sizeName != "мини" && sizeName != "портрет") {
+                        val values = v.labels.filter { it.bold && it.zone in setOf(EnergyFlowView.Zone.PV, EnergyFlowView.Zone.GRID, EnergyFlowView.Zone.HOUSE) }
+                        assertEquals("$name: мощность солнца, сети и дома одного размера: ${values.map { it.text to it.size }}", 1, values.map { it.size }.distinct().size)
+                    }
                 }
             }
         }
