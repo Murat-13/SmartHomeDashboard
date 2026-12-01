@@ -49,7 +49,8 @@ internal object EnergyCapabilities {
         Need.SOC -> s.battery.soc.live != null
         Need.GRID -> s.grid.status == EnergyState.GridStatus.PRESENT || s.grid.status == EnergyState.GridStatus.ABSENT
         Need.GRID_PRESENT -> s.grid.status == EnergyState.GridStatus.PRESENT
-        Need.NO_FAULT -> s.inverter.fault == null && !s.inverter.faultUnknown
+        // «Аварии нет» — только если её есть кому показать: без датчика аварии отсутствие аварии не подтверждено (EC-REV-002).
+        Need.NO_FAULT -> s.inverter.faultWatched && s.inverter.fault == null && !s.inverter.faultUnknown
     }
 
     /** Сущность принадлежит BMS: так названа или служит показанием АКБ/ячеек этой системы. Записи в неё запрещены. */
@@ -287,7 +288,8 @@ internal class EnergyCommands(
             ServiceCommandResult.ACKNOWLEDGED -> {
                 op.acked = true
                 if (shape(op.control) == Shape.TRIGGER) finish(systemId, op, Phase.STARTED, "HA принял запуск; результата он не сообщает")
-                else if (op.factSeen || confirmed(op)) finish(systemId, op, Phase.DONE, evidence(op))
+                // Факт проверяется заново и на ответе HA: совпадение, откатившееся до ответа, — не «выполнено» (EC-REV-005).
+                else if (confirmed(op)) finish(systemId, op, Phase.DONE, evidence(op))
                 else publish(systemId, op, Phase.WAITING, "HA принял команду; ждём факт")
             }
             ServiceCommandResult.REJECTED -> if (op.factSeen) finish(systemId, op, Phase.UNCONFIRMED, "HA отклонил команду, но значение совпало — проверьте")
@@ -311,7 +313,8 @@ internal class EnergyCommands(
     /** Факт совпал с целью и обновлён после отправки этой команды в этом же соединении. */
     private fun confirmed(op: Pending): Boolean {
         if (op.generation != generation() || !same(op.control, current(op.control), op.target)) return false
-        val updated = inputs().updatedAt(op.control.readback) ?: return true   // без меток времени (старый HA, тесты) — как раньше
+        // Без метки времени нельзя сказать, что факт обновлён после отправки: такое совпадение не подтверждает (EC-REV-005).
+        val updated = inputs().updatedAt(op.control.readback) ?: return false
         return updated >= op.sentWall
     }
 

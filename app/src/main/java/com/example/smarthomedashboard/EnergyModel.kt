@@ -81,7 +81,9 @@ internal data class EnergyState(
     data class Inv(val name: String, val model: String, val modeRaw: String?, val mode: String, val online: Boolean?,
                    val fault: String?, val warning: String?, val loadPct: Double?, val temperature: EnergyMeasure,
                    /** Датчик аварии инвертора или BMS выбран, но значения нет: «аварии нет» не утверждается (EC-AUD-030). */
-                   val faultUnknown: Boolean = false)
+                   val faultUnknown: Boolean = false,
+                   /** Выбран хотя бы один датчик аварии инвертора или BMS: без него «аварии нет» не подтверждено (EC-REV-002). */
+                   val faultWatched: Boolean = false)
 
     /** Поток по проводу: [watts] ≥ 0; [inward] — к инвертору (для дома — от инвертора к дому). Неподтверждённый поток не активен. */
     data class Flow(val active: Boolean = false, val watts: Double = 0.0, val inward: Boolean = true)
@@ -447,11 +449,15 @@ internal object EnergyModel {
     /**
      * Заряд, который в HA давно не менялся (подтверждение только по last_updated), — не обязательно застывший: при малой
      * мощности он и не должен меняться. Если по свежей мощности АКБ за это время не могло уйти и 1 % ёмкости, значение
-     * считается подтверждённым. Метка устройства и heartbeat (STALE) так не обходятся.
+     * считается подтверждённым. Метка устройства и heartbeat (STALE) так не обходятся. Заряд старше 12 ч так не
+     * подтверждается: одно свежее показание мощности не говорит, что было все эти часы (EC-REV-001).
      */
+    internal const val STEADY_SOC_MAX_MS = 12 * 3_600_000L
+
     internal fun steadySoc(soc: EnergyMeasure, power: EnergyMeasure, capacityKwh: Double): EnergyMeasure {
         if (soc.quality != EnergyQuality.UNCONFIRMED || soc.value == null || !soc.reason.startsWith("не обновлялось")) return soc
-        val age = soc.ageMs ?: return soc
+        // Мгновенная мощность говорит о покое сейчас, а не за весь возраст заряда: дольше [STEADY_SOC_MAX_MS] так не подтверждается.
+        val age = soc.ageMs?.takeIf { it <= STEADY_SOC_MAX_MS } ?: return soc
         val watts = power.live ?: return soc
         if (capacityKwh <= 0) return soc
         val movedKwh = abs(watts) * age / 3_600_000.0 / 1_000.0
@@ -530,7 +536,7 @@ internal object EnergyModel {
             else -> ""
         }
         return EnergyState.Inv(config.inverterName, config.inverterModel, modeRaw, mode, online, fault, flag(EnergyRoles.INV_WARNING), load,
-            tele.of(EnergyRoles.INV_TEMPERATURE), faultUnknown)
+            tele.of(EnergyRoles.INV_TEMPERATURE), faultUnknown, faultRoles.any { tele.of(it).configured })
     }
 
     /** Подпись режима по тексту датчика. Числовые коды у каждого инвертора свои — показываются как есть. */

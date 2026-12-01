@@ -65,7 +65,9 @@ class EnergyCenterAuditDTest {
         assertTrue(armed.effectiveArmed)
         val changed = armed.copy(value = "SOL")
         assertFalse("смысл изменился — разрешение не действует", changed.effectiveArmed)
-        assertTrue("имя и пауза — не смысл", armed.copy(name = "Другое", cooldownMin = 60).effectiveArmed)
+        assertTrue("имя — не смысл", armed.copy(name = "Другое").effectiveArmed)
+        // Пауза — часть смысла: короче пауза, чаще команды (перепроверка EC-REV-007, изменено намеренно).
+        assertFalse(armed.copy(cooldownMin = armed.cooldownMin + 30).effectiveArmed)
         // Старое разрешение без версии (до исправления) — не разрешение.
         assertFalse(armed.copy(armedHash = "").effectiveArmed)
         // Временное действие у правила планшета разрешить нельзя: предел должен быть в HA.

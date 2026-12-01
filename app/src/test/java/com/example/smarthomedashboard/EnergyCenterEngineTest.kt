@@ -361,6 +361,9 @@ class EnergyCenterEngineTest {
         override fun state(id: String) = states[id]
         override fun attributes(id: String) = attributes[id]
         override fun stale(id: String) = false
+        // Настоящий HA присылает метку каждого состояния; здесь значения меняются по ходу теста — считаются свежими.
+        // Факт без метки команду не подтверждает (EC-REV-005).
+        override fun updatedAt(id: String): Long = Long.MAX_VALUE
         fun send(domain: String, service: String, id: String, data: Map<String, Any>, result: (ServiceCommandResult) -> Unit): Boolean {
             if (!accept) return false
             calls += "$domain.$service $id $data"; results += result; return true

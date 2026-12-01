@@ -94,11 +94,26 @@ class MainViewModel : ViewModel() {
     private var identityEpoch = 0
     /** Запрос get_config этой эпохи уже идёт или ждёт повтора. */
     private var identifying = false
+    /**
+     * Полный снимок состояний пришёл по текущему сокету. Сбрасывается при разрыве, новом подключении и переходе на другой
+     * адрес — но не в onConnected: снимок нового сокета бывает обработан раньше этого вызова.
+     */
+    private var snapshotSeen = false
+    /**
+     * Ключ сервера, опознанного раньше снимка своей эпохи. «Энергоцентр» получает его только вместе со снимком того же
+     * соединения: после перехода на другой адрес без разрыва прежний снимок не считается данными нового сервера (EC-REV-004).
+     */
+    private var energyKeyPending: String? = null
+
+    private fun bindEnergy(key: String) {
+        if (snapshotSeen) energy.setInstance(key) else energyKeyPending = key
+    }
 
     /** Новая сессия или адрес: сервер ещё не опознан — «Энергоцентр» не пишет историю и не привязывает команды. */
     private fun quarantineServer() {
         identityEpoch++
         identifying = false
+        energyKeyPending = null
         devices.clock.reset()
         energy.setInstance(null)
         _uiState.update { it.copy(haSession = it.haSession.copy(serverKey = null)) }
@@ -138,7 +153,7 @@ class MainViewModel : ViewModel() {
             }
             PowerHistoryRecorder.instanceKey(config)?.let { key ->
                 powerHistory?.setInstance(key)
-                energy.setInstance(key)
+                bindEnergy(key)
                 _uiState.update { it.copy(haSession = it.haSession.copy(serverKey = key)) }
             }
         }
@@ -223,6 +238,7 @@ class MainViewModel : ViewModel() {
         commands.disconnected()
         powerHistory?.onDisconnected()
         quarantineServer()
+        snapshotSeen = false
         val currentGeneration = ++generation
         webSocket?.disconnect()
         configuration = nextConfiguration
@@ -257,6 +273,8 @@ class MainViewModel : ViewModel() {
                         }
                         // Снимок текущей сессии принят до отрисовки: карточки видят данные достоверными.
                         _uiState.update { it.copy(haSession = it.haSession.copy(synced = it.haSession.connected)) }
+                        snapshotSeen = true
+                        energyKeyPending?.let { key -> energyKeyPending = null; energy.setInstance(key) }
                         val callback = snapshotCallback
                         if (callback != null) callback(states.map { it.entityId })
                         else states.forEach { stateCallback?.invoke(it.entityId, it.state, it.attributes) }
@@ -282,6 +300,7 @@ class MainViewModel : ViewModel() {
                     commands.disconnected()
                     powerHistory?.onDisconnected()
                     energy.onDisconnected()
+                    snapshotSeen = false
                     quarantineServer()
                     _uiState.update { it.copy(connectionStatus = ConnectionStatus.Disconnected, haSession = HaSession()) }
                 }
@@ -298,6 +317,8 @@ class MainViewModel : ViewModel() {
             onEndpointSwitched = {
                 if (generation == currentGeneration) {
                     powerHistory?.onEndpointSwitched()
+                    // Снимок прежнего сокета — не снимок нового: сервер «Энергоцентру» — только вместе со свежим (EC-REV-004).
+                    snapshotSeen = false
                     // Адреса могут вести к разным HA: до ответа get_config «Энергоцентр» сервер не знает.
                     quarantineServer()
                     identifyServer(currentGeneration)

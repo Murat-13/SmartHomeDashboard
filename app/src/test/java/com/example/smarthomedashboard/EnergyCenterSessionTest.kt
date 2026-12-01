@@ -79,6 +79,8 @@ class EnergyCenterSessionTest {
         val config = EnergyConfig(roles = mapOf(EnergyRoles.BAT_SOC to EnergyConfig.Role(EnergyRoles.BAT_SOC, listOf(EnergyConfig.Source("sensor.soc")))))
         model.energy.setConfigs(listOf(config))
         model.connectWebSocket(serverA.url("/").toString(), "artificial-token", autoReconnect = false)
+        // Сервер «Энергоцентру» — только вместе со снимком своего соединения (EC-REV-004): плитка подписана на свои датчики.
+        model.subscribeEntities(emptyList())
         await { model.energy.instance != null }
         val keyA = model.energy.instance
         assertEquals(keyA, model.uiState.value.haSession.serverKey)

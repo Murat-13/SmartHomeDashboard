@@ -278,6 +278,8 @@ internal class EnergyHub {
             maintain(system, namespace, now, wall, state)
             backfill(system, namespace, wall)
         }
+        // Заряд пропал или не подтверждён — прежний прогноз снимается сразу, а не в следующий такт расчёта (EC-REV-010).
+        if (state.battery.soc.live == null) dropForecast(system)
         val hour = Calendar.getInstance(zone).apply { timeInMillis = wall }.get(Calendar.HOUR_OF_DAY)
         // Оповещение о резерве — только по свежему прогнозу (EC-AUD-015).
         val freshNight = system.nightForecast?.takeIf { wall - it.computedAt <= 2 * FORECAST_MS }
@@ -411,6 +413,8 @@ internal class EnergyHub {
         if (now - system.maintainedAt >= MAINTAIN_MS || system.maintainedAt == 0L) {
             system.maintainedAt = now
             val keep = system.config.history
+            // Предел считается здесь, в главном потоке: список систем меняется только в нём (EC-REV-013).
+            val budget = budgetBytes()
             io.execute {
                 try {
                     // Только целые часы: неполный час не заменяет уже посчитанный.
@@ -418,7 +422,7 @@ internal class EnergyHub {
                     db.rollHours(namespace, to - 3 * EnergyStore.HOUR_MS, to)
                     db.retain(namespace, wall, keep)
                     // Общий предел размера базы — для всех систем и серверов, включая забытые (EC-AUD-027).
-                    db.enforceBudget(budgetBytes(), wall)
+                    db.enforceBudget(budget, wall)
                 } catch (_: RuntimeException) {}
             }
         }
@@ -428,15 +432,16 @@ internal class EnergyHub {
         }
     }
 
+    /** Прежний прогноз больше не верен: не показывается и не питает оповещения (EC-AUD-015). */
+    private fun dropForecast(system: Plant) {
+        if (system.nightForecast != null || system.dayForecast != null) { system.nightForecast = null; system.dayForecast = null; onChanged?.invoke(system.id) }
+    }
+
     private fun forecast(system: Plant, namespace: String, wall: Long, state: EnergyState) {
         val db = db() ?: return
         val config = system.config
         val soc = state.battery.soc.live
-        if (soc == null) {
-            // Заряд пропал или не подтверждён — прежний прогноз больше не верен: не показывается и не питает оповещения (EC-AUD-015).
-            if (system.nightForecast != null || system.dayForecast != null) { system.nightForecast = null; system.dayForecast = null; onChanged?.invoke(system.id) }
-            return
-        }
+        if (soc == null) { dropForecast(system); return }
         val capacity = system.estimator?.capacityKwh ?: config.capacityKwh
         // «Сеть неисправна» — не «сеть есть»: прогноз её помощь не считает (EC-AUD-026).
         val gridAvailable = state.grid.status == EnergyState.GridStatus.PRESENT
@@ -456,6 +461,8 @@ internal class EnergyHub {
                 main.post {
                     // Прогноз прежнего сервера или прежних датчиков не показывается (EC-AUD-015, 017).
                     if (system.generation != generation || key(system) != namespace) return@post
+                    // Пока считали, заряд пропал — расчёт по прежнему заряду не показывается.
+                    if (system.state?.battery?.soc?.live == null) return@post
                     system.nightForecast = night; system.dayForecast = day; onChanged?.invoke(system.id)
                 }
             } catch (_: RuntimeException) {}
@@ -516,9 +523,14 @@ internal class EnergyHub {
                         else read("history/history_during_period", JSONObject().put("start_time", iso(start)).put("end_time", iso(end))
                             .put("entity_ids", org.json.JSONArray().put(entity.entityId)).put("minimal_response", true).put("no_attributes", true)
                             .put("significant_changes_only", false)) { result ->
-                            val states = (result as? JSONObject)?.optJSONArray(entity.entityId)
-                            if (states != null) io.execute { try { restore(db, namespace, series, kind, unit, entity.invert, states, start, end) } catch (_: RuntimeException) {} }
-                            main.postDelayed({ next() }, BACKFILL_PAUSE_MS)
+                            // Ответ мог прийти после очистки истории, смены сервера или датчиков — тогда он не пишется (EC-REV-008).
+                            val current = instance?.let { EnergyStore.system(it, system.id) } == namespace && system.generation == generation
+                            if (!current) queue.clear()
+                            else {
+                                val states = (result as? JSONObject)?.optJSONArray(entity.entityId)
+                                if (states != null) io.execute { try { restore(db, namespace, series, kind, unit, entity.invert, states, start, end) } catch (_: RuntimeException) {} }
+                                main.postDelayed({ next() }, BACKFILL_PAUSE_MS)
+                            }
                         }
                     }
                     from = end
@@ -633,10 +645,18 @@ internal class EnergyHub {
             val earliest = db.earliestEnergyMinute(namespace)
             if (earliest != null && earliest <= from + EnergyStore.MINUTE_MS) db.energyBetween(namespace, from, to) to false
             else {
+                // Минут на начало периода нет: целые сутки до первой минуты — итогами суток, дальше — минутами. Оба куска
+                // не пересекаются; раньше весь период брался сутками и свежие минуты пропадали (EC-REV-011).
                 val recorder = find(systemId)?.recorder ?: EnergyRecorder(zoneOffset = { zone.getOffset(it).toLong() })
+                val split = earliest?.let { recorder.dayOf(it) } ?: Long.MAX_VALUE
                 val first = recorder.nextDay(recorder.dayOf(from - 1)).let { if (recorder.dayOf(from) == from) from else it }
-                val last = recorder.dayOf(to) - 1
-                (if (first > last) emptyMap() else db.energy(namespace, first, last)) to true
+                val last = minOf(recorder.dayOf(to), split) - 1
+                val days = if (first > last) emptyMap() else db.energy(namespace, first, last)
+                val minuteFrom = maxOf(from, split)
+                val minutes = if (minuteFrom < to) db.energyBetween(namespace, minuteFrom, to) else emptyMap()
+                val total = LinkedHashMap(days)
+                minutes.forEach { (k, v) -> total[k] = total[k]?.let { (it.first + v.first) to (it.second + v.second) } ?: v }
+                total to days.isNotEmpty()
             }
         }
 

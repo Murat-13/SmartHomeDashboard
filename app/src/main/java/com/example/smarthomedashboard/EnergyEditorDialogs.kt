@@ -161,7 +161,11 @@ internal object EnergyEditorDialogs {
                     optionLabels = labels.text.toString().split(';').mapNotNull { part -> part.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0].trim() to it[1].trim() } }
                         .filter { it.first.isNotEmpty() && it.second.isNotEmpty() }.toMap(),
                     timeoutSec = timeout.text.toString().toIntOrNull()?.coerceIn(5, 600) ?: 20)
-                editor.draft.update { c -> c.copy(controls = if (c.controls.any { it.id == next.id }) c.controls.map { if (it.id == next.id) next else it } else c.controls + next) }
+                // Другая сущность, факт, защита или пределы — другая функция: правила с ней разрешаются заново (EC-REV-007).
+                val changed = !isNew && (next.kind != original.kind || next.entityId != original.entityId || next.readbackEntity != original.readbackEntity ||
+                    next.policy != original.policy || next.min != original.min || next.max != original.max)
+                editor.draft.update { c -> c.copy(controls = if (c.controls.any { it.id == next.id }) c.controls.map { if (it.id == next.id) next else it } else c.controls + next,
+                    rules = if (changed) c.rules.map { if (it.controlId == next.id && it.armed) it.copy(armed = false, armedHash = "") else it } else c.rules) }
                 done()
             }.setNegativeButton("Отмена", null)
         if (!isNew) builder.setNeutralButton("Удалить") { _, _ ->

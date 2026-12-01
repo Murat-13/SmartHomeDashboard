@@ -185,8 +185,11 @@ internal data class EnergyRuleConfig(
     /** Условие по показанию: «заряд АКБ < 40». Все условия правила должны выполняться одновременно. */
     data class Condition(val what: String, val below: Boolean, val value: Double)
 
-    /** Смысл правила: что, когда и при каких условиях. Имя и пауза в него не входят. */
-    fun semanticHash(): String = listOf(executor.key, haAutomation, fromMinute, toMinute, days, controlId, value,
+    /**
+     * Смысл правила: что, когда, при каких условиях и как часто. Имя в него не входит; пауза входит — короче пауза, чаще
+     * команды, это новое разрешение (EC-REV-007).
+     */
+    fun semanticHash(): String = listOf(executor.key, haAutomation, fromMinute, toMinute, days, controlId, value, cooldownMin,
         conditions.joinToString(";") { "${it.what}${if (it.below) "<" else ">"}${it.value}" }).joinToString("|").let { Integer.toHexString(it.hashCode()) }
 
     /** Разрешено владельцем именно в этой версии и не повреждено. */

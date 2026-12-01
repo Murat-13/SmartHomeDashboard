@@ -65,6 +65,10 @@ internal object EnergyYaml {
             val entity = source.entityId.trim()
             if (c.what == EnergyRuleConfig.GRID) {
                 if (entity.substringBefore('.') !in setOf("binary_sensor", "input_boolean", "switch")) return refuse("датчик сети $entity — не «вкл/выкл»")
+                // Панель решает «сеть есть» ещё и по напряжению и частоте (вне нормы — «неисправна», не «есть»): одним
+                // состоянием датчика это не повторить (EC-REV-006).
+                val qualityRoles = (1..config.gridPhases).map { EnergyRoles.phase(EnergyRoles.GRID_VOLTAGE, it) } + EnergyRoles.GRID_FREQUENCY
+                if (qualityRoles.any { config.role(it).configured }) return refuse("сеть панель оценивает и по напряжению — в HA нужен готовый датчик «сеть в норме»")
                 // «Сеть есть» (значение 1) выше порога или «нет» (0) ниже — в состояние датчика с учётом «наоборот».
                 val always = if (c.below) c.value > 1.0 else c.value < 0.0
                 val never = if (c.below) c.value <= 0.0 else c.value >= 1.0
@@ -72,8 +76,10 @@ internal object EnergyYaml {
                 if (never) return refuse("условие сети не выполняется никогда")
                 val wantPresent = !c.below
                 val to = if (wantPresent != source.invert) "on" else "off"
-                triggers.append("    - trigger: state\n      entity_id: ").append(entity).append("\n      to: \"").append(to).append("\"\n")
-                conditions.append("    - condition: state\n      entity_id: ").append(entity).append("\n      state: \"").append(to).append("\"\n")
+                // Возврат сети панель признаёт после выдержки — так же и в HA.
+                val hold = if (wantPresent && config.grid.returnConfirmSec > 0) "      for:\n        seconds: ${config.grid.returnConfirmSec}\n" else ""
+                triggers.append("    - trigger: state\n      entity_id: ").append(entity).append("\n      to: \"").append(to).append("\"\n").append(hold)
+                conditions.append("    - condition: state\n      entity_id: ").append(entity).append("\n      state: \"").append(to).append("\"\n").append(hold)
                 continue
             }
             if (source.invert) return refuse("у датчика ${entity} обратный знак — нужен датчик без него")

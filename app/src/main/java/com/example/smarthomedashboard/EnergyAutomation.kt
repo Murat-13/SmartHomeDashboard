@@ -247,7 +247,12 @@ internal object EnergyForecast {
         /** Шагов без расхода дома в профиле: такие считаются осторожно. */
         val missingSteps: Int,
         /** Выработка завтра подогнана под внешний прогноз HA. */
-        val pvScaled: Boolean = false
+        val pvScaled: Boolean = false,
+        /**
+         * Сколько расхода дома АКБ не выдаст из-за предела мощности разряда, кВт·ч (типичный вариант): заряд при этом
+         * может и не дойти до резерва, но дом нужной мощности не получит (EC-REV-009). Входит и в [deficitKwh].
+         */
+        val unservedKwh: Double = 0.0
     ) {
         val complete get() = missingSteps == 0
         /**
@@ -290,7 +295,7 @@ internal object EnergyForecast {
         val today = calendar.apply { timeInMillis = now }.get(java.util.Calendar.DAY_OF_YEAR)
         val pvDay = pv.hourly.values.sumOf { it.first } / 1_000.0
         val pvScale = if (pvTomorrowKwh != null && pvDay > 0.1) (pvTomorrowKwh / pvDay).coerceIn(0.0, 3.0) else null
-        class Track(var energy: Double, var deficit: Double = 0.0, var toReserve: Double? = null) { val soc = arrayListOf(socPct) }
+        class Track(var energy: Double, var deficit: Double = 0.0, var toReserve: Double? = null, var unserved: Double = 0.0) { val soc = arrayListOf(socPct) }
         val typical = Track(capacityKwh * socPct / 100.0)
         val cautious = Track(capacityKwh * socPct / 100.0)
         var t = now
@@ -305,6 +310,10 @@ internal object EnergyForecast {
                 track.energy = minOf(track.energy + chargeKw * hours * rules.etaCharge, maxOf(track.energy, targetCap))
             } else if (!gridAvailable) {
                 val dischargeKw = if (rules.maxDischargeW > 0) minOf(-netKw, rules.maxDischargeW / 1_000.0) else -netKw
+                // Что выше предела мощности разряда, АКБ не выдаст, сколько бы энергии в ней ни было.
+                val overLimit = (-netKw - dischargeKw) * hours
+                track.unserved += overLimit
+                track.deficit += overLimit
                 val need = dischargeKw * hours / rules.etaDischarge
                 val available = (track.energy - reserve).coerceAtLeast(0.0)
                 if (need > available) {
@@ -333,7 +342,7 @@ internal object EnergyForecast {
             t = stepEnd
         }
         return Result(typical.soc, cautious.soc, typical.soc.min(), cautious.soc.min(), typical.toReserve, cautious.toReserve,
-            typical.deficit, cautious.deficit, elapsed, house.days, now, gridAvailable, missing, pvScale != null)
+            typical.deficit, cautious.deficit, elapsed, house.days, now, gridAvailable, missing, pvScale != null, typical.unserved)
     }
 
     /** Конец «ночи» — ближайшее утро ([morningHour]:00 в поясе HA); null — сейчас утренний час: ночной прогноз не нужен. */

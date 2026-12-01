@@ -24,6 +24,7 @@ internal class EnergyAlertEngine {
     private val tracks = HashMap<EnergyEvent, Track>()
     private var primed = false
     private var gridBackSince: Long? = null
+    private var gridBackPending = false
 
     /** [now] — монотонные мс; [quiet] — сейчас тихие часы. */
     fun evaluate(state: EnergyState, config: EnergyConfig, cellDeltaMv: Double?, reserveShort: Boolean?, now: Long, quiet: Boolean): List<Fired> {
@@ -80,12 +81,17 @@ internal class EnergyAlertEngine {
             (if (state.flows.battery.active && state.flows.battery.inward) " Дом работает от батареи." else ""), state.hint, recoverTitle = "Внешняя сеть вернулась")
         // «Сеть вернулась» звучит только если до этого мы сами видели, что её нет, — после своей задержки и по тихим часам,
         // как остальные события (EC-AUD-031). Пропала снова до конца задержки — «вернулась» не объявляется.
-        if (primed && wasLost && gridLost == false) gridBackSince = now
-        if (gridLost == true) gridBackSince = null
+        // Выдержка идёт только пока сеть подтверждённо есть: статус стал неизвестным — отсчёт заново с её подтверждения.
+        if (primed && wasLost && gridLost == false) { gridBackPending = true; gridBackSince = now }
+        when (gridLost) {
+            true -> { gridBackPending = false; gridBackSince = null }
+            null -> gridBackSince = null
+            false -> if (gridBackPending && gridBackSince == null) gridBackSince = now
+        }
         gridBackSince?.let { since ->
             val rule = alerts.rule(EnergyEvent.GRID_BACK)
             if (now - since >= rule.delaySec * 1_000L) {
-                gridBackSince = null
+                gridBackSince = null; gridBackPending = false
                 val loud = !quiet || rule.night
                 if (rule.enabled) out += Fired(EnergyEvent.GRID_BACK, "Внешняя сеть вернулась", "Внешняя сеть появилась.", "", journal = false,
                     sound = rule.sound && loud, voice = rule.voice && loud, push = rule.push && loud)
@@ -138,7 +144,7 @@ internal class EnergyAlertEngine {
     fun active(event: EnergyEvent) = tracks[event]?.active == true
     val activeEvents: List<EnergyEvent> get() = tracks.filter { it.value.active == true }.keys.sortedBy { it.ordinal }
 
-    fun reset() { tracks.clear(); primed = false; gridBackSince = null }
+    fun reset() { tracks.clear(); primed = false; gridBackSince = null; gridBackPending = false }
 
     private fun speak(text: String) = text.replace(" В", " вольт").replace(" Гц", " герц").replace(":", ",").trim().trimEnd('.')
 

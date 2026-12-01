@@ -323,7 +323,8 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         if (e.etaText != "—") add(Row(ROW_PAIR, "Оценка", e.etaText, key = "eta"))
         val house = s.house.power.live
         if (e.toReserveKwh != null && house != null && house > 50) add(Row(ROW_PAIR, "Без сети и солнца хватит на",
-            EnergyText.about(EnergyMath.dischargeHours(e.toReserveKwh, house, config.battery.etaDischarge) * 3_600), key = "autonomy"))
+            // Дом — переменный ток за инвертором: с АКБ уходит больше на потери инвертора (EC-REV-014).
+            EnergyText.about(EnergyMath.dischargeHours(e.toReserveKwh, house / config.battery.etaInverter, config.battery.etaDischarge) * 3_600), key = "autonomy"))
 
         add(Row(ROW_HEADER, "Прогноз"))
         val plant = h?.find(config.systemId)
@@ -338,8 +339,12 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
                     false -> "хватит, минимум ${EnergyText.percent(night.minSoc)}"
                     null -> "недостаточно данных: нет расхода дома за ${night.missingSteps} ч из ${kotlin.math.ceil(night.horizonHours).toInt()}"
                 }
+                // «Хватит» — только если АКБ выдаст и привычную мощность, а не только запас энергии (EC-REV-009).
+                val powerShort = night.unservedKwh >= 0.05
                 add(Row(ROW_PAIR, "Если сеть пропадёт — до ${config.smart.morningHour}:00", text,
-                    if (night.reserveShort == false) EnergyFlowView.GRID else EnergyFlowView.AMBER, "fc_night"))
+                    if (night.reserveShort == false && !powerShort) EnergyFlowView.GRID else EnergyFlowView.AMBER, "fc_night"))
+                if (powerShort) add(Row(ROW_NOTE, "Предел разряда АКБ меньше привычного расхода: дом недополучит ≈ ${EnergyText.kwh(night.unservedKwh)}. " +
+                    "Выключайте мощные приборы.", EnergyFlowView.AMBER, "fc_power"))
                 plant.dayForecast?.takeIf { it.complete }?.let { add(Row(ROW_PAIR, "Через сутки заряд",
                     "≈ " + EnergyText.percent(it.soc.last()) + if (it.cautiousSoc.last() < it.soc.last() - 1) " (осторожно ${EnergyText.percent(it.cautiousSoc.last())})" else "", key = "fc_day")) }
                 add(Row(ROW_NOTE, "По привычному расходу и выработке за ${night.days} дн.${if (night.pvScaled) ", выработка завтра — по прогнозу HA" else ""}; расчёт в " +
@@ -635,7 +640,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
             if (statsLoadedKey != key || disposed) return@energyBetween
             val parts = EnergyRecorder.ENERGY.mapNotNull { (k, name) -> totals[k]?.takeIf { it.first >= 0.005 }?.let { "$name ${EnergyText.number(it.first, 1)} кВт·ч" } }
             statsTotals.text = if (parts.isEmpty()) "Энергия за период: данных ещё нет."
-                else (if (byDays) "По целым суткам периода: " else "За ${period.title.lowercase()}: ") + parts.joinToString(" · ")
+                else (if (byDays) "За период (давние дни — итогами целых суток): " else "За ${period.title.lowercase()}: ") + parts.joinToString(" · ")
         }
         h.earliest(config.systemId) { first ->
             if (statsLoadedKey != key || disposed) return@earliest
