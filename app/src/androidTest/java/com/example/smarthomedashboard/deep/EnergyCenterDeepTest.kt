@@ -120,6 +120,10 @@ class EnergyCenterDeepTest {
         steps.forEachIndexed { index, (title, change) ->
             send(day + change, push = true)
             SystemClock.sleep(pace * 7)
+            // Хаб пересчитывает не чаще раза в секунду, а выдержка возврата сети считается от пересчёта: на медленном
+            // эмуляторе CI ожидаемые подписи появляются позже фиксированной паузы. Ждём их до срока, проверки те же.
+            val deadline = SystemClock.elapsedRealtime() + 10_000L
+            while (SystemClock.elapsedRealtime() < deadline && !expected[index].all { it in labels(big).split(" | ") }) SystemClock.sleep(200)
             val now = labels(big)
             log("Энергоцентр, шаг ${index + 1} «$title»: $now")
             assertTrue("На плитке нет подписей: $title", now.isNotBlank())
