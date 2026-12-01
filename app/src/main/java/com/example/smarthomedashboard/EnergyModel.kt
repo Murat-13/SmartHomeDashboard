@@ -100,6 +100,8 @@ internal class EnergyMemory {
     val sources = EnergySourceMemory()
     val gridTracker = EnergyGridTracker()
     val batteryAverage = EnergyPowerAverage()
+    /** Что делала система с последнего изменения заряда — по записанной истории ([EnergyHub]); ключ — номер АКБ. */
+    var socEvidence: Map<Int, EnergySocEvidence> = emptyMap()
     /** Оценка энергии АКБ с обучением (её ведёт [EnergyHub]); null — считается по заряду и паспортной ёмкости. */
     var estimator: ((socPct: Double?, averageW: Double?, idleW: Double) -> EnergyBatteryEstimate?)? = null
 
@@ -112,11 +114,22 @@ internal class EnergyMemory {
         c.gridTracker.restore(gridTracker)
         c.batteryAverage.restore(batteryAverage)
         c.estimator = estimator
+        c.socEvidence = socEvidence
     }
 
     /** Всё забыть: другой сервер, другие датчики или топология. */
-    fun reset() { sources.clear(); gridTracker.reset(); batteryAverage.reset() }
+    fun reset() { sources.clear(); gridTracker.reset(); batteryAverage.reset(); socEvidence = emptyMap() }
 }
+
+/**
+ * Записанная история системы за [fromWall, toWall): нарастающий итог энергии АКБ (заряд − разряд) уходил от начала самое
+ * большее на [kwh] кВт·ч (размах), показания её мощности
+ * покрывали [coveredMs] мс; сети не было [gridAbsentMs] мс; напряжение АКБ было от [vMin] до [vMax] В (null — не писалось).
+ */
+internal data class EnergySocEvidence(val fromWall: Long, val toWall: Long, val kwh: Double, val coveredMs: Long,
+                                      val gridAbsentMs: Long = 0L, val vMin: Double? = null, val vMax: Double? = null,
+                                      /** Явная работа АКБ по балансу инвертора (сеть + солнце − дом), кВт·ч, и сколько минут баланс известен, мс. */
+                                      val balanceKwh: Double = 0.0, val balanceMs: Long = 0L)
 
 /** Подтверждённое состояние сети: пропажа — сразу, возврат — после выдержки; начало отключения. */
 internal class EnergyGridTracker {
@@ -197,7 +210,7 @@ internal object EnergyModel {
         val grid = grid(config, tele, memory.gridTracker, now, wallNow)
         val pv = pv(config, tele)
         val house = house(config, tele, idle)
-        val battery = battery(config, tele, memory, now, idle).copy(cellDeltaMv = cellDelta(config, source, tele),
+        val battery = battery(config, tele, memory, now, wallNow, idle, grid.status).copy(cellDeltaMv = cellDelta(config, source, tele),
             cellLimitMv = config.alerts.rule(EnergyEvent.CELL_IMBALANCE).threshold ?: EnergyEvent.CELL_IMBALANCE.threshold ?: 100.0)
         val inverter = inverter(config, tele, house)
 
@@ -447,32 +460,61 @@ internal object EnergyModel {
     }
 
     /**
-     * Заряд, который в HA давно не менялся (подтверждение только по last_updated), — не обязательно застывший: при малой
-     * мощности он и не должен меняться. Если по свежей мощности АКБ за это время не могло уйти и 1 % ёмкости, значение
-     * считается подтверждённым. Метка устройства и heartbeat (STALE) так не обходятся. Заряд старше 12 ч так не
-     * подтверждается: одно свежее показание мощности не говорит, что было все эти часы (EC-REV-001).
+     * Заряд, который в HA давно не менялся (подтверждение только по last_updated), — не обязательно застывший: от сети
+     * без солнца при полной АКБ он стоит хоть днями. Решается не по одному показанию, а по тому, что делала вся система
+     * с момента этого значения (EC-REV-001):
+     * - энергия АКБ (заряд − разряд нарастающим итогом) ни разу не уходила больше чем на 1 % ёмкости — на столько
+     *   меняется показание заряда (шаг 1 %); по записанной истории её мощности ([evidence]); время, которое история не
+     *   покрывает (панель была выключена), оценивается по текущей мощности, но не больше [STEADY_SOC_MAX_MS];
+     * - сеть за это время не пропадала (иначе дом жил от АКБ и заряд обязан был сдвинуться — датчик завис);
+     * - напряжение АКБ стояло (размах больше 5 % — батарея работала);
+     * - баланс инвертора не показывал явной работы АКБ: дом не брал заметно больше, чем давали сеть и солнце, и из сети
+     *   не приходило заметно больше, чем уходило в дом (так виден и зависший или грубый датчик мощности АКБ).
+     * Не подтверждено — значение остаётся «не обновлялось» с объяснением. Метка устройства и heartbeat (STALE) так не обходятся.
      */
     internal const val STEADY_SOC_MAX_MS = 12 * 3_600_000L
+    private const val STEADY_OUTAGE_MS = 10 * 60_000L
 
-    internal fun steadySoc(soc: EnergyMeasure, power: EnergyMeasure, capacityKwh: Double): EnergyMeasure {
+    internal fun steadySoc(soc: EnergyMeasure, power: EnergyMeasure, capacityKwh: Double, evidence: EnergySocEvidence? = null, wallNow: Long = 0L,
+                           gridNow: EnergyState.GridStatus? = null): EnergyMeasure {
         if (soc.quality != EnergyQuality.UNCONFIRMED || soc.value == null || !soc.reason.startsWith("не обновлялось")) return soc
-        // Мгновенная мощность говорит о покое сейчас, а не за весь возраст заряда: дольше [STEADY_SOC_MAX_MS] так не подтверждается.
-        val age = soc.ageMs?.takeIf { it <= STEADY_SOC_MAX_MS } ?: return soc
+        val age = soc.ageMs ?: return soc
         val watts = power.live ?: return soc
         if (capacityKwh <= 0) return soc
-        val movedKwh = abs(watts) * age / 3_600_000.0 / 1_000.0
-        return if (movedKwh < capacityKwh * 0.01) soc.copy(quality = EnergyQuality.VALID, reason = "не менялся ${EnergyText.lasting(age)} — так и должно быть при этой мощности")
-            else soc
+        fun doubt(why: String) = soc.copy(reason = "${soc.reason}: $why")
+        fun kwh(v: Double) = EnergyText.number(v, if (v < 1) 2 else 1) + " кВт·ч"
+        // История годится, только если она с момента этого значения заряда (допуск — минута записи).
+        val history = evidence?.takeIf { abs(it.fromWall - (wallNow - age)) <= 2 * 60_000L }
+        if (history != null) {
+            if (history.gridAbsentMs >= STEADY_OUTAGE_MS)
+                return doubt("за это время сети не было ${EnergyText.lasting(history.gridAbsentMs)} — заряд должен был измениться")
+            val lo = history.vMin; val hi = history.vMax
+            if (lo != null && hi != null && hi > 0 && (hi - lo) > hi * 0.05)
+                return doubt("напряжение АКБ менялось от ${EnergyText.number(lo, 1)} до ${EnergyText.number(hi, 1)} В — батарея работала")
+        }
+        if (history != null && history.balanceKwh >= capacityKwh * 0.01)
+            return doubt("по сети и дому через АКБ прошло около ${kwh(history.balanceKwh)} — заряд должен был измениться")
+        val uncovered = (age - (history?.coveredMs ?: 0L)).coerceAtLeast(0L)
+        if (uncovered > STEADY_SOC_MAX_MS) return doubt("нет истории мощности АКБ за ${EnergyText.lasting(uncovered)}")
+        val movedKwh = (history?.kwh ?: 0.0) + abs(watts) * uncovered / 3_600_000.0 / 1_000.0
+        if (movedKwh >= capacityKwh * 0.01) return doubt("энергия АКБ сдвинулась на ${kwh(movedKwh)} — заряд должен был измениться")
+        val how = when (gridNow) {
+            EnergyState.GridStatus.PRESENT, EnergyState.GridStatus.FAULTY -> "дом от сети, "
+            else -> ""
+        }
+        val through = if (history != null) "${how}энергия АКБ сдвигалась не больше чем на ${kwh(movedKwh)}" else "${how}так и должно быть при этой мощности"
+        return soc.copy(quality = EnergyQuality.VALID, reason = "не менялся ${EnergyText.lasting(age)} — $through")
     }
 
-    private fun battery(config: EnergyConfig, tele: EnergyTelemetry, memory: EnergyMemory, now: Long, idle: Double): EnergyState.Bat {
+    private fun battery(config: EnergyConfig, tele: EnergyTelemetry, memory: EnergyMemory, now: Long, wallNow: Long, idle: Double,
+                        gridNow: EnergyState.GridStatus?): EnergyState.Bat {
         val blocks = config.batteries.mapIndexed { i, b ->
             val n = i + 1
             val voltage = tele.of(EnergyRoles.bat(n, "voltage"))
             val current = tele.of(EnergyRoles.bat(n, "current"))
             val direct = tele.of(EnergyRoles.bat(n, "power"))
             val power = if (direct.configured) direct else product(voltage, current)
-            EnergyState.Block(n, b.name, steadySoc(tele.of(EnergyRoles.bat(n, "soc")), power, b.capacityKwh), power,
+            EnergyState.Block(n, b.name, steadySoc(tele.of(EnergyRoles.bat(n, "soc")), power, b.capacityKwh, memory.socEvidence[n], wallNow, gridNow), power,
                 voltage, current, tele.of(EnergyRoles.bat(n, "temperature")), b.capacityKwh)
         }
         val single = blocks.size == 1

@@ -114,6 +114,50 @@ internal open class EnergyStore(context: Context, name: String? = DB_NAME) : SQL
         return out
     }
 
+    /**
+     * Что делала система за [from, to) — для проверки заряда АКБ, который давно не менялся (EC-REV-001): на сколько
+     * уходил нарастающий итог энергии АКБ (заряд − разряд) и сколько времени это покрыто показаниями её мощности; сколько сети не было
+     * (минуты, когда напряжение сети ниже [absentBelowV], и записанные отключения); как менялось напряжение АКБ; и что
+     * говорит баланс инвертора: дом берёт заметно больше, чем дают сеть и солнце, — разницу отдаёт АКБ; из сети приходит
+     * заметно больше, чем уходит в дом, — АКБ заряжается (грубый датчик мощности АКБ этого может не видеть). Солнце без
+     * датчика ([pvKnown] = false) могло кормить дом — тогда отдача АКБ по балансу не считается, заряд — считается.
+     */
+    fun socEvidence(system: String, from: Long, to: Long, absentBelowV: Double, pvKnown: Boolean = true): EnergySocEvidence {
+        val args = arrayOf(system, from.toString(), to.toString())
+        // Не сумма по модулю, а наибольший уход нарастающего итога «заряд − разряд» от начала: датчик мощности АКБ колеблется
+        // ±20–40 Вт в обе стороны, это не движение заряда; заряд меняется шагом 1 %, только если итог ушёл на столько.
+        var cum = 0.0; var lo = 0.0; var hi = 0.0
+        readableDatabase.rawQuery("SELECT ts, SUM(CASE WHEN k = '${EnergyRecorder.E_CHARGE}' THEN kwh ELSE -kwh END) FROM energy_minute " +
+            "WHERE sys = ? AND k IN ('${EnergyRecorder.E_CHARGE}', '${EnergyRecorder.E_DISCHARGE}') AND ts >= ? AND ts < ? AND q != 0 GROUP BY ts ORDER BY ts", args)
+            .use { c -> while (c.moveToNext()) { cum += c.getDouble(1); if (cum < lo) lo = cum; if (cum > hi) hi = cum } }
+        val kwh = hi - lo
+        fun minutes(series: String, columns: String) = readableDatabase.rawQuery("SELECT $columns FROM bucket WHERE sys = ? AND series = '$series' " +
+            "AND res = $MINUTE_MS AND ts >= ? AND ts < ?", args)
+        val covered = minutes(EnergyRecorder.BATTERY, "SUM(covered)").use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L }
+        val absentByVoltage = readableDatabase.rawQuery("SELECT SUM(covered) FROM bucket WHERE sys = ? AND series = '${EnergyRecorder.GRID_V}' " +
+            "AND res = $MINUTE_MS AND ts >= ? AND ts < ? AND mx < ?", arrayOf(system, from.toString(), to.toString(), absentBelowV.toString()))
+            .use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L }
+        // Параметры rawQuery — строки: в выражениях без столбца SQLite сравнил бы число с текстом не как числа.
+        val absentByEvents = readableDatabase.rawQuery("SELECT SUM(MIN(COALESCE(end_ts, $to), $to) - MAX(ts, $from)) FROM event WHERE sys = ? AND type = 'grid_lost' " +
+            "AND ts < $to AND COALESCE(end_ts, $to) > $from", arrayOf(system))
+            .use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L }
+        val (vMin, vMax) = minutes(EnergyRecorder.BAT_V, "MIN(mn), MAX(mx)").use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getDouble(0) to it.getDouble(1) else null to null
+        }
+        // Баланс по минутам, где известны и сеть, и дом: явная отдача — больше max(200 Вт, 15 % дома), явный заряд — больше
+        // max(300 Вт, 15 % сети): потери самого инвертора и погрешность датчиков сюда не попадают.
+        val net = "(g.av + COALESCE(p.av, 0) - h.av)"
+        val span = "MIN(g.covered, h.covered)"
+        val (balanceKwh, balanceMs) = readableDatabase.rawQuery("SELECT " +
+            "SUM(CASE WHEN $pvKnown AND -$net > MAX(200, 0.15 * ABS(h.av)) THEN -$net * $span ELSE 0 END) + " +
+            "SUM(CASE WHEN $net > MAX(300, 0.15 * ABS(g.av)) THEN $net * $span ELSE 0 END), SUM($span) " +
+            "FROM bucket h JOIN bucket g ON g.sys = h.sys AND g.res = h.res AND g.ts = h.ts AND g.series = '${EnergyRecorder.GRID}' " +
+            "LEFT JOIN bucket p ON p.sys = h.sys AND p.res = h.res AND p.ts = h.ts AND p.series = '${EnergyRecorder.PV}' " +
+            "WHERE h.sys = ? AND h.series = '${EnergyRecorder.HOUSE}' AND h.res = $MINUTE_MS AND h.ts >= $from AND h.ts < $to", arrayOf(system))
+            .use { if (it.moveToFirst() && !it.isNull(0)) it.getDouble(0) / 3_600_000.0 / 1_000.0 to it.getLong(1) else 0.0 to 0L }
+        return EnergySocEvidence(from, to, kwh, covered, maxOf(absentByVoltage, absentByEvents), vMin, vMax, balanceKwh, balanceMs)
+    }
+
     /** Самая ранняя минута энергии с известным происхождением; null — нет. */
     fun earliestEnergyMinute(system: String): Long? = readableDatabase.rawQuery("SELECT MIN(ts) FROM energy_minute WHERE sys = ? AND q != 0", arrayOf(system)).use {
         if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null

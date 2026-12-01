@@ -27,6 +27,9 @@ class EnergyCenterReviewTest {
     private val utc = TimeZone.getTimeZone("UTC")
 
     private class Inputs : EnergyInputs {
+        var timedNow: (() -> Long)? = null
+        override val timed get() = timedNow != null
+        override fun now() = timedNow?.invoke() ?: System.currentTimeMillis()
         val states = mutableMapOf<String, String>()
         val attrs = mutableMapOf<String, JSONObject>()
         val timestamps = mutableMapOf<String, Long>()
@@ -41,6 +44,35 @@ class EnergyCenterReviewTest {
     private fun flat(watts: Double) = EnergyForecast.Profile((0..23).associateWith { watts to 3 })
 
     // ---- EC-REV-001 ----
+
+    @Test fun socSteadyForDaysOnGridIsConfirmedByWholeHistory() {
+        val wall = 100 * day
+        val age = 3 * day
+        val soc = EnergyMeasure(100.0, quality = EnergyQuality.UNCONFIRMED, reason = "не обновлялось 3 сут", ageMs = age)
+        val power = EnergyMeasure(0.0, quality = EnergyQuality.VALID)
+        fun check(e: EnergySocEvidence?, grid: EnergyState.GridStatus? = EnergyState.GridStatus.PRESENT) =
+            EnergyModel.steadySoc(soc, power, 14.3, e, wall, grid)
+        val quiet = EnergySocEvidence(wall - age, wall, kwh = 0.03, coveredMs = age - 5 * minute)
+        // Трое суток от сети, через АКБ почти ничего не прошло — заряд и не должен был меняться.
+        val ok = check(quiet)
+        assertEquals(EnergyQuality.VALID, ok.quality)
+        assertTrue(ok.reason, ok.reason.contains("дом от сети") && ok.reason.contains("0,03 кВт·ч"))
+        // Сеть пропадала на 40 мин — дом жил от АКБ, а заряд не сдвинулся: датчик завис.
+        val outage = check(quiet.copy(gridAbsentMs = 40 * minute))
+        assertNull(outage.live); assertTrue(outage.reason, outage.reason.contains("сети не было"))
+        // Напряжение АКБ ходило 50–55 В — батарея работала.
+        assertNull(check(quiet.copy(vMin = 50.0, vMax = 55.0)).live)
+        // Спокойное напряжение (поддержка заряда) — не помеха.
+        assertEquals(EnergyQuality.VALID, check(quiet.copy(vMin = 53.3, vMax = 54.4)).quality)
+        // Баланс инвертора: дом брал больше, чем давала сеть, — АКБ работала, хоть датчик её мощности и молчал.
+        assertNull(check(quiet.copy(balanceKwh = 0.5)).live)
+        // Через АКБ прошло больше 1 % ёмкости — заряд должен был измениться.
+        assertNull(check(quiet.copy(kwh = 0.5)).live)
+        // История покрывает не всё: непокрытые 13 ч одним показанием не подтвердить.
+        assertNull(check(quiet.copy(coveredMs = age - 13 * hour)).live)
+        // История другого периода (до прежнего значения заряда) не считается.
+        assertNull(check(quiet.copy(fromWall = wall - age - hour)).live)
+    }
 
     @Test fun oldSocIsNotConfirmedByInstantaneousZero() {
         val power = EnergyMeasure(0.0, quality = EnergyQuality.VALID)
@@ -164,7 +196,7 @@ class EnergyCenterReviewTest {
 
     // ---- EC-REV-008, 010, 011: Hub с базой ----
 
-    private class DbWorld : AutoCloseable {
+    private class DbWorld(extraRoles: Map<String, EnergyConfig.Role> = emptyMap()) : AutoCloseable {
         private val context = ApplicationProvider.getApplicationContext<Context>()
         val wallBase = 20 * 86_400_000L
         var wall = wallBase
@@ -184,7 +216,7 @@ class EnergyCenterReviewTest {
         }
         val config = EnergyConfig(batteries = listOf(EnergyConfig.Battery(capacityKwh = 10.0)), roles = mapOf(
             EnergyRoles.PV_POWER to EnergyConfig.Role(EnergyRoles.PV_POWER, listOf(EnergyConfig.Source("sensor.pv"))),
-            EnergyRoles.BAT_SOC to EnergyConfig.Role(EnergyRoles.BAT_SOC, listOf(EnergyConfig.Source("sensor.soc")))))
+            EnergyRoles.BAT_SOC to EnergyConfig.Role(EnergyRoles.BAT_SOC, listOf(EnergyConfig.Source("sensor.soc")))) + extraRoles)
         val plant get() = hub.find("main")!!
         fun start() { hub.setInstance("A"); hub.setConfigs(listOf(config)); process() }
         fun process() { hub.process(plant); idle() }
@@ -218,6 +250,109 @@ class EnergyCenterReviewTest {
             w.process()
             assertNull(w.plant.state?.battery?.soc?.live)
             assertNull("Прогноз снят сразу, не в следующий получасовой такт", w.plant.nightForecast)
+        }
+    }
+
+    private fun idleBattery(w: DbWorld, from: Long, to: Long) {
+        val minutes = (from / minute until to / minute).map { EnergyStore.Bucket(EnergyRecorder.BATTERY, it * minute, 0.0, 0.0, 0.0, minute, 1) }
+        w.db.write(w.namespace, emptyList(), minutes, emptyList())
+    }
+
+    private fun steadyWorld(): DbWorld = DbWorld(mapOf(EnergyRoles.BAT_POWER to EnergyConfig.Role(EnergyRoles.BAT_POWER, listOf(EnergyConfig.Source("sensor.bat"))))).apply {
+        source.timedNow = { wall }
+        source.states["sensor.bat"] = "0"; source.timestamps["sensor.bat"] = wall
+        source.states["sensor.pv"] = "0"; source.timestamps["sensor.pv"] = wall
+        source.timestamps["sensor.soc"] = wall - 2 * 86_400_000L
+    }
+
+    @Test fun hubConfirmsSocSteadyForDaysByRecordedHistory() {
+        steadyWorld().use { w ->
+            idleBattery(w, w.wall - 2 * day, w.wall)
+            w.start()
+            w.mono += 1_000; w.process()
+            val soc = w.plant.state!!.battery.soc
+            assertEquals(soc.reason, 60.0, soc.live!!, 0.0)
+        }
+    }
+
+    @Test fun hubSeesBatteryWorkByInverterBalanceWhenBatterySensorIsSilent() {
+        steadyWorld().use { w ->
+            idleBattery(w, w.wall - 2 * day, w.wall)
+            // Час назад дом брал 1,5 кВт, а из сети не шло ничего: дом кормила АКБ (её датчик мощности показывал 0).
+            val start = w.wall - 3 * hour
+            val house = (0 until 60).map { EnergyStore.Bucket(EnergyRecorder.HOUSE, start + it * minute, 1500.0, 1500.0, 1500.0, minute, 1) }
+            val grid = (0 until 60).map { EnergyStore.Bucket(EnergyRecorder.GRID, start + it * minute, 0.0, 0.0, 0.0, minute, 1) }
+            w.db.write(w.namespace, emptyList(), house + grid, emptyList())
+            w.start()
+            w.mono += 1_000; w.process()
+            val soc = w.plant.state!!.battery.soc
+            assertNull(soc.reason, soc.live)
+            assertTrue(soc.reason, soc.reason.contains("по сети и дому"))
+        }
+    }
+
+    @Test fun hubKeepsSocWhenHouseRunsFromGridWithInverterLosses() {
+        steadyWorld().use { w ->
+            idleBattery(w, w.wall - 2 * day, w.wall)
+            // Обычный день от сети: из сети на 60 Вт больше, чем ушло в дом, — это потери инвертора, не заряд.
+            val start = w.wall - 2 * day
+            val minutes = (0 until 2 * 1440).flatMap { listOf(
+                EnergyStore.Bucket(EnergyRecorder.HOUSE, start + it * minute, 800.0, 800.0, 800.0, minute, 1),
+                EnergyStore.Bucket(EnergyRecorder.GRID, start + it * minute, 860.0, 860.0, 860.0, minute, 1)) }
+            w.db.write(w.namespace, emptyList(), minutes, emptyList())
+            w.start()
+            w.mono += 1_000; w.process()
+            assertEquals(60.0, w.plant.state!!.battery.soc.live!!, 0.0)
+        }
+    }
+
+    /** Энергия АКБ по минутам: [watts] — мощность в каждую минуту (+ заряд, − разряд). */
+    private fun batteryEnergy(w: DbWorld, from: Long, watts: (Int) -> Double) {
+        val n = ((w.wall - from) / minute).toInt()
+        val rows = (0 until n).map { i ->
+            val p = watts(i)
+            EnergyStore.EnergyMinute(if (p >= 0) EnergyRecorder.E_CHARGE else EnergyRecorder.E_DISCHARGE, from + i * minute,
+                kotlin.math.abs(p) * minute / 3_600_000.0 / 1_000.0, minute, 0L, day, "test")
+        }
+        w.db.write(w.namespace, emptyList(), emptyList(), rows)
+    }
+
+    @Test fun batterySensorNoiseBothWaysIsNotSocMovement() {
+        // Как у настоящей АКБ дома: мощность скачет ±20–40 Вт то в заряд, то в разряд. По модулю за двое суток это
+        // больше 1 кВт·ч, а нарастающий итог стоит на месте — заряд и не должен был измениться.
+        steadyWorld().use { w ->
+            idleBattery(w, w.wall - 2 * day, w.wall)
+            batteryEnergy(w, w.wall - 2 * day) { i -> if (i % 2 == 0) 40.0 else -40.0 }
+            w.start()
+            w.mono += 1_000; w.process()
+            assertEquals(w.plant.state!!.battery.soc.reason, 60.0, w.plant.state!!.battery.soc.live!!, 0.0)
+        }
+    }
+
+    @Test fun steadyDriftOfBatteryEnergyMeansSocMustHaveChanged() {
+        // Как дома на 29–30.11: от сети АКБ медленно отдаёт ≈ 36 Вт — за сутки 0,86 кВт·ч, это 6 % заряда.
+        steadyWorld().use { w ->
+            idleBattery(w, w.wall - 2 * day, w.wall)
+            batteryEnergy(w, w.wall - 2 * day) { -36.0 }
+            w.start()
+            w.mono += 1_000; w.process()
+            val soc = w.plant.state!!.battery.soc
+            assertNull(soc.reason, soc.live)
+            assertTrue(soc.reason, soc.reason.contains("энергия АКБ сдвинулась"))
+        }
+    }
+
+    @Test fun hubDoesNotConfirmSocThatStoodThroughGridOutage() {
+        steadyWorld().use { w ->
+            idleBattery(w, w.wall - 2 * day, w.wall)
+            val id = w.db.addEvent(w.namespace, w.wall - day, "grid_lost", 2, "Внешняя сеть пропала", "", "e1")
+            w.db.closeEpisode(w.namespace, "e1", w.wall - day + hour)
+            assertTrue(id > 0)
+            w.start()
+            w.mono += 1_000; w.process()
+            val soc = w.plant.state!!.battery.soc
+            assertNull(soc.reason, soc.live)
+            assertTrue(soc.reason, soc.reason.contains("сети не было"))
         }
     }
 

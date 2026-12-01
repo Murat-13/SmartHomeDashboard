@@ -48,6 +48,8 @@ internal class EnergyHub {
         internal var forecastAt = 0L
         internal var estimatorSaved = -1
         internal var backfilled = false
+        /** Запрос истории для подтверждения заряда идёт: номер АКБ → начало периода. */
+        internal val evidenceAsked = HashMap<Int, Long>()
         internal var outageEpisode = ""
         /** Растёт при смене сервера, настроек датчиков или удалении: опоздавшие ответы фонового потока отбрасываются. */
         internal var generation = 0
@@ -59,7 +61,7 @@ internal class EnergyHub {
 
         /** Забыть всё, что относилось к прежнему серверу или прежним датчикам. Пишущий код уже сбросил недописанное. */
         internal fun forget() {
-            memory.reset(); alerts.reset(); recorder.reset(); automation.reset(); counters.clear(); estimator = null; estimatorSaved = -1
+            memory.reset(); alerts.reset(); recorder.reset(); automation.reset(); counters.clear(); estimator = null; estimatorSaved = -1; evidenceAsked.clear()
             state = null; telemetry = null; nightForecast = null; dayForecast = null; advice = emptyList(); cellDeltaMv = null
             loadedFor = null; backfilled = false; outageEpisode = ""; forecastAt = 0L; maintainedAt = 0L
             generation++
@@ -277,6 +279,7 @@ internal class EnergyHub {
             flush(system, namespace, now)
             maintain(system, namespace, now, wall, state)
             backfill(system, namespace, wall)
+            socEvidence(system, namespace, state, wall)
         }
         // Заряд пропал или не подтверждён — прежний прогноз снимается сразу, а не в следующий такт расчёта (EC-REV-010).
         if (state.battery.soc.live == null) dropForecast(system)
@@ -540,6 +543,43 @@ internal class EnergyHub {
         }
     }
 
+    /**
+     * Заряд давно не менялся — что за это время делала система, по записанной истории: энергия через АКБ, отключения
+     * сети, напряжение АКБ ([EnergyModel.steadySoc]). Так заряд, неподвижный днями при питании от сети, подтверждается
+     * по всей картине, а не по одному текущему показанию (EC-REV-001). Ответ кладётся в память системы и пересчитывает
+     * состояние; повторно — раз в [EVIDENCE_REFRESH_MS].
+     */
+    private fun socEvidence(system: Plant, namespace: String, state: EnergyState, wall: Long) {
+        val db = db() ?: return
+        val absentBelowV = system.config.grid.absentBelowV
+        // Солнце без датчика могло кормить дом: тогда отдачу АКБ по балансу не считаем.
+        val pvKnown = system.config.mpptCount == 0 || system.config.catalog().any { it.node == EnergyRoles.Node.PV && it.id.endsWith("power") && system.config.role(it.id).configured }
+        state.battery.blocks.forEach { block ->
+            val soc = block.soc
+            val age = soc.ageMs ?: return@forEach
+            val waiting = soc.quality == EnergyQuality.UNCONFIRMED && soc.reason.startsWith("не обновлялось")
+            val steady = soc.quality == EnergyQuality.VALID && soc.reason.startsWith("не менялся")
+            if (!waiting && !steady) return@forEach
+            val n = block.index
+            val from = wall - age
+            val known = system.memory.socEvidence[n]
+            if (known != null && kotlin.math.abs(known.fromWall - from) <= 60_000L && wall - known.toWall < EVIDENCE_REFRESH_MS) return@forEach
+            if (system.evidenceAsked[n]?.let { kotlin.math.abs(it - from) <= 60_000L } == true) return@forEach
+            system.evidenceAsked[n] = from
+            val generation = system.generation
+            io.execute {
+                val result = try { db.socEvidence(namespace, from, wall, absentBelowV, pvKnown) } catch (_: RuntimeException) { null }
+                main.post {
+                    if (system.evidenceAsked[n] == from) system.evidenceAsked.remove(n)
+                    if (result == null || system.generation != generation || key(system) != namespace) return@post
+                    system.memory.socEvidence = system.memory.socEvidence + (n to result)
+                    schedule(system)
+                    onChanged?.invoke(system.id)
+                }
+            }
+        }
+    }
+
     private fun restore(db: EnergyStore, namespace: String, series: String, kind: EnergyRoles.Kind, unit: String, invert: Boolean,
                         states: org.json.JSONArray, start: Long, end: Long) {
         // В истории HA значение действует до следующей записи, но не дольше получаса: дальше — пробел, а не выдуманная
@@ -755,6 +795,8 @@ internal class EnergyHub {
         const val BACKFILL_CHUNK_MS = 6 * 3_600_000L
         const val BACKFILL_MIN_GAP_MS = 5 * 60_000L
         const val BACKFILL_PAUSE_MS = 2_000L
+        /** Как часто пересматривать историю для заряда, который давно не менялся. */
+        const val EVIDENCE_REFRESH_MS = 5 * 60_000L
         /** Значение из истории HA держится не дольше этого: дальше — пробел. */
         const val BACKFILL_HOLD_MS = 30 * 60_000L
         /** Ключи энергии и роли накопительных счётчиков HA. */
