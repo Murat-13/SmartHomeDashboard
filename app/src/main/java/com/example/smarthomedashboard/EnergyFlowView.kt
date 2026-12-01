@@ -540,13 +540,15 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             val top = if (tall) r.top else r.top + r.height() * 0.14f
             val hgt = if (tall) r.height() else r.height() * 0.72f
             put(Zone.HOUSE, "Дом", x, top + hgt * 0.27f, hgt * 0.15f * k, SECONDARY, maxWidth = maxW)
-            put(Zone.HOUSE, power(s.house.power), x, top + hgt * 0.62f, valueSize, valueColor(s.house.power, HOME), bold = true, maxWidth = maxW, minScale = 0.4f)
+            // Мощность и напряжение дома — на ступень крупнее, чем у солнца и сети: места в блоке хватает (слово владельца 01.12).
+            val houseSize = fitted(power(s.house.power), valueSize * 1.15f, maxW).coerceAtLeast(valueSize)
+            put(Zone.HOUSE, power(s.house.power), x, top + hgt * 0.64f, houseSize, valueColor(s.house.power, HOME), bold = true, maxWidth = maxW, minScale = 0.4f)
             val second = when {
                 s.house.powered == false -> "без питания"
                 tall && s.house.frequency.shown -> "${EnergyText.volts(shown(s.house.voltage))} · ${EnergyText.hertz(s.house.frequency.value)}"
                 else -> EnergyText.volts(shown(s.house.voltage))
             }
-            if (full || s.house.powered == false) put(Zone.HOUSE, second, x, top + hgt * 0.88f, hgt * 0.18f * k.coerceAtMost(1.1f), if (s.house.powered == false) RED else TEXT, maxWidth = maxW)
+            if (full || s.house.powered == false) put(Zone.HOUSE, second, x, top + hgt * 0.90f, hgt * 0.21f * k.coerceAtMost(1.1f), if (s.house.powered == false) RED else TEXT, maxWidth = maxW)
         }
         // Инвертор: название на корпусе, режим и (мелко) модель.
         run {
@@ -579,15 +581,16 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         val h = r.height()
         val pad = r.width() * 0.025f
         val b = s.battery
-        val column = r.width() * (if (tall) 0.30f else 0.26f)
+        // Заряд — крупно (слово владельца 01.12: на пару размеров больше); столбец шире, середина начинается правее.
+        val column = r.width() * (if (tall) 0.32f else 0.31f)
         put(Zone.BATTERY, b.label, r.left + pad, r.top + h * 0.24f, h * 0.15f * k, TEXT, maxWidth = column)
         val soc = b.soc.takeIf { it.shown }?.value
-        put(Zone.BATTERY, if (soc == null) "—" else EnergyText.percent(soc), r.left + pad, r.top + h * 0.70f, h * 0.44f, if (soc == null) NEUTRAL else Color.WHITE,
+        put(Zone.BATTERY, if (soc == null) "—" else EnergyText.percent(soc), r.left + pad, r.top + h * 0.74f, h * 0.53f, if (soc == null) NEUTRAL else Color.WHITE,
             bold = true, maxWidth = column, minScale = 0.4f)
         val cx = r.left + r.width() * (if (tall) 0.60f else 0.50f)
-        val middle = r.width() * (if (tall) 0.34f else 0.24f)
-        put(Zone.BATTERY, b.direction.title, cx, r.top + h * 0.22f, h * 0.14f * k, directionColor(b.direction), Paint.Align.CENTER, false, middle)
-        put(Zone.BATTERY, power(b.power, signed = true), cx, r.top + h * 0.55f, h * 0.34f, valueColor(b.power, Color.WHITE), Paint.Align.CENTER, true, middle, 0.4f)
+        val middle = r.width() * (if (tall) 0.34f else 0.28f)
+        // Подписи «Заряд/Разряд» нет: направление видно по знаку мощности (слово владельца 01.12); мощность — крупнее.
+        put(Zone.BATTERY, power(b.power, signed = true), cx, r.top + h * 0.56f, h * 0.42f, valueColor(b.power, Color.WHITE), Paint.Align.CENTER, true, middle, 0.4f)
         // Напряжение и разбаланс ячеек — одной строкой, одним шрифтом (разбаланс — слово владельца 30.11: важно иметь на виду).
         if (full && !tall) voltsAndCells(b, cx, r.top + h * 0.78f, h * 0.16f * k.coerceAtMost(1.1f), r.width() * 0.30f, null)
         if (!tall) {
@@ -695,12 +698,6 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         s.inverter.online == false -> NEUTRAL
         s.inverter.warning != null -> AMBER
         else -> GRID
-    }
-
-    private fun directionColor(d: EnergyState.Direction) = when (d) {
-        EnergyState.Direction.CHARGE -> BATTERY
-        EnergyState.Direction.DISCHARGE -> AMBER
-        else -> SECONDARY
     }
 
     // ---- Отрисовка ----

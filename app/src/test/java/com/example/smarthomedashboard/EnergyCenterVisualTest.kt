@@ -101,8 +101,11 @@ class EnergyCenterVisualTest {
                         assertTrue("$name: вышка заезжает на «${it.text}»", v.gridIconRight() <= it.left)
                     }
                     if (sizeName != "мини" && sizeName != "портрет") {
-                        val values = v.labels.filter { it.bold && it.zone in setOf(EnergyFlowView.Zone.PV, EnergyFlowView.Zone.GRID, EnergyFlowView.Zone.HOUSE) }
-                        assertEquals("$name: мощность солнца, сети и дома одного размера: ${values.map { it.text to it.size }}", 1, values.map { it.size }.distinct().size)
+                        // Солнце и сеть — одного размера; дом — не мельче их (на ступень крупнее, где хватает места: слово владельца 01.12).
+                        val values = v.labels.filter { it.bold && it.zone in setOf(EnergyFlowView.Zone.PV, EnergyFlowView.Zone.GRID) }
+                        assertEquals("$name: мощность солнца и сети одного размера: ${values.map { it.text to it.size }}", 1, values.map { it.size }.distinct().size)
+                        val house = v.labels.filter { it.bold && it.zone == EnergyFlowView.Zone.HOUSE }
+                        assertTrue("$name: мощность дома не мельче: ${house.map { it.text to it.size }}", house.all { h -> values.all { h.size >= it.size - 0.01f } })
                     }
                 }
             }
