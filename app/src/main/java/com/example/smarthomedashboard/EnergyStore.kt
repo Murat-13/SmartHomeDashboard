@@ -124,8 +124,9 @@ internal open class EnergyStore(context: Context, name: String? = DB_NAME) : SQL
      */
     fun socEvidence(system: String, from: Long, to: Long, absentBelowV: Double, pvKnown: Boolean = true): EnergySocEvidence {
         val args = arrayOf(system, from.toString(), to.toString())
-        // Не сумма по модулю, а наибольший уход нарастающего итога «заряд − разряд» от начала: датчик мощности АКБ колеблется
-        // ±20–40 Вт в обе стороны, это не движение заряда; заряд меняется шагом 1 %, только если итог ушёл на столько.
+        // Не сумма по модулю, а наибольший уход нарастающего итога «заряд − разряд» от начала: малые потоки в обе стороны
+        // (днём слабое солнце +20–100 Вт, ночью разряд 20–40 Вт) взаимно гасятся; заряд меняется шагом 1 %, только если итог
+        // ушёл на столько.
         var cum = 0.0; var lo = 0.0; var hi = 0.0
         readableDatabase.rawQuery("SELECT ts, SUM(CASE WHEN k = '${EnergyRecorder.E_CHARGE}' THEN kwh ELSE -kwh END) FROM energy_minute " +
             "WHERE sys = ? AND k IN ('${EnergyRecorder.E_CHARGE}', '${EnergyRecorder.E_DISCHARGE}') AND ts >= ? AND ts < ? AND q != 0 GROUP BY ts ORDER BY ts", args)

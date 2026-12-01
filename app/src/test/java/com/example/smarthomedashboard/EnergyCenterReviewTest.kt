@@ -317,9 +317,9 @@ class EnergyCenterReviewTest {
         w.db.write(w.namespace, emptyList(), emptyList(), rows)
     }
 
-    @Test fun batterySensorNoiseBothWaysIsNotSocMovement() {
-        // Как у настоящей АКБ дома: мощность скачет ±20–40 Вт то в заряд, то в разряд. По модулю за двое суток это
-        // больше 1 кВт·ч, а нарастающий итог стоит на месте — заряд и не должен был измениться.
+    @Test fun smallFlowsBothWaysCancelOutAndSocStays() {
+        // Как у настоящей АКБ дома: малые потоки то в заряд (слабое солнце), то в разряд (ночью 20–40 Вт). По модулю за двое
+        // суток это больше 1 кВт·ч, а нарастающий итог стоит на месте — заряд и не должен был измениться.
         steadyWorld().use { w ->
             idleBattery(w, w.wall - 2 * day, w.wall)
             batteryEnergy(w, w.wall - 2 * day) { i -> if (i % 2 == 0) 40.0 else -40.0 }
