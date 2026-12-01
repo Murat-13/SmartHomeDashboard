@@ -215,7 +215,9 @@ class DirectEventsTest {
         val url = camera.slot(0).getString("hookUrl")
         val port = DirectEvents.port(context)
         assertTrue(url, url.matches(Regex("http://127\\.0\\.0\\.1:$port/cam/[0-9a-f]{32}")))
-        assertNull("сессия API закрыта после проверки", camera.token)
+        // Статус «Подключено» публикуется раньше, чем фоновый поток закрывает сессию (Logout — в finally): ждём закрытия,
+        // а не проверяем в тот же миг — на медленной машине CI выход ещё не дошёл до поддельной камеры.
+        waitFor("сессия API закрыта после проверки") { camera.token == null }
 
         assertEquals(200, post(url, visitorHook))
         waitFor("звонок") { rings.isNotEmpty() }
