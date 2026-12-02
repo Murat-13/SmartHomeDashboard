@@ -1,8 +1,6 @@
 package com.example.smarthomedashboard
 
 import android.app.AlertDialog
-import android.graphics.Color
-import android.graphics.Typeface
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -11,13 +9,14 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
-import androidx.appcompat.widget.SwitchCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -72,21 +71,19 @@ internal class ModernEditorKit(
         val clear = button("Очистить источник", "bm_row_clear") { entityId = ""; showSource() }
         val labelInput = input(row.label, "Подпись").apply { tag = "bm_row_label" }
         val icons = BatteryIcons.all.entries.toList()
-        val iconSpinner = Spinner(activity).apply {
+        val iconSpinner = ModernUi.spinner(activity).apply {
             tag = "bm_row_icon"
             adapter = whiteAdapter(icons.map { "${it.value.first}  ${it.value.second}" })
             setSelection(icons.indexOfFirst { it.key == row.icon }.coerceAtLeast(0))
         }
         val precisions = listOf<Int?>(null, 0, 1, 2, 3, 4)
-        val precisionSpinner = Spinner(activity).apply {
+        val precisionSpinner = ModernUi.spinner(activity).apply {
             tag = "bm_row_decimals"
             adapter = whiteAdapter(precisions.map { it?.let { d -> "$d знак(ов) после запятой" } ?: "Как в Home Assistant" })
             setSelection(precisions.indexOf(row.decimals).coerceAtLeast(0))
         }
         val unitInput = input(row.unit, "Пусто — единица из HA").apply { tag = "bm_row_unit" }
-        val hidden = SwitchCompat(activity).apply {
-            text = "Скрыть строку"
-            setTextColor(Color.WHITE)
+        val hidden = ModernUi.plainSwitch(activity, "Скрыть строку").apply {
             isChecked = row.hidden
             tag = "bm_row_hidden"
             visibility = if (allowHide) View.VISIBLE else View.GONE
@@ -107,7 +104,8 @@ internal class ModernEditorKit(
         if (!isNew && onMove != null) {
             val moves = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             moves.addView(button("▲ Выше", "bm_row_up") { onMove(edited(), -1) })
-            moves.addView(button("▼ Ниже", "bm_row_down") { onMove(edited(), 1) })
+            moves.addView(button("▼ Ниже", "bm_row_down") { onMove(edited(), 1) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
             content.addView(moves)
         }
         val dialog = AlertDialog.Builder(activity)
@@ -145,9 +143,13 @@ internal class ModernEditorKit(
     fun pickEntityWhere(current: String, filter: (String) -> Boolean, onPicked: (String) -> Unit) {
         val all = entityChoices().filter { filter(it.first) }
         val search = input("", "Поиск по названию или entity_id").apply { tag = "bm_pick_search" }
-        val list = ListView(activity).apply { tag = "bm_pick_list" }
+        val list = ListView(activity).apply {
+            tag = "bm_pick_list"
+            divider = android.graphics.drawable.ColorDrawable(ModernUi.color(activity, R.color.modern_hairline))
+            dividerHeight = 1
+        }
         var shown = all
-        val adapter = whiteAdapter(emptyList())
+        val adapter = listAdapter()
         list.adapter = adapter
         fun filter(query: String) {
             val q = query.trim().lowercase()
@@ -210,7 +212,7 @@ internal class ModernEditorKit(
         LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = androidx.core.content.ContextCompat.getDrawable(activity, R.drawable.modern_bg_bar)
+            background = ContextCompat.getDrawable(activity, R.drawable.modern_bg_bar)
             setPadding(dp(16), dp(12), dp(16), dp(12))
             val tileId = activity.intent.getStringExtra("tile_id")
             // С дополнительной кнопкой ширина делится поровну: на узком экране «Сохранить» не уходит за край.
@@ -243,17 +245,21 @@ internal class ModernEditorKit(
         val bar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = BatteryModernCard.rounded(Color.argb(60, 38, 198, 218), dp(12).toFloat(), BatteryModernCard.BORDER)
-            setPadding(dp(12), dp(6), dp(4), dp(6))
+            background = ContextCompat.getDrawable(activity, R.drawable.modern_bg_hint)
+            setPadding(dp(12), dp(4), dp(4), dp(4))
             tag = "bm_hint_${hint.key}"
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(4); bottomMargin = dp(12) }
             visibility = if (UserHints.isHidden(activity, hint)) View.GONE else View.VISIBLE
         }
-        bar.addView(label("ⓘ  $message", 14f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(Button(activity).apply {
-            text = "✕"
+        bar.addView(ModernUi.body(activity, message).apply { setPadding(0, dp(6), 0, dp(6)) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(ImageButton(activity).apply {
+            setImageDrawable(ContextCompat.getDrawable(activity, R.drawable.ic_close)?.mutate()?.apply {
+                setTint(ModernUi.color(activity, R.color.modern_text_secondary))
+            })
             contentDescription = "Закрыть подсказку"
-            setBackgroundColor(Color.TRANSPARENT)
-            setTextColor(Color.WHITE)
+            background = ContextCompat.getDrawable(activity, R.drawable.modern_bg_nav_item)
             setOnClickListener {
                 UserHints.setHidden(activity, hint, true)
                 bar.visibility = View.GONE
@@ -262,41 +268,50 @@ internal class ModernEditorKit(
         return bar
     }
 
+    /**
+     * Подпись в стиле Modern. Размер по-прежнему говорит, что это: крупная полужирная — шапка, полужирная —
+     * заголовок карточки, 15 и больше — обычный текст, меньше — подпись поля или пояснение.
+     */
     fun label(text: String, size: Float, bold: Boolean = false) = TextView(activity).apply {
         this.text = text
-        textSize = size
-        setTextColor(if (bold) Color.WHITE else Color.rgb(200, 214, 222))
-        if (bold) typeface = Typeface.DEFAULT_BOLD
-        setPadding(0, dp(4), 0, dp(4))
+        setTextAppearance(when {
+            bold && size >= 20f -> R.style.TextAppearance_Modern_Header
+            bold -> R.style.TextAppearance_Modern_Title
+            size >= 15f -> R.style.TextAppearance_Modern_Body
+            size >= 14f -> R.style.TextAppearance_Modern_Secondary
+            else -> R.style.TextAppearance_Modern_Caption
+        })
+        setPadding(0, dp(if (bold) 8 else 4), 0, dp(4))
     }
 
-    fun input(value: String, hint: String) = EditText(activity).apply {
-        setText(value)
-        this.hint = hint
-        setTextColor(Color.WHITE)
-        setHintTextColor(Color.rgb(120, 140, 150))
-        isSingleLine = true
-    }
+    fun input(value: String, hint: String): EditText = ModernUi.input(activity, value, hint)
 
-    fun button(text: String, tag: String, action: () -> Unit) = Button(activity).apply {
-        this.text = text
-        this.tag = tag
-        isAllCaps = false
-        setOnClickListener { action() }
-    }
+    /** Кнопка-«таблетка» (как [ModernUi.secondaryButton]); тег — для тестов и подсказок. */
+    fun button(text: String, tag: String, action: () -> Unit): com.google.android.material.button.MaterialButton =
+        ModernUi.secondaryButton(activity, text, action).apply {
+            this.tag = tag
+            // Без своих параметров разметки — по ширине текста и с промежутком до соседней кнопки.
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { marginEnd = dp(8) }
+        }
 
     fun column(vararg views: View) = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(8), dp(20), dp(8))
-        views.forEach { addView(it) }
+        views.forEach { view ->
+            // Поля ввода и списки — с небольшим промежутком, как в настройках.
+            val params = view.layoutParams as? LinearLayout.LayoutParams
+                ?: LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            if (view is EditText || view is Spinner) params.topMargin = dp(4)
+            addView(view, params)
+        }
     }
 
-    fun whiteAdapter(items: List<String>) = object : ArrayAdapter<String>(activity, android.R.layout.simple_list_item_1, ArrayList(items)) {
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-            super.getView(position, convertView, parent).also { (it as TextView).setTextColor(Color.WHITE) }
-        override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
-            super.getDropDownView(position, convertView, parent).also { (it as TextView).setTextColor(Color.WHITE) }
-    }
+    /** Строки списка выбора (ListView): несколько строк в пункте, касание не меньше 48dp. */
+    fun listAdapter(): ArrayAdapter<String> = ArrayAdapter(activity, R.layout.modern_spinner_dropdown_item, ArrayList<String>())
+
+    /** Список строк в стиле Modern (имя прежнее: так его зовут все редакторы). */
+    fun whiteAdapter(items: List<String>): ArrayAdapter<String> = ModernUi.adapter(activity, items)
 
     fun watcher(after: (String) -> Unit) = object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit

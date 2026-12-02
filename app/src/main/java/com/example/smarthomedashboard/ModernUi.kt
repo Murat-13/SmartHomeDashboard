@@ -82,7 +82,7 @@ internal object ModernUi {
         if (password) {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             // Для пароля Android ставит моноширинный шрифт; подсказка должна выглядеть как соседние поля.
-            typeface = android.graphics.Typeface.DEFAULT
+            typeface = font(context)
         }
         minHeight = px(context, R.dimen.modern_touch_target)
         val pad = px(context, R.dimen.modern_space_m)
@@ -133,6 +133,73 @@ internal object ModernUi {
         minHeight = px(context, R.dimen.modern_touch_target)
         isChecked = checked
         setOnCheckedChangeListener { _, value -> onChange(value) }
+    }
+
+    /** Переключатель Modern без обработчика: для экранов, которые сами вешают слушатель и тег. */
+    fun plainSwitch(context: Context, label: CharSequence = "") = MaterialSwitch(context).apply {
+        text = label
+        setTextAppearance(R.style.TextAppearance_Modern_Body)
+        thumbTintList = ContextCompat.getColorStateList(context, R.color.modern_switch_thumb)
+        trackTintList = ContextCompat.getColorStateList(context, R.color.modern_switch_track)
+        minHeight = px(context, R.dimen.modern_touch_target)
+    }
+
+    /** Флажок Modern: бирюзовая отметка, текст как у остальных подписей. */
+    fun checkBox(context: Context, label: CharSequence = "") = android.widget.CheckBox(context).apply {
+        text = label
+        setTextAppearance(R.style.TextAppearance_Modern_Body)
+        buttonTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(color(context, R.color.modern_accent), color(context, R.color.modern_text_secondary)))
+        minHeight = px(context, R.dimen.modern_touch_target)
+    }
+
+    /** Выпадающий список Modern: поле как у ввода, раскрытый список на непрозрачной поверхности. */
+    fun spinner(context: Context) = android.widget.Spinner(context).apply { styleSpinner(this) }
+
+    fun styleSpinner(spinner: android.widget.Spinner) {
+        val context = spinner.context
+        spinner.background = ContextCompat.getDrawable(context, R.drawable.modern_bg_input)
+        spinner.setPopupBackgroundDrawable(android.graphics.drawable.ColorDrawable(color(context, R.color.modern_surface)))
+        spinner.minimumHeight = px(context, R.dimen.modern_touch_target)
+    }
+
+    /** Список строк для [spinner] и списков выбора: Onest, светлый текст, строки не ниже 48dp. */
+    fun adapter(context: Context, items: List<String>) =
+        android.widget.ArrayAdapter(context, R.layout.modern_spinner_item, ArrayList(items)).apply {
+            setDropDownViewResource(R.layout.modern_spinner_dropdown_item)
+        }
+
+    /** Сообщение статуса цветом состояния (ошибка, предупреждение, успех) — вместо цветов в каждом экране. */
+    fun tint(view: TextView, status: Status) = view.setTextColor(color(view.context, status.color))
+
+    fun isPortrait(context: Context) =
+        context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+
+    /**
+     * Тело редактора «предпросмотр + панель настроек»: в альбомной — рядом ([previewWeight] к 1),
+     * в книжной — предпросмотр сверху, настройки под ним. Панель настроек — карточка раздела.
+     */
+    fun editorBody(context: Context, preview: View, side: View, previewWeight: Float = 2.2f, sideWeight: Float = 1f): LinearLayout =
+        LinearLayout(context).apply {
+            val gap = px(context, R.dimen.modern_space_l)
+            val card = sideCard(context, side)
+            if (isPortrait(context)) {
+                orientation = LinearLayout.VERTICAL
+                addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.6f))
+                addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = gap })
+            } else {
+                orientation = LinearLayout.HORIZONTAL
+                addView(preview, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, previewWeight))
+                addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, sideWeight).apply { marginStart = gap })
+            }
+        }
+
+    /** Карточка-подложка для панели настроек редактора (прокрутка внутри). */
+    fun sideCard(context: Context, content: View): View = android.widget.FrameLayout(context).apply {
+        background = ContextCompat.getDrawable(context, R.drawable.modern_bg_section)
+        val pad = px(context, R.dimen.modern_space_s)
+        setPadding(pad, pad, pad, pad)
+        addView(content, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
     /** Строка статуса: цветная точка и текст. Обновляется через [setStatus]. */

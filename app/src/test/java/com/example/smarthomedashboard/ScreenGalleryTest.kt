@@ -52,6 +52,11 @@ class ScreenGalleryTest {
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
+    /** Размер снимка: альбомный по умолчанию, книжный — в [galleryPortrait]. */
+    private var screenW = 1280
+    private var screenH = 800
+    private var suffix = ""
+
     private fun <T : Activity> shot(name: String, cls: Class<T>, tile: String? = null, after: (T) -> Unit = {}) {
         try {
             val intent = Intent(context, cls).apply { tile?.let { putExtra("tile_id", it) } }
@@ -66,9 +71,9 @@ class ScreenGalleryTest {
             idle()
             after(activity)
             idle()
-            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()?.takeIf { it.isShowing && ownedBy(it, activity) }
             val root = dialog?.window?.decorView ?: activity.window.decorView
-            val w = if (dialog != null) 720 else 1280; val h = if (dialog != null) 360 else 800
+            val w = if (dialog != null) minOf(720, screenW - 80) else screenW; val h = if (dialog != null) 360 else screenH
             root.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, if (dialog != null) View.MeasureSpec.AT_MOST else View.MeasureSpec.EXACTLY))
             val bh = root.measuredHeight
@@ -76,13 +81,19 @@ class ScreenGalleryTest {
             val bitmap = Bitmap.createBitmap(w, bh, Bitmap.Config.ARGB_8888)
             if (dialog != null) bitmap.eraseColor(0xFF0A1014.toInt())
             root.draw(Canvas(bitmap))
-            val file = File("build/reports/gallery", "$name.png")
+            val file = File("build/reports/gallery", "$name$suffix.png")
             file.parentFile!!.mkdirs()
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            println("GALLERY ok $name")
+            println("GALLERY ok $name$suffix")
         } catch (t: Throwable) {
-            println("GALLERY fail $name: $t")
+            println("GALLERY fail $name$suffix: $t")
         }
+    }
+
+    private fun ownedBy(dialog: android.app.Dialog, activity: Activity): Boolean {
+        var c: android.content.Context? = dialog.context
+        while (c is android.content.ContextWrapper) { if (c === activity) return true; c = c.baseContext }
+        return false
     }
 
     private fun themeOf(cls: Class<*>): Int {
@@ -92,6 +103,17 @@ class ScreenGalleryTest {
 
     @Test fun gallery() {
         org.junit.Assume.assumeTrue(System.getProperty("gallery") != null)
+        all()
+    }
+
+    /** Те же экраны в книжной ориентации 800×1280, файлы с суффиксом -port. */
+    @Test @Config(qualifiers = "ru-rRU-w800dp-h1280dp-port-mdpi") fun galleryPortrait() {
+        org.junit.Assume.assumeTrue(System.getProperty("gallery") != null)
+        screenW = 800; screenH = 1280; suffix = "-port"
+        all()
+    }
+
+    private fun all() {
         shot("01-setup", SetupActivity::class.java)
         shot("02-ha-login", HaLoginActivity::class.java)
         shot("03-camera-setup", CameraSetupActivity::class.java)
@@ -124,6 +146,14 @@ class ScreenGalleryTest {
         }
         shot("26-leave-dialog", ChildButtonsEditorActivity::class.java, "group") { a ->
             ModernUi.leaveDialog(a, "Устройства или имена кнопок группы изменены.", {}, {}).show()
+        }
+        shot("09b-sensor-data", TileSettingsActivity::class.java, "sensor") { a ->
+            a.findViewById<com.google.android.material.tabs.TabLayout>(R.id.editorTabs).let { t -> t.getTabAt(t.tabCount - 1)?.select() }
+        }
+        shot("28-row-dialog", BatteryModernEditorActivity::class.java, "bm") { a ->
+            a.editRowDialog(a.draft.newRow(BatteryModernConfig.Section.entries.first()), isNew = true)
+            // Экран в галерее может считаться закрывающимся (проверка PIN) — тогда показываем диалог сами.
+            a.openRowDialog?.takeIf { !it.isShowing }?.show()
         }
         shot("27-danger-dialog", TileSettingsActivity::class.java, "sensor") { a ->
             ModernUi.dangerDialog(a, "Удалить плитку «Кухня»?", "Соседние плитки не изменятся.", "Удалить") {}.show()
