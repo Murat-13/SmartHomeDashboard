@@ -149,8 +149,9 @@ internal open class EnergyStore(context: Context, name: String? = DB_NAME) : SQL
         // max(300 Вт, 15 % сети): потери самого инвертора и погрешность датчиков сюда не попадают.
         val net = "(g.av + COALESCE(p.av, 0) - h.av)"
         val span = "MIN(g.covered, h.covered)"
+        // Логическое — числом: TRUE/FALSE SQLite знает только с 3.23 (Android 11), на Android 7–10 запрос падал бы.
         val (balanceKwh, balanceMs) = readableDatabase.rawQuery("SELECT " +
-            "SUM(CASE WHEN $pvKnown AND -$net > MAX(200, 0.15 * ABS(h.av)) THEN -$net * $span ELSE 0 END) + " +
+            "SUM(CASE WHEN ${if (pvKnown) 1 else 0} AND -$net > MAX(200, 0.15 * ABS(h.av)) THEN -$net * $span ELSE 0 END) + " +
             "SUM(CASE WHEN $net > MAX(300, 0.15 * ABS(g.av)) THEN $net * $span ELSE 0 END), SUM($span) " +
             "FROM bucket h JOIN bucket g ON g.sys = h.sys AND g.res = h.res AND g.ts = h.ts AND g.series = '${EnergyRecorder.GRID}' " +
             "LEFT JOIN bucket p ON p.sys = h.sys AND p.res = h.res AND p.ts = h.ts AND p.series = '${EnergyRecorder.PV}' " +
@@ -268,6 +269,12 @@ internal open class EnergyStore(context: Context, name: String? = DB_NAME) : SQL
         })
 
     /** Закрыть эпизод (отключение сети → возврат): время конца ставится началу эпизода. */
+    /** Эпизод, открытый по ошибке (повтор уже записанного отключения), — убрать целиком. */
+    fun dropEpisode(system: String, episode: String) {
+        if (episode.isEmpty()) return
+        writableDatabase.execSQL("DELETE FROM event WHERE sys = ? AND episode = ?", arrayOf<Any>(system, episode))
+    }
+
     fun closeEpisode(system: String, episode: String, endTs: Long) {
         if (episode.isEmpty()) return
         writableDatabase.execSQL("UPDATE event SET end_ts = ? WHERE sys = ? AND episode = ? AND end_ts IS NULL", arrayOf<Any>(endTs, system, episode))
@@ -451,6 +458,8 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
     private var integratedUntil = Long.MIN_VALUE
     /** Энергия за текущие сутки, кВт·ч: то, что уже в базе, плюс накопленное в памяти. */
     private val today = HashMap<String, Double>()
+    /** Сколько каждой ещё открытой минуты уже отдано на запись: повторная загрузка суток не прибавляет это второй раз. */
+    private val written = HashMap<Pair<Long, String>, Double>()
     private var todayDay = Long.MIN_VALUE
 
     /** Начало локальных суток (мс UTC), которым принадлежит момент [ts]. */
@@ -464,17 +473,20 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
     }
 
     /**
-     * Итоги суток из базы — основа; к ним прибавляется только посчитанное этим сегментом (его в базе на момент чтения нет:
-     * чтение идёт раньше первой записи сегмента). Повторная загрузка не удваивает (EC-AUD-017).
+     * Итоги суток из базы — основа; к ним прибавляется только посчитанное этим сегментом сверх того, что было отдано на
+     * запись до чтения ([writtenBefore] — снимок [writtenSnapshot] в момент постановки чтения в очередь): такая запись
+     * уже в итогах. Повторная загрузка не удваивает (EC-AUD-017), и открытая минута после переподключения — тоже.
      */
-    fun loadToday(day: Long, totals: Map<String, Double>) {
+    fun loadToday(day: Long, totals: Map<String, Double>, writtenBefore: Map<Pair<Long, String>, Double> = emptyMap()) {
         if (todayDay != day) { todayDay = day; today.clear() }
-        val own = energy.filter { (k, _) -> dayOf(k.first) == day }.entries.groupBy({ it.key.second }, { it.value.first })
+        val own = energy.filter { (k, _) -> dayOf(k.first) == day }.entries
+            .groupBy({ it.key.second }, { (it.value.first - (writtenBefore[it.key] ?: 0.0)).coerceAtLeast(0.0) })
         today.clear()
         (totals.keys + own.keys).forEach { k -> today[k] = (totals[k] ?: 0.0) + (own[k]?.sum() ?: 0.0) }
     }
 
     fun today(key: String): Double? = today[key]
+    fun writtenSnapshot(): Map<Pair<Long, String>, Double> = HashMap(written)
     val todayStart get() = todayDay
 
     /** Новые показания на момент [ts] (часы UTC, мс). null — показания нет: ряд рвётся. */
@@ -511,7 +523,7 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
 
     /** Всё с начала (другой сервер или другие датчики): недописанное уже сброшено в базу вызывающим. */
     fun reset() {
-        tracks.clear(); samples.clear(); minutes.clear(); energy.clear(); energyChanged.clear(); today.clear(); todayDay = Long.MIN_VALUE
+        tracks.clear(); samples.clear(); minutes.clear(); energy.clear(); energyChanged.clear(); written.clear(); today.clear(); todayDay = Long.MIN_VALUE
         integratedUntil = Long.MIN_VALUE; segment = newSegment()
     }
 
@@ -592,7 +604,9 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
         }
         val batch = Batch(ArrayList(samples), ArrayList(minutes), energyOut)
         samples.clear(); minutes.clear(); energyChanged.clear()
+        energyOut.forEach { written[it.ts to it.key] = it.kwh }
         energy.keys.removeAll { it.first < open }
+        written.keys.removeAll { it.first < open }
         return batch
     }
 
@@ -603,6 +617,7 @@ internal class EnergyRecorder(private val zoneOffset: (Long) -> Long = { java.ut
         batch.energy.forEach { e ->
             val slot = e.ts to e.key
             if (!energy.containsKey(slot)) energy[slot] = e.kwh to e.covered
+            if (written[slot] == e.kwh) written.remove(slot)
             energyChanged += slot
         }
     }

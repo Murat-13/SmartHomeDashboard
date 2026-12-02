@@ -48,6 +48,10 @@ internal class EnergyHub {
         internal var forecastAt = 0L
         internal var estimatorSaved = -1
         internal var backfilled = false
+        /** Докуда ряды были записаны до первой новой точки этого запуска (или связи): поколение → ряд → время. */
+        /** Счётчик энергии показал меньше прежнего: ключ → это показание, ждёт подтверждения сброса. */
+        internal val counterDrops = HashMap<String, Double>()
+        internal var coveredBefore: Pair<Int, Map<String, Long?>>? = null
         /** Запрос истории для подтверждения заряда идёт: номер АКБ → начало периода. */
         internal val evidenceAsked = HashMap<Int, Long>()
         internal var outageEpisode = ""
@@ -61,7 +65,7 @@ internal class EnergyHub {
 
         /** Забыть всё, что относилось к прежнему серверу или прежним датчикам. Пишущий код уже сбросил недописанное. */
         internal fun forget() {
-            memory.reset(); alerts.reset(); recorder.reset(); automation.reset(); counters.clear(); estimator = null; estimatorSaved = -1; evidenceAsked.clear()
+            memory.reset(); alerts.reset(); recorder.reset(); automation.reset(); counters.clear(); counterDrops.clear(); estimator = null; estimatorSaved = -1; evidenceAsked.clear()
             state = null; telemetry = null; nightForecast = null; dayForecast = null; advice = emptyList(); cellDeltaMv = null
             loadedFor = null; backfilled = false; outageEpisode = ""; forecastAt = 0L; maintainedAt = 0L
             generation++
@@ -303,7 +307,7 @@ internal class EnergyHub {
                 }
             }
             // Случай окна и итог правила — в базу: после перезапуска в том же окне повтора нет (EC-AUD-012).
-            if (system.automation.dirty && namespace != null) {
+            if (system.automation.dirty && system.automation.loaded && namespace != null) {
                 val saved = system.automation.save()
                 db()?.let { db -> io.execute { try { db.put(namespace, KV_AUTOMATION, saved) } catch (_: RuntimeException) {} } }
             }
@@ -324,10 +328,17 @@ internal class EnergyHub {
         system.recorder.counted = keys.filterValues { role -> tele.of(role).live != null }.keys
         keys.forEach { (key, role) ->
             val value = tele.of(role).live
-            if (value == null) { system.counters.remove(key); return@forEach }
+            if (value == null) { system.counters.remove(key); system.counterDrops.remove(key); return@forEach }
             val last = system.counters[key]
+            if (last != null && value < last.first) {
+                // Уменьшение — сброс счётчика, только если подтвердилось следующим показанием: одиночный «0» при
+                // переподключении интеграции иначе стал бы новой основой, и следующее показание прибавилось бы целиком.
+                if (system.counterDrops.remove(key) != null) system.counters[key] = value to wall else system.counterDrops[key] = value
+                return@forEach
+            }
+            system.counterDrops.remove(key)
             system.counters[key] = value to wall
-            if (last == null || value < last.first) return@forEach
+            if (last == null) return@forEach
             val delta = value - last.first
             // Скачок больше разумного (10 МВт·ч) — не энергия, а смена счётчика.
             if (delta > 10_000) return@forEach
@@ -344,12 +355,17 @@ internal class EnergyHub {
         }
         if (namespace == null || system.loadedFor == namespace) return
         system.loadedFor = namespace
+        // Пока сохранённое обучение не прочитано, пустое не пишется поверх него в базу.
+        system.estimatorSaved = -1
         val db = db() ?: return
         val config = system.config
         val day = system.recorder.dayOf(wallClock())
         val generation = system.generation
+        val writtenBefore = system.recorder.writtenSnapshot()
         io.execute {
             try {
+                // Докуда ряды были записаны — до первой новой точки: запись этого прохода стоит в очереди после чтения.
+                val covered = BACKFILL_SERIES.associate { (series, _) -> series to db.coveredUntil(namespace, series) }
                 val saved = db.get(namespace, KV_ESTIMATOR)
                 val today = db.energy(namespace, day, day).mapValues { it.value.first }
                 val outage = db.openEpisode(namespace, EnergyEvent.GRID_LOST.key)
@@ -364,16 +380,35 @@ internal class EnergyHub {
                     if (system.loadedFor != namespace || system.generation != generation) return@post
                     system.estimator = EnergyBatteryEstimator.restore(saved, config.capacityKwh, config.battery, config.batteryFingerprint())
                     system.estimatorSaved = system.estimator?.windows ?: 0
-                    system.recorder.loadToday(day, today)
+                    system.recorder.loadToday(day, today, writtenBefore)
+                    system.coveredBefore = generation to covered
+                    backfill(system, namespace, wallClock())
                     system.automation.load(automation)
-                    // Отключение началось до перезапуска и ещё длится: время начала — из журнала.
-                    if (outage != null) {
-                        system.outageEpisode = outage.episode
-                        if (system.memory.gridTracker.outageSince == null) system.memory.gridTracker.outageSince = outage.ts
-                    }
+                    if (outage != null) adoptOutage(system, namespace, outage)
                     onChanged?.invoke(system.id)
                 }
             } catch (e: RuntimeException) { Log.w(TAG, "История «Энергоцентра» не прочитана: ${e.javaClass.simpleName}") }
+        }
+    }
+
+    /**
+     * Отключение, открытое до перезапуска. Сети всё ещё нет — эпизод продолжается (время начала — из журнала), а эпизод,
+     * который этот запуск успел открыть сам, пока журнал читался, убирается: иначе он остался бы открытым навсегда. Сеть
+     * уже есть — эпизод закрывается сейчас: возврат случился, пока панель не работала.
+     */
+    private fun adoptOutage(system: Plant, namespace: String, outage: EnergyStore.Event) {
+        val db = db() ?: return
+        when (system.state?.grid?.status) {
+            EnergyState.GridStatus.PRESENT, EnergyState.GridStatus.FAULTY -> {
+                if (system.outageEpisode.isEmpty()) io.execute { try { db.closeEpisode(namespace, outage.episode, wallClock()) } catch (_: RuntimeException) {} }
+            }
+            else -> {
+                val own = system.outageEpisode
+                if (own.isNotEmpty() && own != outage.episode) io.execute { try { db.dropEpisode(namespace, own) } catch (_: RuntimeException) {} }
+                system.outageEpisode = outage.episode
+                val tracker = system.memory.gridTracker
+                if (tracker.outageSince == null || (own.isNotEmpty() && own != outage.episode)) tracker.outageSince = outage.ts
+            }
         }
     }
 
@@ -406,14 +441,15 @@ internal class EnergyHub {
     private fun maintain(system: Plant, namespace: String, now: Long, wall: Long, state: EnergyState) {
         val estimator = system.estimator
         val db = db() ?: return
-        if (estimator != null && estimator.windows != system.estimatorSaved) {
-            val first = system.estimatorSaved >= 0
+        if (estimator != null && system.estimatorSaved >= 0 && estimator.windows != system.estimatorSaved) {
             system.estimatorSaved = estimator.windows
             val saved = estimator.save()
             io.execute { try { db.put(namespace, KV_ESTIMATOR, saved) } catch (_: RuntimeException) {} }
-            if (first) estimator.learnedKwh?.let { journal(namespace, wall, "system", 0, "Ёмкость АКБ уточнена: ${EnergyText.kwh(it)}", "участков обучения: ${estimator.windows}") }
+            estimator.learnedKwh?.let { journal(namespace, wall, "system", 0, "Ёмкость АКБ уточнена: ${EnergyText.kwh(it)}", "участков обучения: ${estimator.windows}") }
         }
         if (now - system.maintainedAt >= MAINTAIN_MS || system.maintainedAt == 0L) {
+            // Первый раз после запуска — за сутки с запасом: час, оборванный остановкой панели, тоже сворачивается.
+            val hours = if (system.maintainedAt == 0L) 26 else 3
             system.maintainedAt = now
             val keep = system.config.history
             // Предел считается здесь, в главном потоке: список систем меняется только в нём (EC-REV-013).
@@ -422,7 +458,7 @@ internal class EnergyHub {
                 try {
                     // Только целые часы: неполный час не заменяет уже посчитанный.
                     val to = wall - wall % EnergyStore.HOUR_MS
-                    db.rollHours(namespace, to - 3 * EnergyStore.HOUR_MS, to)
+                    db.rollHours(namespace, to - hours * EnergyStore.HOUR_MS, to)
                     db.retain(namespace, wall, keep)
                     // Общий предел размера базы — для всех систем и серверов, включая забытые (EC-AUD-027).
                     db.enforceBudget(budget, wall)
@@ -501,10 +537,12 @@ internal class EnergyHub {
         if (system.backfilled || system.state?.link != EnergyState.Link.OK) return
         val read = reader ?: return
         val db = db() ?: return
+        // Докуда ряды были до этого запуска — прочитано вместе с прочим при загрузке; своя свежая точка этого прохода уже
+        // в очереди записи, и спрашивать базу сейчас — значит увидеть пробел закрытым.
+        val covered = system.coveredBefore?.takeIf { it.first == system.generation }?.second ?: return
         system.backfilled = true
         val config = system.config
-        val jobs = listOf(EnergyRecorder.PV to EnergyRoles.PV_POWER, EnergyRecorder.GRID to EnergyRoles.GRID_POWER,
-            EnergyRecorder.HOUSE to EnergyRoles.HOUSE_POWER, EnergyRecorder.BATTERY to EnergyRoles.BAT_POWER, EnergyRecorder.SOC to EnergyRoles.BAT_SOC)
+        val jobs = BACKFILL_SERIES
             .mapNotNull { (series, role) -> config.role(role).sources.firstOrNull()?.takeIf { it.entityId.isNotBlank() && it.attribute.isBlank() }?.let { Triple(series, role, it) } }
         if (jobs.isEmpty()) return
         val source = inputs()
@@ -513,7 +551,7 @@ internal class EnergyHub {
             val queue = ArrayDeque<() -> Unit>()
             fun next() = main.post { queue.removeFirstOrNull()?.invoke() }
             jobs.forEach { (series, role, entity) ->
-                val last = try { db.coveredUntil(namespace, series) } catch (_: RuntimeException) { null } ?: return@forEach   // истории ещё нет — восполнять нечего
+                val last = covered[series] ?: return@forEach   // истории ещё нет — восполнять нечего
                 var from = maxOf(last + 1_000L, wall - BACKFILL_MAX_MS)
                 if (wall - from < BACKFILL_MIN_GAP_MS) return@forEach
                 val unit = entity.unit.ifBlank { source.attributes(entity.entityId)?.optString("unit_of_measurement").orEmpty() }
@@ -531,7 +569,7 @@ internal class EnergyHub {
                             if (!current) queue.clear()
                             else {
                                 val states = (result as? JSONObject)?.optJSONArray(entity.entityId)
-                                if (states != null) io.execute { try { restore(db, namespace, series, kind, unit, entity.invert, states, start, end) } catch (_: RuntimeException) {} }
+                                if (states != null) { val z = zone; io.execute { try { restore(db, namespace, series, kind, unit, entity.invert, states, start, end, z) } catch (_: RuntimeException) {} } }
                                 main.postDelayed({ next() }, BACKFILL_PAUSE_MS)
                             }
                         }
@@ -581,7 +619,7 @@ internal class EnergyHub {
     }
 
     private fun restore(db: EnergyStore, namespace: String, series: String, kind: EnergyRoles.Kind, unit: String, invert: Boolean,
-                        states: org.json.JSONArray, start: Long, end: Long) {
+                        states: org.json.JSONArray, start: Long, end: Long, zone: java.util.TimeZone) {
         // В истории HA значение действует до следующей записи, но не дольше получаса: дальше — пробел, а не выдуманная
         // постоянная мощность (EC-AUD-016); «unavailable» рвёт ряд.
         val recorder = EnergyRecorder(zoneOffset = { zone.getOffset(it).toLong() }, maxHoldMs = BACKFILL_HOLD_MS)
@@ -680,14 +718,16 @@ internal class EnergyHub {
      * Энергия за полуоткрытый интервал [from, to) (EC-AUD-037): по минутам, если они есть за весь интервал; иначе — по
      * целым суткам внутри интервала ([Pair.second] = true — «по суткам», граница неточна).
      */
-    fun energyBetween(systemId: String, from: Long, to: Long, done: (Pair<Map<String, Pair<Double, Long>>, Boolean>) -> Unit) =
+    fun energyBetween(systemId: String, from: Long, to: Long, done: (Pair<Map<String, Pair<Double, Long>>, Boolean>) -> Unit) {
+        // Пояс — снимок в главном потоке: фоновый поток не читает изменяемое состояние хаба.
+        val zone = zone
         query(systemId, emptyMap<String, Pair<Double, Long>>() to false, done) { db, namespace ->
             val earliest = db.earliestEnergyMinute(namespace)
             if (earliest != null && earliest <= from + EnergyStore.MINUTE_MS) db.energyBetween(namespace, from, to) to false
             else {
                 // Минут на начало периода нет: целые сутки до первой минуты — итогами суток, дальше — минутами. Оба куска
                 // не пересекаются; раньше весь период брался сутками и свежие минуты пропадали (EC-REV-011).
-                val recorder = find(systemId)?.recorder ?: EnergyRecorder(zoneOffset = { zone.getOffset(it).toLong() })
+                val recorder = EnergyRecorder(zoneOffset = { zone.getOffset(it).toLong() })
                 val split = earliest?.let { recorder.dayOf(it) } ?: Long.MAX_VALUE
                 val first = recorder.nextDay(recorder.dayOf(from - 1)).let { if (recorder.dayOf(from) == from) from else it }
                 val last = minOf(recorder.dayOf(to), split) - 1
@@ -699,15 +739,24 @@ internal class EnergyHub {
                 total to days.isNotEmpty()
             }
         }
+    }
 
     fun earliest(systemId: String, done: (Long?) -> Unit) = query(systemId, null, done) { db, namespace -> db.earliest(namespace) }
 
     /** CSV периода в файл [file]; ответ — число строк или null при ошибке. */
     fun exportCsv(systemId: String, from: Long, to: Long, file: File, done: (Int?) -> Unit) = query(systemId, null, done) { db, namespace ->
-        file.parentFile?.mkdirs()
-        file.bufferedWriter(Charsets.UTF_8).use { out ->
-            out.write(0xFEFF)   // метка UTF-8 для таблиц: числом, а не символом в исходнике
-            db.exportCsv(namespace, from, to, out) { series -> EnergyRecorder.SERIES.firstOrNull { it.key == series }?.let { it.title to it.unit } ?: (series to "") }
+        // Файл не пишется (место кончилось, папка недоступна) — ответ null, а не падение панели: IOException не
+        // RuntimeException и иначе ушёл бы из фонового потока необработанным.
+        try {
+            file.parentFile?.mkdirs()
+            file.bufferedWriter(Charsets.UTF_8).use { out ->
+                out.write(0xFEFF)   // метка UTF-8 для таблиц: числом, а не символом в исходнике
+                db.exportCsv(namespace, from, to, out) { series -> EnergyRecorder.SERIES.firstOrNull { it.key == series }?.let { it.title to it.unit } ?: (series to "") }
+            }
+        } catch (e: java.io.IOException) {
+            Log.w(TAG, "CSV не записан: ${e.javaClass.simpleName}")
+            file.delete()
+            null
         }
     }
 
@@ -739,7 +788,7 @@ internal class EnergyHub {
         val namespace = key(system) ?: return done(false)
         val db = db() ?: return done(false)
         system.recorder.reset()
-        system.counters.clear()
+        system.counters.clear(); system.counterDrops.clear()
         system.estimator?.reset()
         system.estimatorSaved = 0
         system.generation++
@@ -794,6 +843,9 @@ internal class EnergyHub {
         const val BACKFILL_MAX_MS = 24 * 3_600_000L
         const val BACKFILL_CHUNK_MS = 6 * 3_600_000L
         const val BACKFILL_MIN_GAP_MS = 5 * 60_000L
+        /** Ряды, которые восполняются из истории HA, и их роли. */
+        internal val BACKFILL_SERIES = listOf(EnergyRecorder.PV to EnergyRoles.PV_POWER, EnergyRecorder.GRID to EnergyRoles.GRID_POWER,
+            EnergyRecorder.HOUSE to EnergyRoles.HOUSE_POWER, EnergyRecorder.BATTERY to EnergyRoles.BAT_POWER, EnergyRecorder.SOC to EnergyRoles.BAT_SOC)
         const val BACKFILL_PAUSE_MS = 2_000L
         /** Как часто пересматривать историю для заряда, который давно не менялся. */
         const val EVIDENCE_REFRESH_MS = 5 * 60_000L
