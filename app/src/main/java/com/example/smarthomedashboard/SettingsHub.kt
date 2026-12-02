@@ -160,7 +160,8 @@ internal object SettingsHub {
         }, LinearLayout.LayoutParams(size, size))
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            addView(ModernUi.display(activity, page.title).apply { isAccessibilityHeading = true; tag = "hub_title" })
+            addView(ModernUi.display(activity, page.title).apply {
+                androidx.core.view.ViewCompat.setAccessibilityHeading(this, true); tag = "hub_title" })
             addView(ModernUi.secondary(activity, page.subtitle).apply { tag = "hub_subtitle" })
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             .apply { marginStart = res.getDimensionPixelSize(R.dimen.modern_space_l) })

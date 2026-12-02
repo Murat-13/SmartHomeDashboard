@@ -332,8 +332,8 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
             select(room.modernIcon)
             setNoneLabel("Без иконки", "—")
         }
-        val tempButton = Button(this)
-        val humidityButton = Button(this)
+        val tempButton: Button = ModernUi.secondaryButton(this, "") {}
+        val humidityButton: Button = ModernUi.secondaryButton(this, "") {}
         val warning = kit.label("", 13f).apply { setTextColor(ModernUi.color(this@HomeClimateEditorActivity, R.color.modern_warning)) }
         val error = kit.label("", 13f).apply { setTextColor(ModernUi.color(this@HomeClimateEditorActivity, R.color.modern_error)); tag = "hc_room_error" }
         fun unitWarning(id: String, expected: String): String? {

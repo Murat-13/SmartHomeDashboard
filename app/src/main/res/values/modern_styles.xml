@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Стили Modern для настроек и редакторов. Главная панель их не использует и не меняется. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Тёмная тема экранов настроек/редакторов; подключается к экрану на его этапе. -->
     <style name="Theme.SmartHomeDashboard.Modern" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/modern_accent</item>
@@ -77,14 +77,14 @@
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
         <item name="android:fontFamily">@font/onest</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
     </style>
     <style name="TextAppearance.Modern.DialogTitle" parent="TextAppearance.AppCompat">
         <item name="android:textSize">@dimen/modern_text_header</item>
         <item name="android:textColor">@color/modern_text_primary</item>
         <item name="android:fontFamily">@font/onest</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
     </style>
 
     <!-- Шапка экрана: стрелка «Назад», заголовок 22sp полужирным. -->
@@ -111,7 +111,7 @@
         <item name="android:fontFamily">@font/onest</item>
         <item name="fontFamily">@font/onest</item>
         <item name="android:textAllCaps">false</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
     </style>
 
     <style name="TextAppearance.Modern.M3.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
@@ -121,7 +121,7 @@
     <style name="TextAppearance.Modern.M3.BodyLarge" parent="TextAppearance.Material3.BodyLarge"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
     <style name="TextAppearance.Modern.M3.BodyMedium" parent="TextAppearance.Material3.BodyMedium"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
     <style name="TextAppearance.Modern.M3.BodySmall" parent="TextAppearance.Material3.BodySmall"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
-    <style name="TextAppearance.Modern.M3.LabelLarge" parent="TextAppearance.Material3.LabelLarge"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item><item name="android:textFontWeight">600</item></style>
+    <style name="TextAppearance.Modern.M3.LabelLarge" parent="TextAppearance.Material3.LabelLarge"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item><item name="android:textFontWeight" tools:targetApi="28">600</item></style>
     <style name="TextAppearance.Modern.M3.LabelMedium" parent="TextAppearance.Material3.LabelMedium"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
     <style name="TextAppearance.Modern.M3.LabelSmall" parent="TextAppearance.Material3.LabelSmall"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
 
@@ -148,7 +148,7 @@
     <style name="TextAppearance.Modern.Header" parent="TextAppearance.AppCompat">
         <item name="android:fontFamily">@font/onest</item>
         <item name="fontFamily">@font/onest</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
         <item name="android:textSize">@dimen/modern_text_header</item>
         <item name="android:textColor">@color/modern_text_primary</item>
         <item name="android:textStyle">bold</item>
@@ -156,7 +156,7 @@
     <style name="TextAppearance.Modern.Title" parent="TextAppearance.AppCompat">
         <item name="android:fontFamily">@font/onest</item>
         <item name="fontFamily">@font/onest</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
         <item name="android:textSize">@dimen/modern_text_title</item>
         <item name="android:textColor">@color/modern_text_primary</item>
         <item name="android:textStyle">bold</item>
@@ -204,7 +204,7 @@
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
         <item name="android:fontFamily">@font/onest</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
         <item name="android:letterSpacing">0</item>
     </style>
     <!-- Нейтральная «таблетка»: графит, тонкая граница, светлый текст. Цвет — только у главного действия. -->
@@ -218,7 +218,7 @@
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
         <item name="android:fontFamily">@font/onest</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
         <item name="android:letterSpacing">0</item>
     </style>
     <!-- Только для удаления и рискованных действий. -->
@@ -232,7 +232,7 @@
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
         <item name="android:fontFamily">@font/onest</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
         <item name="android:letterSpacing">0</item>
     </style>
 
@@ -253,7 +253,7 @@
         <item name="android:textColor">@color/modern_choice_text</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
         <item name="android:fontFamily">@font/onest</item>
-        <item name="android:textFontWeight">500</item>
+        <item name="android:textFontWeight" tools:targetApi="28">500</item>
         <item name="android:textAllCaps">false</item>
     </style>
 

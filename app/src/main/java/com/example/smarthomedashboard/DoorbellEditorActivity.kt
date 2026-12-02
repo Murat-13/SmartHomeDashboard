@@ -747,8 +747,8 @@ class DoorbellEditorActivity : PinProtectedActivity() {
     private fun addPhrase() {
         val list = DoorbellPhrases.list(this, original.id)
         if (list.size >= DoorbellPhrases.MAX) { Toast.makeText(this, "Не больше ${DoorbellPhrases.MAX} фраз", Toast.LENGTH_SHORT).show(); return }
-        val input = android.widget.EditText(this).apply { hint = "Например: Оставьте у калитки"; setSingleLine(); tag = "door_phrase_title" }
-        AlertDialog.Builder(this).setTitle("Новая фраза").setView(input)
+        val input = kit.input("", "Например: Оставьте у калитки").apply { tag = "door_phrase_title" }
+        AlertDialog.Builder(this).setTitle("Новая фраза").setView(kit.column(input))
             .setPositiveButton("Добавить") { _, _ ->
                 val title = input.text.toString().trim().take(40).ifBlank { "Фраза ${list.size + 1}" }
                 DoorbellPhrases.setList(this, original.id, list + DoorbellPhrases.Phrase(DoorbellPhrases.newId(), title))
