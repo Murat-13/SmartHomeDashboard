@@ -28,7 +28,8 @@ import kotlin.math.max
  * только при переходе между разделами. Подключается ко всем экранам с темой Modern ([callbacks]).
  */
 internal class ModernBackdrop(context: Context) : Drawable() {
-    private val base = ContextCompat.getColor(context, R.color.modern_background)
+    /** Основа фона под свечением (сплошной графит). */
+    val base = ContextCompat.getColor(context, R.color.modern_background)
     private val density = context.resources.displayMetrics.density
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val haze = Paint(Paint.ANTI_ALIAS_FLAG)

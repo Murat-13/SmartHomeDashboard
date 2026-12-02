@@ -121,7 +121,7 @@ internal object PinSecurityUi {
             val items =
                 if (disabled) arrayOf("Включить PIN")
                 else arrayOf("Изменить PIN", "Создать новый код восстановления", "Отключить PIN")
-            AlertDialog.Builder(activity)
+            AlertDialog.Builder(activity, R.style.ThemeOverlay_Modern_Dialog)
                 .setTitle(if (disabled) "Защита отключена — можно включить PIN" else "Защита PIN")
                 .setItems(items) { _, which ->
                     edit(
@@ -160,7 +160,7 @@ internal object PinSecurityUi {
         val status = TextView(activity).apply { setTextAppearance(R.style.TextAppearance_Modern_Caption) }
         add(status)
         val dialog =
-            AlertDialog.Builder(activity)
+            AlertDialog.Builder(activity, R.style.ThemeOverlay_Modern_Dialog)
                 .setTitle(
                     when (operation) {
                         "recover" -> "Восстановление доступа"
@@ -269,7 +269,7 @@ internal object PinSecurityUi {
             }
         code.fill(' ')
         val dialog =
-            AlertDialog.Builder(activity)
+            AlertDialog.Builder(activity, R.style.ThemeOverlay_Modern_Dialog)
                 .setTitle("Код восстановления")
                 .setView(text)
                 .setCancelable(false)

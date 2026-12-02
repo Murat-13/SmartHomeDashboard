@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Текст нейтральной кнопки: отключённая — приглушена, чтобы не казалась нажимаемой. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="@color/modern_text_hint" android:state_enabled="false" />
+    <item android:color="@color/modern_text_primary" />
+</selector>

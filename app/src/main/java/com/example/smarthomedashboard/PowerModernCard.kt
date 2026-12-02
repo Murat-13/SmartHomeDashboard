@@ -185,9 +185,11 @@ internal class PowerModernCard(
         val freqDecimals = freqRow?.decimals ?: if (expanded) sourceDecimals(freqReading, limit = 2) else 1
         set(frequency, joined(value(freqRow, freqReading, freqDecimals, "Гц")))
         if (expanded) bindExtras(config, readings, visual)
-        if (glowing == visual.neutral) {
+        // Приглушение — на каждой привязке: и при первом показе без данных, и при смене «вне диапазонов» → «нет связи».
+        val dim = visual.neutral && readings.of(config.row(PowerModernConfig.ROLE_VOLTAGE)) !is BatteryReading.Value
+        if (glowing == visual.neutral || body.dim != dim) {
             glowing = !visual.neutral
-            body.dim = visual.neutral && readings.of(config.row(PowerModernConfig.ROLE_VOLTAGE)) !is BatteryReading.Value
+            body.dim = dim
             invalidate()
         }
         applyVisual(visual.color, visual.pulse, animate, config.transitionMs)

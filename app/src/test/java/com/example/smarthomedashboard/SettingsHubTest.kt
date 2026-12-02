@@ -29,8 +29,19 @@ class SettingsHubTest {
     private fun gates(fromHub: Boolean): GatesActivity {
         val intent = Intent(context, GatesActivity::class.java)
         if (fromHub) intent.putExtra("settings_hub_from", true)
-        return Robolectric.buildActivity(GatesActivity::class.java, intent).create().start().resume().get()
-            .also { shadowOf(Looper.getMainLooper()).idle() }
+        // Как в GatesUiTest: PIN заранее «выключен», иначе фоновая проверка PIN в общем прогоне успевала закрыть
+        // экран раньше касаний теста.
+        val controller = Robolectric.buildActivity(GatesActivity::class.java, intent)
+        val a = controller.create().get()
+        org.robolectric.util.ReflectionHelpers.setField(a, "pinGateAccess", PinAccess(object : PinAccess.Storage {
+            override fun read() = PinAccess.State(null, null)
+            override fun write(state: PinAccess.State) = true
+        }, object : PinAccess.Legacy { override fun read(): String? = null; override fun remove() = true },
+            clock = object : PinAccess.Clock { override fun elapsed() = 0L; override fun boot() = "test" }, worker = {}))
+        controller.start().resume()
+        weatherAwait { org.robolectric.util.ReflectionHelpers.getField<Boolean>(a, "pinAuthorized") }
+        shadowOf(Looper.getMainLooper()).idle()
+        return a
     }
 
     private fun item(activity: GatesActivity, key: String): View =

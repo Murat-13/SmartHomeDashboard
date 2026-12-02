@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Нейтральная кнопка-«таблетка»: графит, при нажатии светлее. -->
+<!-- Нейтральная кнопка-«таблетка»: графит, при нажатии светлее, отключённая — почти сливается с карточкой. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="#0AFFFFFF" android:state_enabled="false" />
     <item android:color="@color/modern_pill_pressed" android:state_pressed="true" />
     <item android:color="@color/modern_pill" />
 </selector>

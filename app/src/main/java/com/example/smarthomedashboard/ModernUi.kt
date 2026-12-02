@@ -101,13 +101,19 @@ internal object ModernUi {
             minimumHeight = minHeight
             if (filled) {
                 backgroundTintList = ContextCompat.getColorStateList(context, R.color.modern_button_primary_bg)
-                setTextColor(color(context, R.color.modern_on_accent))
+                setTextColor(ContextCompat.getColorStateList(context, R.color.modern_button_primary_text))
             } else {
                 // «Таблетка» из графита: цвет только у текста опасного действия.
                 backgroundTintList = ContextCompat.getColorStateList(context, R.color.modern_button_neutral_bg)
                 strokeColor = ColorStateList.valueOf(color(context, R.color.modern_hairline))
                 strokeWidth = (context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
-                setTextColor(color(context, content))
+                // Отключённая кнопка — приглушённый текст (список состояний), иначе кажется нажимаемой.
+                setTextColor(when (content) {
+                    R.color.modern_danger -> ContextCompat.getColorStateList(context, R.color.modern_button_danger_text)
+                    R.color.modern_text_primary -> ContextCompat.getColorStateList(context, R.color.modern_button_text)
+                    else -> android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                        intArrayOf(color(context, R.color.modern_text_hint), color(context, content)))
+                })
                 rippleColor = ColorStateList.valueOf(color(context,
                     if (content == R.color.modern_danger) R.color.modern_danger_soft else R.color.modern_pressed_overlay))
             }

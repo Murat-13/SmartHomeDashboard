@@ -296,8 +296,9 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
         body.level = glowLevel
         body.key = true
         // Индикатор как у настенного выключателя: горит зелёным — включено, колечко — выключено.
-        body.led = when (target) { ON -> DuskTile.SWITCH_ON; ERROR -> DuskTile.ALARM; else -> null }
-        body.ledRing = target == OFF
+        // Пока идёт команда, в углу крутится индикатор ожидания — прежнее состояние там не показываем.
+        body.led = if (spinnerVisible) null else when (target) { ON -> DuskTile.SWITCH_ON; ERROR -> DuskTile.ALARM; else -> null }
+        body.ledRing = !spinnerVisible && target == OFF
         body.draw(canvas, card, r)
         textPaint.color = if (target == UNAVAILABLE) DuskTile.TEXT_SECONDARY else TEXT
         if (highlight) {

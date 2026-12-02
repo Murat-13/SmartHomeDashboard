@@ -84,8 +84,10 @@ internal object DuskTile {
      * Свечение по произвольному цвету (цвет правила пользователя, состояния инвертора): серый — без свечения;
      * зелёные и бирюзовые оттенки («норма», «всё в порядке») — тише; тёплые и красные (предупреждение, авария) — ярче.
      */
+    /** Рабочий массив для [glowStrength]: вызывается из onDraw (главный поток) — без выделения памяти в кадре. */
+    private val hsl = FloatArray(3)
+
     fun glowStrength(color: Int): Float {
-        val hsl = FloatArray(3)
         ColorUtils.colorToHSL(color, hsl)
         return when {
             hsl[1] < 0.25f -> 0f
@@ -154,9 +156,16 @@ internal object DuskTile {
 
         fun setGlow(glow: Glow) = setGlow(glow.color, glow.strength)
 
+        /** Нажатие (кнопки Classic): лёгкая светлая дымка поверх тела. */
+        var pressed = false
+        private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1FFFFFFF }
+
         fun draw(canvas: Canvas, rect: RectF, radius: Float) {
+            // Нулевой размер (ещё не разложена): RadialGradient с радиусом 0 бросает исключение.
+            if (rect.width() <= 0f || rect.height() <= 0f) return
             body.color = if (dim) BODY_DIM else bodyColor
             canvas.drawRoundRect(rect, radius, radius, body)
+            if (pressed) canvas.drawRoundRect(rect, radius, radius, pressPaint)
             val c = glow
             val bw = max(1f, density)
             if (c != null) {
@@ -247,11 +256,30 @@ internal object DuskTile {
 
         override fun onBoundsChange(bounds: Rect) { rect.set(bounds) }
 
+        private fun currentRadius() = fixedRadius?.let { min(it, min(rect.width(), rect.height()) / 2f) }
+            ?: radius(density, rect.width(), rect.height())
+
+        /** Тень по форме плитки (раскрытые карточки с elevation), а не прямоугольная. */
+        override fun getOutline(outline: android.graphics.Outline) {
+            if (rect.isEmpty) return
+            outline.setRoundRect(bounds, currentRadius())
+            outline.alpha = Color.alpha(painter.bodyColor) / 255f
+        }
+
+        // Нажатие видно сразу, до ответа Home Assistant (кнопки Classic: у тела нет своей подсветки нажатия).
+        override fun isStateful() = true
+
+        override fun onStateChange(state: IntArray): Boolean {
+            val pressed = state.contains(android.R.attr.state_pressed)
+            if (pressed == painter.pressed) return false
+            painter.pressed = pressed
+            invalidateSelf()
+            return true
+        }
+
         override fun draw(canvas: Canvas) {
             if (rect.isEmpty) return
-            val radius = fixedRadius?.let { min(it, min(rect.width(), rect.height()) / 2f) }
-                ?: radius(density, rect.width(), rect.height())
-            painter.draw(canvas, rect, radius)
+            painter.draw(canvas, rect, currentRadius())
         }
 
         override fun setAlpha(alpha: Int) = Unit
