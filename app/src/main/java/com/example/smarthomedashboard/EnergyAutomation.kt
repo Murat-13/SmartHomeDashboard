@@ -40,6 +40,7 @@ internal class EnergyAutomation {
     /** Почему автоматика сейчас не действует; null — действует. */
     fun idleReason(config: EnergyConfig, state: EnergyState, instance: String?, device: String? = null): String? = when {
         config.demo.enabled || state.demo -> "демонстрация"
+        config.readOnly -> "плитка настроена более новой версией приложения"
         config.smart.mode != EnergyConfig.SmartMode.AUTO -> "режим «${config.smart.mode.title}»"
         !config.smart.localExecutor -> "этот планшет не назначен исполнителем"
         instance == null -> "сервер Home Assistant ещё не определён"
@@ -47,6 +48,7 @@ internal class EnergyAutomation {
         // Серверного арбитра между планшетами нет: правила исполняет только тот планшет, на котором их разрешили (EC-AUD-012).
         device != null && config.smart.armedDevice != device -> "автоматика разрешалась на другом планшете"
         state.link != EnergyState.Link.OK -> "нет связи с Home Assistant"
+        !loaded -> "состояние правил ещё не прочитано из базы"
         state.conflicts.isNotEmpty() -> "датчики расходятся: ${state.conflicts.first()}"
         state.inverter.fault != null -> "авария"
         state.inverter.faultUnknown -> "состояние аварии неизвестно"
@@ -112,7 +114,7 @@ internal class EnergyAutomation {
     }
 
     /** Ручная команда группы: правила этой группы ждут [MANUAL_HOLD_MS] (ручное важнее автоматического). */
-    fun manual(group: String, wallNow: Long) { manualHold[group] = wallNow + MANUAL_HOLD_MS; leases.remove(group) }
+    fun manual(group: String, wallNow: Long) { manualHold[group] = wallNow + MANUAL_HOLD_MS; leases.remove(group); dirty = true }
 
     fun forget(ruleIds: Set<String>) {
         firedAt.keys.retainAll(ruleIds); retryAfter.keys.retainAll(ruleIds)
@@ -125,6 +127,9 @@ internal class EnergyAutomation {
         dirty = false
         val json = org.json.JSONObject()
         memos.forEach { (id, m) -> json.put(id, org.json.JSONObject().put("occ", m.occurrence).put("at", m.firedWall).put("done", m.done)) }
+        // Ручная команда и удержание группы переживают перезапуск: иначе правило в том же окне перебило бы выбор владельца.
+        if (manualHold.isNotEmpty()) json.put(KEY_MANUAL, org.json.JSONObject(manualHold.mapValues { it.value }))
+        if (leases.isNotEmpty()) json.put(KEY_LEASES, org.json.JSONObject().apply { leases.forEach { (g, l) -> put(g, org.json.JSONArray().put(l.first).put(l.second)) } })
         return json.toString()
     }
 
@@ -132,7 +137,14 @@ internal class EnergyAutomation {
         memos.clear()
         saved?.let { text ->
             runCatching { org.json.JSONObject(text) }.getOrNull()?.let { json ->
-                json.keys().forEach { id -> json.optJSONObject(id)?.let { m -> memos[id] = Memo(m.optString("occ"), m.optLong("at"), m.optBoolean("done")) } }
+                json.keys().forEach { id ->
+                    when (id) {
+                        KEY_MANUAL -> json.optJSONObject(id)?.let { m -> m.keys().forEach { g -> m.optLong(g).takeIf { it > 0 }?.let { manualHold[g] = it } } }
+                        KEY_LEASES -> json.optJSONObject(id)?.let { m -> m.keys().forEach { g ->
+                            m.optJSONArray(g)?.takeIf { it.length() == 2 }?.let { a -> leases[g] = a.optString(0) to a.optLong(1) } } }
+                        else -> json.optJSONObject(id)?.let { m -> memos[id] = Memo(m.optString("occ"), m.optLong("at"), m.optBoolean("done")) }
+                    }
+                }
             }
         }
         loaded = true
@@ -144,6 +156,8 @@ internal class EnergyAutomation {
 
     companion object {
         const val ALREADY = "Уже установлено"
+        private const val KEY_MANUAL = "~manual"
+        private const val KEY_LEASES = "~leases"
         const val STARTUP_GRACE_MS = 60_000L
         const val RETRY_MS = 5 * 60_000L
         const val DWELL_MS = 10 * 60_000L

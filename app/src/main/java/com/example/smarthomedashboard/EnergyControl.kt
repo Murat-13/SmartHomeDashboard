@@ -275,7 +275,11 @@ internal class EnergyCommands(
         pending[key] = op
         publish(config.systemId, op, Phase.SENDING, "")
         val sent = send(control.domain, service, control.entityId, data) { result -> onResult(config.systemId, op, result) }
-        if (!sent && pending[key] === op) finish(config.systemId, op, Phase.FAILED, "команда не отправлена: нет соединения")
+        if (!sent) {
+            if (pending[key] === op) finish(config.systemId, op, Phase.FAILED, "команда не отправлена: нет соединения")
+            // Не ушла — не «отправлено»: автоматика иначе сочла бы случай окна выполненным и не повторила бы.
+            return "Команда не отправлена: нет соединения"
+        }
         return null
     }
 

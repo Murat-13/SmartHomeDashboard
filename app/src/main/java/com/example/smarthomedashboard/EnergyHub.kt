@@ -372,8 +372,12 @@ internal class EnergyHub {
                 val automation = db.get(namespace, KV_AUTOMATION)
                 val openCommand = db.get(namespace, KV_OPEN_COMMAND)?.let { runCatching { JSONObject(it) }.getOrNull() }
                 if (openCommand != null) {
-                    db.addEvent(namespace, wallClock(), "command", 1, "${openCommand.optString("label")}: ${openCommand.optString("target")} — результат неизвестен",
-                        "панель перезапускалась, пока команда ждала подтверждения; повтора не было")
+                    // По записи на функцию (прежний формат — одна запись).
+                    val records = if (openCommand.has("label")) listOf(openCommand) else openCommand.keys().asSequence().mapNotNull { openCommand.optJSONObject(it) }.toList()
+                    records.forEach { record ->
+                        db.addEvent(namespace, wallClock(), "command", 1, "${record.optString("label")}: ${record.optString("target")} — результат неизвестен",
+                            "панель перезапускалась, пока команда ждала подтверждения; повтора не было")
+                    }
                     db.put(namespace, KV_OPEN_COMMAND, null)
                 }
                 main.post {
@@ -387,7 +391,12 @@ internal class EnergyHub {
                     if (outage != null) adoptOutage(system, namespace, outage)
                     onChanged?.invoke(system.id)
                 }
-            } catch (e: RuntimeException) { Log.w(TAG, "История «Энергоцентра» не прочитана: ${e.javaClass.simpleName}") }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "История «Энергоцентра» не прочитана: ${e.javaClass.simpleName}")
+                // Не прочитано — повтор через минуту; до тех пор обучение, автоматика и сутки не пишутся поверх сохранённого.
+                main.post { if (system.loadedFor == namespace && system.generation == generation) { system.storageProblem = "история не читается (${e.javaClass.simpleName})"; onChanged?.invoke(system.id) } }
+                main.postDelayed({ if (system.loadedFor == namespace && system.generation == generation) system.loadedFor = null }, LOAD_RETRY_MS)
+            }
         }
     }
 
@@ -686,7 +695,15 @@ internal class EnergyHub {
         system?.let(::key)?.let { namespace -> db()?.let { db ->
             val open = status.phase == EnergyCommands.Phase.SENDING || status.phase == EnergyCommands.Phase.WAITING
             val record = if (open) JSONObject().put("label", control.label).put("target", status.target).put("at", wallClock()).toString() else null
-            io.execute { try { db.put(namespace, KV_OPEN_COMMAND, record) } catch (_: RuntimeException) {} }
+            // Своя запись у каждой функции: команды разных групп могут ждать одновременно, конец одной не стирает другую.
+            val controlId = control.id
+            io.execute {
+                try {
+                    val all = db.get(namespace, KV_OPEN_COMMAND)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { !it.has("label") } ?: JSONObject()
+                    if (record != null) all.put(controlId, JSONObject(record)) else all.remove(controlId)
+                    db.put(namespace, KV_OPEN_COMMAND, if (all.length() == 0) null else all.toString())
+                } catch (_: RuntimeException) {}
+            }
         } }
         if (system != null && status.phase != EnergyCommands.Phase.SENDING && status.phase != EnergyCommands.Phase.WAITING) {
             val value = commands?.label(control, status.target) ?: status.target
@@ -859,6 +876,7 @@ internal class EnergyHub {
         const val KV_AUTOMATION = "automation_state"
         const val AUTOMATION_INITIATOR = "автоматика"
         const val KV_OPEN_COMMAND = "open_command"
+        const val LOAD_RETRY_MS = 60_000L
         private val sharedIo: Executor by lazy { Executors.newSingleThreadExecutor { Thread(it, "energy-center-io").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } } }
         private val NO_INPUTS = object : EnergyInputs {
             override val connected = false

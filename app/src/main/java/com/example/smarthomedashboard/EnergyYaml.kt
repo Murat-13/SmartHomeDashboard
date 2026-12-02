@@ -21,6 +21,14 @@ internal object EnergyYaml {
         fun refuse(why: String) = Result(null, why)
         rule.problem(config)?.let { return refuse(it) }
         val control = config.controls.firstOrNull { it.id == rule.controlId } ?: return refuse("не выбрана функция управления")
+        // Те же запреты, что и у команды с панели (EnergyCommands.blocked): текст автоматизации их не обходит.
+        if (!ENTITY.matches(control.entityId)) return refuse("имя сущности «${control.entityId}» — не сущность Home Assistant")
+        if (control.policy == EnergyPolicy.FORBIDDEN) return refuse("эта команда запрещена в настройках плитки")
+        if (config.controls.any { it.id != control.id && it.policy == EnergyPolicy.FORBIDDEN && (it.entityId == control.entityId || it.readback == control.readback) })
+            return refuse("эта сущность запрещена в другой функции плитки")
+        val cap = EnergyCapabilities.of(control.kind) ?: return refuse("своя функция закрыта: её действие не проверить")
+        if (control.domain !in cap.domains) return refuse("для «${control.kind.title}» нужна сущность ${cap.domains.joinToString(" / ")}")
+        if (EnergyCapabilities.bms(config, control.entityId, null)) return refuse("записи в BMS запрещены")
         val triggers = StringBuilder()
         val conditions = StringBuilder()
 
@@ -63,6 +71,7 @@ internal object EnergyYaml {
             val source = sources.single()
             if (source.attribute.isNotBlank()) return refuse("значение берётся из атрибута ${source.attribute} — нужен датчик с этим значением")
             val entity = source.entityId.trim()
+            if (!ENTITY.matches(entity)) return refuse("имя датчика «$entity» — не сущность Home Assistant")
             if (c.what == EnergyRuleConfig.GRID) {
                 if (entity.substringBefore('.') !in setOf("binary_sensor", "input_boolean", "switch")) return refuse("датчик сети $entity — не «вкл/выкл»")
                 // Панель решает «сеть есть» ещё и по напряжению и частоте (вне нормы — «неисправна», не «есть»): одним
@@ -103,6 +112,9 @@ internal object EnergyYaml {
                 .append("\n      data:\n        option: ").append(quote(rule.value)).append('\n')
             "number", "input_number" -> {
                 val number = rule.value.replace(',', '.').toBigDecimalOrNull() ?: return refuse("значение «${rule.value}» — не число")
+                val n = number.toDouble()
+                if (control.min?.let { n < it - 1e-9 } == true || control.max?.let { n > it + 1e-9 } == true)
+                    return refuse("значение ${rule.value} вне пределов функции «${control.label}»")
                 action.append("    - action: ").append(domain).append(".set_value\n      target:\n        entity_id: ").append(control.entityId)
                     .append("\n      data:\n        value: ").append(number.stripTrailingZeros().toPlainString()).append('\n')
             }
@@ -114,7 +126,7 @@ internal object EnergyYaml {
         }
 
         val text = buildString {
-            append("# Энергоцентр: ").append(rule.name.replace('\n', ' ')).append(". Создаётся выключенной: проверьте и включите в Home Assistant.\n")
+            append("# Энергоцентр: ").append(rule.name.map { if (it.isISOControl() || it == '\u2028' || it == '\u2029') ' ' else it }.joinToString("")).append(". Создаётся выключенной: проверьте и включите в Home Assistant.\n")
             append("- id: ").append(quote("energy_center_" + rule.id.filter { it.isLetterOrDigit() || it == '_' })).append('\n')
             append("  alias: ").append(quote("Энергоцентр: " + rule.name)).append('\n')
             append("  initial_state: false\n")
@@ -126,6 +138,9 @@ internal object EnergyYaml {
         return Result(text, null)
     }
 
+    /** Имя сущности Home Assistant: вставляется в текст без кавычек — поэтому только такого вида. */
+    private val ENTITY = Regex("[a-z0-9_]+\\.[a-z0-9_]+")
+
     /** Строка YAML в двойных кавычках: обратная косая, кавычка и переводы строки экранируются. */
-    fun quote(text: String): String = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+    fun quote(text: String): String = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t").replace("\u2028", "\\L").replace("\u2029", "\\P").replace("\u0085", "\\N") + "\""
 }
