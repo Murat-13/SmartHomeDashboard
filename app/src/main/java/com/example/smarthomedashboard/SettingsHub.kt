@@ -96,7 +96,9 @@ internal object SettingsHub {
                     val p = res.getDimensionPixelSize(R.dimen.modern_space_s)
                     setPadding(0, p, 0, p)
                 }
-                setOnClickListener { open(activity, page, current, onSection) }
+                // Открыт ли раздел — по подсветке пункта, а не по разделу, открытому при создании меню:
+                // иначе возврат в первый раздел «Настроек» (например, «Экран» → «Соединения») не срабатывал.
+                setOnClickListener { if (!isSelected) open(activity, page, onSection) }
             }
             list.addView(item, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = res.getDimensionPixelSize(R.dimen.modern_space_xs) })
@@ -117,8 +119,7 @@ internal object SettingsHub {
         }
     }
 
-    private fun open(activity: Activity, page: Page, current: String, onSection: ((Int) -> Unit)?) {
-        if (page.key == current) return
+    private fun open(activity: Activity, page: Page, onSection: ((Int) -> Unit)?) {
         when {
             page.section >= 0 && onSection != null -> onSection(page.section)
             page.section >= 0 -> {

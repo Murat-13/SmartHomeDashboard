@@ -60,6 +60,13 @@ class SettingsSectionsTest {
         listOf(R.id.sectionConnections, R.id.sectionScreen, R.id.sectionSecurity, R.id.sectionAbout).forEach { assertFalse(visible(it)) }
         assertTrue(navItem("backups").isSelected)
         assertFalse(navItem("connections").isSelected)
+        // Возврат в раздел, открытый при входе (раньше нажатие на него игнорировалось).
+        navItem("screen").performClick()
+        assertTrue(visible(R.id.sectionScreen))
+        navItem("connections").performClick()
+        assertTrue(visible(R.id.sectionConnections))
+        assertFalse(visible(R.id.sectionScreen))
+        assertTrue(navItem("connections").isSelected)
         // Отдельный экран открывается из того же меню одним касанием.
         navItem("gates").performClick()
         assertEquals(GatesActivity::class.java.name, shadowOf(activity).nextStartedActivity.component!!.className)
