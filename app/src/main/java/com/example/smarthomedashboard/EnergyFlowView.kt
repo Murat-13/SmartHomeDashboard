@@ -112,6 +112,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     private val path = Path()
     private val pos = FloatArray(2)
     private val wavePoints = FloatArray(4 * 96)
+    private val wavePos = FloatArray(2)
+    private val waveTan = FloatArray(2)
 
     private val rStatus = RectF()
     private val rPv = RectF()
@@ -530,7 +532,6 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             val second = when {
                 s.grid.status == EnergyState.GridStatus.ABSENT -> s.grid.outageText
                 (s.grid.power.number ?: 0.0) < 0 && full -> "отдаём · ${s.grid.voltageLabel}"
-                tall && s.grid.frequency.shown -> "${s.grid.voltageLabel} · ${EnergyText.hertz(s.grid.frequency.value)}"
                 else -> s.grid.voltageLabel
             }
             if (full || s.grid.status == EnergyState.GridStatus.ABSENT) put(Zone.GRID, second, x, r.top + r.height() * 0.88f, r.height() * 0.18f * k.coerceAtMost(1.1f), TEXT, maxWidth = maxW)
@@ -548,7 +549,6 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             put(Zone.HOUSE, power(s.house.power), x, top + hgt * 0.64f, houseSize, valueColor(s.house.power, HOME), bold = true, maxWidth = maxW, minScale = 0.4f)
             val second = when {
                 s.house.powered == false -> "без питания"
-                tall && s.house.frequency.shown -> "${EnergyText.volts(shown(s.house.voltage))} · ${EnergyText.hertz(s.house.frequency.value)}"
                 else -> EnergyText.volts(shown(s.house.voltage))
             }
             if (full || s.house.powered == false) put(Zone.HOUSE, second, x, top + hgt * 0.90f, hgt * 0.21f * k.coerceAtMost(1.1f), if (s.house.powered == false) RED else TEXT, maxWidth = maxW)
@@ -566,7 +566,18 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             if (full && s.inverter.model.isNotBlank() && !tall) put(Zone.INVERTER, s.inverter.model, r.centerX(), r.top + r.height() * 0.88f,
                 r.width() * 0.095f * k, SECONDARY, Paint.Align.CENTER, false, r.width() * 0.86f)
         }
-        // Частота — на проводе переменного тока, сразу у блока.
+        // Частота — на проводе переменного тока, сразу у блока. В книжной раскладке — справа от спуска провода
+        // (сеть: от блока «Внешняя сеть» вниз к инвертору; дом: от инвертора вниз к дому), как в широкой.
+        if (full && tall) {
+            // Крупно, как вторая строка блоков: частота должна читаться с 1,5–2 м.
+            val size = unit * 0.34f * k
+            val gy = (rGrid.bottom + rInv.centerY() - rInv.height() * 0.2f) / 2f
+            if (s.grid.frequency.shown && s.grid.ac == true) put(Zone.GRID, EnergyText.hertz(s.grid.frequency.value),
+                rGrid.centerX() + unit * 0.3f, gy + size * 0.35f, size, TEXT, maxWidth = width - rGrid.centerX() - unit * 0.4f)
+            val hy = (rInv.bottom + rHouse.top) / 2f
+            if (s.house.frequency.shown && s.house.powered == true) put(Zone.HOUSE, EnergyText.hertz(s.house.frequency.value),
+                (rInv.centerX() + rHouse.centerX()) / 2f + unit * 0.35f, hy + size * 0.35f, size, TEXT)
+        }
         if (full && !tall) {
             val size = unit * 0.24f * k
             if (s.grid.frequency.shown && s.grid.ac == true) put(Zone.GRID, EnergyText.hertz(s.grid.frequency.value), gridWire.sx + unit * 0.12f, gridWire.sy - unit * 0.26f, size, SECONDARY)
@@ -856,25 +867,27 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         }
     }
 
-    /** Синусоида на прямом участке провода: стилизованная (несколько периодов, спокойная), а не настоящие 50 Гц. */
+    /**
+     * Синусоида вдоль всего провода переменного тока — от блока до блока, с поворотами (в книжной раскладке провод
+     * сети спускается от блока и поворачивает к инвертору: раньше волна шла только по короткому горизонтальному
+     * отрезку и обрывалась). Стилизованная (несколько периодов, спокойная), а не настоящие 50 Гц.
+     */
     private fun drawWave(canvas: Canvas, wire: Wire) {
-        val dx = wire.ex - wire.sx
-        val dy = wire.ey - wire.sy
-        val length = kotlin.math.hypot(dx, dy)
+        val length = wire.length
         if (length < unit * 0.6f) return
-        val ux = dx / length; val uy = dy / length
-        val nx = -uy; val ny = ux
         val amplitude = unit * 0.13f * wire.wave
-        val periods = (length / (unit * 0.62f)).coerceIn(2f, 7f)
+        val periods = (length / (unit * 0.62f)).coerceIn(2f, 12f)
         val n = 95
         var px = 0f; var py = 0f
         var count = 0
         for (i in 0..n) {
             val t = i / n.toFloat()
-            val envelope = sin(PI * t).toFloat().let { if (it > 0.35f) 1f else it / 0.35f }
+            wire.measure.getPosTan(length * t, wavePos, waveTan)
+            // На концах волна гаснет к нулю — провод входит в блок ровно.
+            val envelope = sin(PI * t).toFloat().let { if (it > 0.25f) 1f else it / 0.25f }
             val offset = amplitude * envelope * sin(2 * PI * (periods * t - clock * 0.55f)).toFloat()
-            val x = wire.sx + ux * length * t + nx * offset
-            val y = wire.sy + uy * length * t + ny * offset
+            val x = wavePos[0] - waveTan[1] * offset
+            val y = wavePos[1] + waveTan[0] * offset
             if (i > 0) { wavePoints[count++] = px; wavePoints[count++] = py; wavePoints[count++] = x; wavePoints[count++] = y }
             px = x; py = y
         }

@@ -44,7 +44,7 @@ class ModernDesignSystemTest {
         assertEquals(DuskTile.WARNING, c(R.color.modern_warning))
         assertEquals(DuskTile.ALARM, c(R.color.modern_error))
         assertEquals(BatteryModernCard.GREEN, c(R.color.modern_success))
-        assertEquals(Color.rgb(163, 172, 180), c(R.color.modern_text_secondary))
+        assertEquals(Color.rgb(180, 189, 196), c(R.color.modern_text_secondary))
         assertEquals(Color.rgb(110, 119, 127), c(R.color.modern_text_hint))
         assertEquals(Color.rgb(13, 15, 17), c(R.color.modern_background))
         assertEquals(Color.rgb(255, 120, 120), c(R.color.modern_error))

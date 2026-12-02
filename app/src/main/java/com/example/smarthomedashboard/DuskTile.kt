@@ -34,21 +34,23 @@ import kotlin.math.min
  */
 internal object DuskTile {
     // Палитра — те же значения, что у меню (res/values/modern_colors.xml).
-    const val BODY = 0xC7131619.toInt()
+    // Выразительность (замечание владельца 02.12: плитки сливаются; читаться должно с 1,5–2 м): тело светлее фона
+    // на заметную ступень и плотнее, граница и кромка ярче, под плиткой — тень.
+    const val BODY = 0xEB1A1E22.toInt()
     /** Раскрытая карточка: плотнее, под ней затемнённая панель. */
     const val BODY_EXPANDED = 0xF7141719.toInt()
     /** Нет данных: тело чуть прозрачнее, без свечения. */
-    const val BODY_DIM = 0xA6111315.toInt()
-    const val HAIRLINE = 0x17FFFFFF
+    const val BODY_DIM = 0xC7151719.toInt()
+    const val HAIRLINE = 0x26FFFFFF
     /** Внутренний блок карточки (окно мощности, строка показателей). */
-    const val INNER = 0x0CFFFFFF
-    const val INNER_BORDER = 0x14FFFFFF
+    const val INNER = 0x12FFFFFF
+    const val INNER_BORDER = 0x24FFFFFF
     const val DIVIDER = 0x1AFFFFFF
-    const val TEXT = 0xFFE8ECEF.toInt()
-    const val TEXT_SECONDARY = 0xFFA3ACB4.toInt()
+    const val TEXT = 0xFFF1F4F6.toInt()
+    const val TEXT_SECONDARY = 0xFFB4BDC4.toInt()
     const val TEXT_HINT = 0xFF6E777F.toInt()
     /** Подпись единицы рядом с крупным числом. */
-    const val TEXT_UNIT = 0xFFC9D0D6.toInt()
+    const val TEXT_UNIT = 0xFFD2D8DD.toInt()
     const val ACCENT = 0xFF26C6DA.toInt()
     /** Включено: тёплый свет. */
     const val WARM = 0xFFF0B35E.toInt()
@@ -160,9 +162,36 @@ internal object DuskTile {
         var pressed = false
         private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1FFFFFFF }
 
+        /** Тень под плиткой: плитки отделяются от фона и друг от друга. Отключается у плиток, где места под ней нет. */
+        var shadow = true
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x73000000 }
+        private val shadowRect = RectF()
+        private var shadowKey = 0L
+
+        /**
+         * Тень без размытия (дёшево для 24/7): тёмный кант по контуру и мягкая полоса под нижним краем.
+         * Рисуется в отступ вокруг тела (у плиток он есть — бывший ореол).
+         */
+        private fun drawShadow(canvas: Canvas, rect: RectF, radius: Float) {
+            val d = density
+            shadowRect.set(rect.left - d, rect.top - d * 0.5f, rect.right + d, rect.bottom + d * 1.5f)
+            canvas.drawRoundRect(shadowRect, radius + d, radius + d, edgePaint)
+            val drop = 7f * d
+            val k = (rect.width().toLong() shl 32) xor rect.bottom.toLong()
+            if (k != shadowKey || shadowPaint.shader == null) {
+                shadowKey = k
+                shadowPaint.shader = LinearGradient(0f, rect.bottom - radius, 0f, rect.bottom + drop,
+                    intArrayOf(0x8C000000.toInt(), 0x47000000, 0x00000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+            }
+            shadowRect.set(rect.left + radius * 0.25f, rect.bottom - radius, rect.right - radius * 0.25f, rect.bottom + drop)
+            canvas.drawRoundRect(shadowRect, radius, radius, shadowPaint)
+        }
+
         fun draw(canvas: Canvas, rect: RectF, radius: Float) {
             // Нулевой размер (ещё не разложена): RadialGradient с радиусом 0 бросает исключение.
             if (rect.width() <= 0f || rect.height() <= 0f) return
+            if (shadow && !dim && Color.alpha(bodyColor) > 0) drawShadow(canvas, rect, radius)
             body.color = if (dim) BODY_DIM else bodyColor
             canvas.drawRoundRect(rect, radius, radius, body)
             if (pressed) canvas.drawRoundRect(rect, radius, radius, pressPaint)
@@ -194,7 +223,8 @@ internal object DuskTile {
             border.strokeWidth = bw
             inset.set(rect)
             inset.inset(bw / 2, bw / 2)
-            if (key) drawKey(canvas, rect, radius, bw, c == null) else canvas.drawRoundRect(inset, radius, radius, border)
+            // Кромка сверху и блик — у всех плиток: объём отделяет плитку от фона (у клавиш — как и раньше).
+            drawKey(canvas, rect, radius, bw, c == null)
             drawLed(canvas, rect, radius)
         }
 

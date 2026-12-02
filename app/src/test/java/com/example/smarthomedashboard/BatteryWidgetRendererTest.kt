@@ -96,7 +96,7 @@ class BatteryWidgetRendererTest {
             assertEquals(value, width, fill(card).width)
             assertEquals(Color.parseColor(color), (fill(card).background as ColorDrawable).color)
         }
-        assertEquals(Color.parseColor("#C7131619"), (card.background as ColorDrawable).color)
+        assertEquals(Color.parseColor("#EB1A1E22"), (card.background as ColorDrawable).color)
         assertEquals(0.85f, card.alpha, 0f)
         assertEquals("battery_progress_fill", fill(card).tag)
         assertEquals(FrameLayout.LayoutParams.MATCH_PARENT, fill(card).layoutParams.height)
@@ -113,12 +113,12 @@ class BatteryWidgetRendererTest {
 
     @Test fun absentInvalidValuesAreNeutralAndFiniteOutOfRangeKeepsClamping() {
         for ((value, width, color) in listOf(
-            Triple<String?, Int, String>(null, 0, "#C7131619"),
-            Triple("unknown", 0, "#C7131619"), Triple("unavailable", 0, "#C7131619"),
-            Triple("", 0, "#C7131619"), Triple("50,5", 0, "#C7131619"),
+            Triple<String?, Int, String>(null, 0, "#EB1A1E22"),
+            Triple("unknown", 0, "#EB1A1E22"), Triple("unavailable", 0, "#EB1A1E22"),
+            Triple("", 0, "#EB1A1E22"), Triple("50,5", 0, "#EB1A1E22"),
             Triple("-20", 0, "#47FF7878"), Triple("150", 200, "#3334E89E"),
-            Triple("NaN", 0, "#C7131619"), Triple("Infinity", 0, "#C7131619"),
-            Triple("-Infinity", 0, "#C7131619"), Triple("1e100", 0, "#C7131619"))) {
+            Triple("NaN", 0, "#EB1A1E22"), Triple("Infinity", 0, "#EB1A1E22"),
+            Triple("-Infinity", 0, "#EB1A1E22"), Triple("1e100", 0, "#EB1A1E22"))) {
             states.clear()
             if (value != null) states["sensor.soc"] = value
             val card = card()
@@ -310,7 +310,7 @@ class BatteryWidgetRendererTest {
         layout(card, 400)
         settle(card)
         assertEquals(0, fill(card).width)
-        assertEquals(Color.parseColor("#C7131619"), (fill(card).background as ColorDrawable).color)
+        assertEquals(Color.parseColor("#EB1A1E22"), (fill(card).background as ColorDrawable).color)
         states["sensor.soc"] = "50"
         render(tile(), card)
         settle(card)
