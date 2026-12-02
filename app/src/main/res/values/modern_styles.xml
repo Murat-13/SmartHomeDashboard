@@ -60,6 +60,12 @@
         <item name="buttonBarButtonStyle">@style/Widget.Modern.DialogButton</item>
         <item name="android:windowTitleStyle">@style/TextAppearance.Modern.DialogTitle</item>
     </style>
+    <!-- Окно PIN (PinDialog): та же карточка диалога, ширина как у обычного диалога. Тема — с Material,
+         поэтому кнопки-«таблетки» работают и поверх главной панели со старой темой. -->
+    <style name="ThemeOverlay.Modern.Pin" parent="ThemeOverlay.Modern.Dialog">
+        <item name="android:windowMinWidthMajor">45%</item>
+        <item name="android:windowMinWidthMinor">80%</item>
+    </style>
     <style name="Widget.Modern.DialogButton" parent="Widget.Material3.Button.TextButton.Dialog">
         <item name="android:background">@drawable/modern_bg_text_button</item>
         <item name="android:minHeight">@dimen/modern_touch_target</item>

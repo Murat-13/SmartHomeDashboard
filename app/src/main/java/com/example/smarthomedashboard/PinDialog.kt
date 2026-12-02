@@ -19,7 +19,7 @@ internal class PinDialog(
     private val onSuccess: () -> Unit,
     private val access: PinAccess,
     private val content: ((PinDialog) -> Unit)? = null,
-) : Dialog(context) {
+) : Dialog(context, R.style.ThemeOverlay_Modern_Pin) {
     constructor(
         context: Context,
         onSuccess: () -> Unit,
@@ -50,6 +50,7 @@ internal class PinDialog(
             ProgressBar(context).apply {
                 tag = "pinVerificationProgress"
                 isIndeterminate = true
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(ModernUi.color(context, R.color.modern_accent))
                 contentDescription = "Проверка PIN"
                 visibility = View.GONE
             }
@@ -86,8 +87,9 @@ internal class PinDialog(
         findViewById<Button>(R.id.btnCancel).setOnClickListener { cancel() }
         val activity = owner
         if (activity != null) {
+            // Ссылка-кнопка без рамки, как кнопки диалогов Modern.
             val recover =
-                Button(context).apply {
+                Button(context, null, 0, R.style.Widget_Modern_DialogButton).apply {
                     text = "Забыли PIN?"
                     setOnClickListener {
                         dismiss()

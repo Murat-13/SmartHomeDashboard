@@ -46,7 +46,8 @@
         android:paddingEnd="16dp"
         android:paddingBottom="8dp"
         android:textColor="@color/modern_text_primary"
-        android:textSize="14sp"
+        android:textSize="@dimen/modern_text_body"
+        android:fontFamily="@font/onest"
         android:visibility="gone" />
 
     <!-- Подсказка: как войти в редактирование и что в нём можно. Ширина по экрану,
@@ -62,7 +63,7 @@
         android:layout_marginStart="24dp"
         android:layout_marginEnd="24dp"
         android:maxWidth="720dp"
-        android:background="@drawable/bg_hint"
+        android:background="@drawable/modern_bg_hint_panel"
         android:elevation="6dp"
         android:orientation="horizontal"
         android:paddingStart="16dp"
@@ -77,8 +78,9 @@
             android:layout_gravity="center_vertical"
             android:paddingTop="12dp"
             android:paddingBottom="12dp"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp" />
+            android:textColor="@color/modern_text_primary"
+            android:textSize="@dimen/modern_text_body"
+            android:fontFamily="@font/onest" />
 
         <ImageButton
             android:id="@+id/btnPanelHintClose"
@@ -89,7 +91,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Закрыть подсказку"
             android:src="@drawable/ic_close"
-            app:tint="#B3FFFFFF" />
+            app:tint="@color/modern_text_secondary" />
     </com.example.smarthomedashboard.MaxWidthLinearLayout>
 
     <!-- Затемнение -->

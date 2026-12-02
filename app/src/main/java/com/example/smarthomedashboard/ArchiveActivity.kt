@@ -1027,17 +1027,22 @@ internal interface ArchiveActions {
     fun openOpening(entry: GateLog.Entry) {}
 }
 
-// ---- Оформление: палитра Modern (res/values/modern_colors.xml) ----
+// ---- Оформление: «Сумерки», те же значения, что в res/values/modern_colors.xml (docs/design-dusk.md) ----
 
 private object ArchiveColors {
-    val background = Color(0xFF0A1014)
-    val surface = Color(0xFF0E1E26)
-    val border = Color(0x6E347880)
+    /** modern_background: фон окна под свечением; сам экран фон не закрашивает. */
+    val background = Color(0xFF0D0F11)
+    /** modern_surface: непрозрачная поверхность — шкала, диалоги. */
+    val surface = Color(0xFF15181B)
+    /** modern_pill: кнопки-«таблетки». */
+    val pill = Color(0xFF1C2024)
+    /** modern_hairline: границы. */
+    val border = Color(0x17FFFFFF)
     val accent = Color(0xFF26C6DA)
     val accentSoft = Color(0x3C26C6DA)
-    val text = Color.White
-    val secondary = Color(0xFFC8D6DE)
-    val hint = Color(0xFF788C96)
+    val text = Color(0xFFE8ECEF)
+    val secondary = Color(0xFFA3ACB4)
+    val hint = Color(0xFF6E777F)
     val danger = Color(0xFFFF5252)
     val star = Color(0xFFFFCD78)
     val segment = Color(0x50FFCD78)
@@ -1053,14 +1058,39 @@ private object ArchiveColors {
     }
 }
 
+/**
+ * Onest — шрифт меню (res/font/onest.xml: переменный файл, толщина по оси wght). Берётся тем же путём, что и у
+ * остальных экранов (ResourcesCompat), — Compose сам подбирает толщину из этого семейства.
+ */
+private fun onestFamily(context: android.content.Context) = androidx.compose.ui.text.font.FontFamily(
+    runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, R.font.onest) }.getOrNull()
+        ?: android.graphics.Typeface.DEFAULT)
+
+private fun onestTypography(onest: androidx.compose.ui.text.font.FontFamily): androidx.compose.material3.Typography {
+    val t = androidx.compose.material3.Typography()
+    fun TextStyle.o() = copy(fontFamily = onest)
+    return androidx.compose.material3.Typography(
+        displayLarge = t.displayLarge.o(), displayMedium = t.displayMedium.o(), displaySmall = t.displaySmall.o(),
+        headlineLarge = t.headlineLarge.o(), headlineMedium = t.headlineMedium.o(), headlineSmall = t.headlineSmall.o(),
+        titleLarge = t.titleLarge.o(), titleMedium = t.titleMedium.o(), titleSmall = t.titleSmall.o(),
+        bodyLarge = t.bodyLarge.o(), bodyMedium = t.bodyMedium.o(), bodySmall = t.bodySmall.o(),
+        labelLarge = t.labelLarge.o().copy(fontWeight = FontWeight.SemiBold), labelMedium = t.labelMedium.o(), labelSmall = t.labelSmall.o())
+}
+
 @Composable
 private fun ArchiveTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = darkColorScheme(
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val onest = remember { onestFamily(context) }
+    MaterialTheme(typography = remember { onestTypography(onest) }, colorScheme = darkColorScheme(
         primary = ArchiveColors.accent, onPrimary = Color(0xFF062A30), background = ArchiveColors.background,
         surface = ArchiveColors.surface, onSurface = ArchiveColors.text, onBackground = ArchiveColors.text,
         secondary = ArchiveColors.accent, secondaryContainer = ArchiveColors.accentSoft, onSecondaryContainer = ArchiveColors.text,
-        onSurfaceVariant = ArchiveColors.secondary, outline = ArchiveColors.border
-    ), content = content)
+        onSurfaceVariant = ArchiveColors.secondary, outline = ArchiveColors.border, surfaceContainerHigh = ArchiveColors.surface
+    )) {
+        // Обычный Text без своего стиля — тоже Onest.
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides
+            androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = onest), content = content)
+    }
 }
 
 internal fun labelTitle(key: String) = RecordingConfig.TRIGGERS.firstOrNull { it.first == key }?.second ?: key
@@ -1084,7 +1114,8 @@ private fun ArchiveContent(ui: ArchiveUi, thumbs: Map<String, Bitmap?>, actions:
     // остаётся на своём кадре (новое окно вывода плеер на паузе не рисует).
     val current by rememberUpdatedState(video)
     val movableVideo = remember { movableContentOf { current() } }
-    Box(Modifier.fillMaxSize().background(ArchiveColors.background).testTag("archive_root")) {
+    // Фон не закрашивается: под экраном — фон окна «Сумерки» со свечением (ModernBackdrop).
+    Box(Modifier.fillMaxSize().testTag("archive_root")) {
         if (ui.locked) {
             Text("Архив защищён PIN", color = ArchiveColors.secondary, fontSize = 22.sp, modifier = Modifier.align(Alignment.Center))
             return@Box
@@ -1198,8 +1229,13 @@ private fun RingDialog(ring: RingLog.Ring, thumbs: Map<String, Bitmap?>, actions
 private fun androidx.compose.foundation.layout.ColumnScope.PlayerPane(ui: ArchiveUi, actions: ArchiveActions,
                                                                      video: @Composable () -> Unit, fill: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = actions::back) { Text("‹ Назад", fontSize = 18.sp) }
-        Text("Архив · ${ui.title}", color = ArchiveColors.text, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+        // Шапка как у остальных экранов (ModernUi.topBar): стрелка «Назад» и заголовок 22sp полужирным.
+        androidx.compose.material3.IconButton(onClick = actions::back, modifier = Modifier.size(48.dp)
+            .semantics { contentDescription = "Назад" }) {
+            androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_modern_back), contentDescription = null,
+                tint = ArchiveColors.text)
+        }
+        Text("Архив · ${ui.title}", color = ArchiveColors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f).padding(start = 8.dp))
         val now = ui.positionWall
         if (ui.live) Text("● Прямой эфир", color = ArchiveColors.live, fontSize = 16.sp, modifier = Modifier.testTag("archive_position"))
@@ -1432,8 +1468,10 @@ private fun Controls(ui: ArchiveUi, actions: ArchiveActions) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             ControlButton(if (event.starred) "★ Сохранён" else "☆ Сохранить", true, "archive_star") { actions.star(event) }
             ControlButton("Поделиться", true, "archive_share") { actions.share(event) }
-            OutlinedButton(onClick = { actions.delete(event) }, modifier = Modifier.heightIn(min = 48.dp).testTag("archive_delete")) {
-                Text("Удалить", color = ArchiveColors.danger, fontSize = 16.sp)
+            OutlinedButton(onClick = { actions.delete(event) }, modifier = Modifier.heightIn(min = 48.dp).testTag("archive_delete"),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = ArchiveColors.pill),
+                border = androidx.compose.foundation.BorderStroke(1.dp, ArchiveColors.border)) {
+                Text("Удалить", color = ArchiveColors.danger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -1442,8 +1480,9 @@ private fun Controls(ui: ArchiveUi, actions: ArchiveActions) {
 @Composable
 private fun ControlButton(text: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
     Button(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag(tag),
-        colors = ButtonDefaults.buttonColors(containerColor = ArchiveColors.surface, contentColor = ArchiveColors.text)) {
-        Text(text, fontSize = 16.sp)
+        colors = ButtonDefaults.buttonColors(containerColor = ArchiveColors.pill, contentColor = ArchiveColors.text),
+        border = androidx.compose.foundation.BorderStroke(1.dp, ArchiveColors.border)) {
+        Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

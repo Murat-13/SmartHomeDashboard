@@ -200,8 +200,15 @@ class MainActivity : AppCompatActivity() {
             gravity = android.view.Gravity.CENTER
             minHeight = (48 * d).toInt()
             setPadding((20 * d).toInt(), 0, (20 * d).toInt(), 0)
-            setTextColor(android.graphics.Color.WHITE)
-            background = BatteryModernCard.rounded(android.graphics.Color.rgb(120, 78, 20), 24 * d, android.graphics.Color.argb(160, 255, 190, 90))
+            // Как плашка связи (statusPill): «таблетка» с точкой состояния, предупреждение — янтарной точкой.
+            setTextColor(ModernUi.color(this@MainActivity, R.color.modern_text_primary))
+            typeface = ModernUi.font(this@MainActivity)
+            background = androidx.core.content.ContextCompat.getDrawable(this@MainActivity, R.drawable.modern_bg_pill)
+            elevation = 8 * d
+            compoundDrawablePadding = (8 * d).toInt()
+            setCompoundDrawablesWithIntrinsicBounds(androidx.core.content.ContextCompat.getDrawable(this@MainActivity,
+                R.drawable.modern_status_dot)?.mutate()?.apply { setTint(ModernUi.color(this@MainActivity, ModernUi.Status.WARNING.color)) },
+                null, null, null)
             setOnClickListener { confirmNormalStart() }
         }
         val root = findViewById<FrameLayout>(R.id.mainRoot)
@@ -210,7 +217,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmNormalStart() {
-        AlertDialog.Builder(this).setTitle("Обычный запуск")
+        AlertDialog.Builder(this, R.style.ThemeOverlay_Modern_Dialog).setTitle("Обычный запуск")
             .setMessage("Панель несколько раз подряд закрылась с ошибкой сразу после запуска. Включить видео, запись и голос? Если ошибка повторится, безопасный запуск вернётся сам.")
             .setPositiveButton("Включить") { _, _ -> SafeStart.leave(this); recreate() }
             .setNegativeButton("Пока нет", null).show()
@@ -403,7 +410,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun offerNewAddress() {
         val address = addressWatch.suggestion ?: return
-        android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder(this, R.style.ThemeOverlay_Modern_Dialog)
             .setTitle("Home Assistant найден по новому адресу")
             .setMessage("Тот же Home Assistant виден в домашней сети по адресу $address. Переключить панель на него? Плитки, вход и " +
                 "внешний адрес не меняются.")
@@ -608,7 +615,7 @@ class MainActivity : AppCompatActivity() {
             override fun edit() = openWithPinCheck { enterEditMode() }
             override fun portraitCustom() = panelController.hasCustomPortrait()
             override fun resetPortrait() = openWithPinCheck {
-                android.app.AlertDialog.Builder(this@MainActivity)
+                android.app.AlertDialog.Builder(this@MainActivity, R.style.ThemeOverlay_Modern_Dialog)
                     .setTitle("Вернуть автоматическую раскладку?")
                     .setMessage("Вертикальная раскладка этой страницы снова будет строиться из горизонтальной. " +
                         "Горизонтальная раскладка не изменится.")
@@ -682,7 +689,7 @@ class MainActivity : AppCompatActivity() {
 
     /** «+» в панели: плитка на текущую страницу или новая пустая страница. */
     private fun chooseAddition() {
-        android.app.AlertDialog.Builder(this).setTitle("Добавить")
+        android.app.AlertDialog.Builder(this, R.style.ThemeOverlay_Modern_Dialog).setTitle("Добавить")
             .setItems(arrayOf("Плитку на эту страницу", "Новую страницу")) { _, which ->
                 if (which == 0) {
                     TileEditorPreviewSource.attach(viewModel)
@@ -832,7 +839,7 @@ class MainActivity : AppCompatActivity() {
         repeat(count) { index ->
             dots.addView(View(this).apply {
                 background = androidx.core.content.ContextCompat.getDrawable(this@MainActivity, R.drawable.modern_status_dot)?.mutate()
-                    ?.apply { setTint(if (index == highlight) ModernUi.color(this@MainActivity, R.color.modern_accent) else 0x66FFFFFF) }
+                    ?.apply { setTint(ModernUi.color(this@MainActivity, if (index == highlight) R.color.modern_accent else R.color.modern_page_dot)) }
             }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(5); marginEnd = dp(5) })
         }
         dots.visibility = View.VISIBLE
@@ -1042,7 +1049,7 @@ class MainActivity : AppCompatActivity() {
         val issue = tileManager.loadIssue() ?: return
         val what = if (issue.unreadable) "Сохранённые плитки не удалось прочитать, поэтому панель пуста."
             else "Не удалось прочитать плиток: ${issue.skipped} из ${issue.total}. Остальные работают."
-        android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder(this, R.style.ThemeOverlay_Modern_Dialog)
             .setTitle("Плитки повреждены")
             .setMessage("$what\n\nИсходные данные сохранены и не будут потеряны. Восстановите панель из автокопии " +
                 "или файла: Настройки → Устройство → «Восстановить из копии».")

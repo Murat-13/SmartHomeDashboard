@@ -63,7 +63,8 @@ class ScreenGalleryTest {
             val intent = Intent(context, cls).apply { tile?.let { putExtra("tile_id", it) }; extras() }
             val controller = Robolectric.buildActivity(cls, intent)
             controller.get().setTheme(themeOf(cls))
-            val activity = controller.create().start().resume().get()
+            // Экрану на Compose нужно окно (иначе нет Recomposer).
+            val activity = controller.create().start().resume().apply { if (cls == ArchiveActivity::class.java) visible() }.get()
             if (activity is PinProtectedActivity) {
                 ReflectionHelpers.setField(activity, "pinAuthorized", true)
                 ReflectionHelpers.setField(activity, "pinRequired", false)
@@ -160,6 +161,12 @@ class ScreenGalleryTest {
             // Экран в галерее может считаться закрывающимся (проверка PIN) — тогда показываем диалог сами.
             a.openRowDialog?.takeIf { !it.isShowing }?.show()
         }
+        shot("29-pin-dialog", SettingsActivity::class.java) { a -> PinDialog(a, {}).show() }
+        shot("30-side-drawer", MainActivity::class.java) { a ->
+            (ReflectionHelpers.getField<Any?>(a, "drawer") as? SideDrawer)?.open()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+        }
+        shot("31-archive", ArchiveActivity::class.java, "db")
         shot("27-danger-dialog", TileSettingsActivity::class.java, "sensor") { a ->
             ModernUi.dangerDialog(a, "Удалить плитку «Кухня»?", "Соседние плитки не изменятся.", "Удалить") {}.show()
         }

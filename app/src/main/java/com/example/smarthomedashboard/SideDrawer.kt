@@ -102,8 +102,10 @@ internal class SideDrawer(private val root: FrameLayout, private val host: Host)
     val panel: View = ScrollView(context).apply {
         background = GradientDrawable().apply {
             setColor(ModernUi.color(context, R.color.modern_surface))
-            cornerRadii = floatArrayOf(0f, 0f, dp(16).toFloat(), dp(16).toFloat(), dp(16).toFloat(), dp(16).toFloat(), 0f, 0f)
-            setStroke(1, ModernUi.color(context, R.color.modern_border))
+            // «Сумерки»: скругление карточки (20dp) и тонкая нейтральная граница.
+            val r = context.resources.getDimension(R.dimen.modern_radius_section)
+            cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+            setStroke(dp(1).coerceAtLeast(1), ModernUi.color(context, R.color.modern_hairline))
         }
         elevation = dp(16).toFloat()
         translationX = offset

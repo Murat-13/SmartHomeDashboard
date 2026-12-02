@@ -30,6 +30,10 @@
     <!-- Нейтральная кнопка-«таблетка» и выбранный пункт меню: светлее карточки, без цвета. -->
     <color name="modern_pill">#FF1C2024</color>
     <color name="modern_pill_pressed">#FF262B30</color>
+    <!-- Точки страниц панели: текущая — акцент, остальные — приглушённый светлый. -->
+    <color name="modern_page_dot">#66E8ECEF</color>
+    <!-- Подсказка поверх плиток панели: непрозрачная поверхность с лёгкой бирюзой (на ней нет фона-свечения). -->
+    <color name="modern_hint_panel">#F21A2B2E</color>
     <!-- Цвет свечения разделов настроек: говорит, где вы находитесь. -->
     <color name="modern_hue_connections">#FF26C6DA</color>
     <color name="modern_hue_screen">#FFF0B35E</color>
