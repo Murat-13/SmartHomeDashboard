@@ -76,6 +76,29 @@ class SettingsHubTest {
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
+    @Test fun nextScreenKnowsWhereWeCameFromSoRailAndGlowCanFlow() {
+        val activity = gates(fromHub = true)
+        item(activity, "tablet").performClick()
+        val next = shadowOf(activity).nextStartedActivity
+        assertEquals("gates", next.getStringExtra(SettingsHub.EXTRA_FROM_KEY))
+    }
+
+    @Test fun railPillSitsUnderSelectedItemAndContentRevealsFully() {
+        val activity = gates(fromHub = true)
+        val rail = activity.window.decorView.findViewWithTag<SettingsHub.RailList>("hub_rail")
+        val root = activity.window.decorView
+        root.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, 1280, 800)
+        val selected = rail.getChildAt(SettingsHub.pages.indexOfFirst { it.key == "gates" })
+        assertTrue(selected.isSelected)
+        val content = activity.window.decorView.findViewWithTag<View>("hub_heading").parent as View
+        SettingsHub.reveal(content)
+        assertEquals(0f, content.alpha)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        assertEquals(1f, content.alpha)
+        assertEquals(0f, content.translationY)
+    }
+
     @Test fun backdropIsFoundInsideLayeredWindowBackground() {
         // Android 15+: SystemBarInsets кладёт фон окна в LayerDrawable — цвет раздела должен меняться и там.
         val activity = gates(fromHub = true)

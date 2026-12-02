@@ -64,7 +64,15 @@ class ScreenGalleryTest {
             val controller = Robolectric.buildActivity(cls, intent)
             controller.get().setTheme(themeOf(cls))
             // Экрану на Compose нужно окно (иначе нет Recomposer).
-            val activity = controller.create().start().resume().apply { if (cls == ArchiveActivity::class.java) visible() }.get()
+            val created = controller.create().get()
+            // PIN заранее «выключен» (как в GatesUiTest): иначе проверка PIN закрывает экран и касания галереи
+            // (переключение разделов) пропускаются как по уходящему экрану.
+            if (created is PinProtectedActivity) ReflectionHelpers.setField(created, "pinGateAccess", PinAccess(object : PinAccess.Storage {
+                override fun read() = PinAccess.State(null, null)
+                override fun write(state: PinAccess.State) = true
+            }, object : PinAccess.Legacy { override fun read(): String? = null; override fun remove() = true },
+                clock = object : PinAccess.Clock { override fun elapsed() = 0L; override fun boot() = "test" }, worker = {}))
+            val activity = controller.start().resume().apply { if (cls == ArchiveActivity::class.java) visible() }.get()
             if (activity is PinProtectedActivity) {
                 ReflectionHelpers.setField(activity, "pinAuthorized", true)
                 ReflectionHelpers.setField(activity, "pinRequired", false)

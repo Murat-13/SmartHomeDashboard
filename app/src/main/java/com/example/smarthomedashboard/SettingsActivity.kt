@@ -213,21 +213,39 @@ class SettingsActivity : PinProtectedActivity() {
         scroll.removeAllViews()
         scroll.addView(SettingsHub.railList(this, SettingsHub.pageForSection(initial)?.key ?: "connections") { showSection(it) }
             .apply { id = R.id.settingsNav })
+        SettingsHub.keepRailScroll(this, scroll)
+        // Открыты с отдельного экрана меню: свечение начинается с его цвета и перетекает в цвет раздела.
+        fromPage(intent)?.let { ModernBackdrop.of(this)?.setHue(ModernUi.color(this, it.hue), animate = false); sectionShownOnce = true }
         showSection(initial.coerceIn(sectionIds.indices))
     }
 
+    private fun fromPage(intent: Intent?) =
+        intent?.getStringExtra(SettingsHub.EXTRA_FROM_KEY)?.let { k -> SettingsHub.pages.firstOrNull { it.key == k } }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Возврат из отдельного экрана меню (SettingsHub) в нужный раздел.
-        if (intent.hasExtra(EXTRA_SECTION)) showSection(intent.getIntExtra(EXTRA_SECTION, section).coerceIn(sectionIds.indices))
+        // Возврат из отдельного экрана меню (SettingsHub) в нужный раздел: бегунок скользит с пункта того экрана,
+        // свечение перетекает с его цвета.
+        if (intent.hasExtra(EXTRA_SECTION)) {
+            fromPage(intent)?.let { from ->
+                (findViewById<View?>(R.id.settingsNav) as? SettingsHub.RailList)?.moveTo(SettingsHub.pages.indexOf(from), animate = false)
+                ModernBackdrop.of(this)?.setHue(ModernUi.color(this, from.hue), animate = false)
+            }
+            showSection(intent.getIntExtra(EXTRA_SECTION, section).coerceIn(sectionIds.indices))
+        }
     }
 
     private fun showSection(index: Int) {
+        val animate = sectionShownOnce
         section = index
         sectionIds.forEachIndexed { i, id -> findViewById<View?>(id)?.visibility = if (i == index) View.VISIBLE else View.GONE }
-        findViewById<View?>(R.id.settingsScroll)?.scrollTo(0, 0)
+        findViewById<android.widget.ScrollView?>(R.id.settingsScroll)?.let { scroll ->
+            scroll.scrollTo(0, 0)
+            // «Мягкая смена»: новый раздел проявляется с лёгким подъёмом, а не появляется скачком.
+            if (animate) scroll.getChildAt(0)?.let { SettingsHub.reveal(it) }
+        }
         val page = SettingsHub.pageForSection(index) ?: return
-        findViewById<LinearLayout?>(R.id.settingsNav)?.let { SettingsHub.select(this, it, page.key) }
+        findViewById<LinearLayout?>(R.id.settingsNav)?.let { SettingsHub.select(this, it, page.key, animate) }
         // Заголовок раздела и цвет свечения: у каждого раздела свой, чтобы сразу было видно, где вы.
         val hue = ModernUi.color(this, page.hue)
         findViewById<TextView?>(R.id.settingsHeading)?.text = page.title

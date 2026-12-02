@@ -1,13 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Пункт меню: выбранный — светлая нейтральная «таблетка» (цвет раздела — у значка и свечения). -->
+<!-- Пункт меню. Подсветку выбранного рисует бегунок меню настроек (SettingsHub.RailList) — он скользит к новому пункту;
+     здесь — только отклик на нажатие. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_selected="true">
-        <shape android:shape="rectangle">
-            <solid android:color="@color/modern_pill" />
-            <stroke android:width="1dp" android:color="@color/modern_hairline" />
-            <corners android:radius="@dimen/modern_radius_control" />
-        </shape>
-    </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
             <solid android:color="@color/modern_pressed_overlay" />
