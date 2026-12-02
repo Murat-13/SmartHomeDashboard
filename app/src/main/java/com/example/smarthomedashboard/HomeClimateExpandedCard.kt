@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.text.format.DateFormat
@@ -91,11 +90,8 @@ internal class HomeClimateExpandedCard(context: Context, private val now: () -> 
 
     init {
         tag = "hc_expanded"
-        background = GradientDrawable().apply {
-            colors = intArrayOf(0xFF0C1E3A.toInt(), 0xFF07142A.toInt())
-            orientation = GradientDrawable.Orientation.TOP_BOTTOM
-            cornerRadius = dp(28f).toFloat()
-            setStroke(dp(2f), NEON)
+        background = DuskTile.TileDrawable(resources.displayMetrics.density, dp(DuskTile.RADIUS_DP).toFloat()).apply {
+            painter.bodyColor = DuskTile.BODY_EXPANDED
         }
         val outer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -364,7 +360,7 @@ internal class HomeClimateExpandedCard(context: Context, private val now: () -> 
     private fun text(sp: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         setTextColor(color)
-        typeface = if (bold) Typeface.create("sans-serif", Typeface.BOLD) else Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = DuskTile.font(context, if (bold) 600 else 500)
         ellipsize = TextUtils.TruncateAt.END
         includeFontPadding = false
         TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, minOf(10, sp.toInt() - 1), sp.toInt(), 1, TypedValue.COMPLEX_UNIT_SP)
@@ -480,16 +476,17 @@ internal class HomeClimateExpandedCard(context: Context, private val now: () -> 
         /** Опорная ширина раскрытой карточки, dp (Huawei MatePad SE в горизонтали) и предел увеличения. */
         private const val REFERENCE_WIDTH_DP = 850f
         private const val MAX_SCALE = 1.4f
-        private const val NEON = 0xFF22D3F5.toInt()
-        private const val TIME = 0xFFF4F8FF.toInt()
-        private const val DATE = 0xFFC6D4E8.toInt()
-        private const val TEMP = 0xFF5EEBFF.toInt()
-        private const val MUTED = 0xFF7F93AA.toInt()
-        private const val NAME = 0xFFDCE6F2.toInt()
-        private const val WARN = 0xFFFFC46B.toInt()
-        private const val RAIN = 0xFF5DB8FF.toInt()
-        private const val BOX = 0x8010274A.toInt()
-        private const val BOX_BORDER = 0xFF1F4C78.toInt()
-        private const val STRIPE = 0x2210274A
+        // «Сумерки»: бирюза — только у выбранного часа/дня (выбор), остальное — палитра меню.
+        private const val NEON = DuskTile.ACCENT
+        private const val TIME = DuskTile.TEXT
+        private const val DATE = DuskTile.TEXT_SECONDARY
+        private const val TEMP = DuskTile.TEXT
+        private const val MUTED = DuskTile.TEXT_HINT
+        private const val NAME = DuskTile.TEXT_SECONDARY
+        private const val WARN = DuskTile.WARNING
+        private const val RAIN = 0xFF7FB6E6.toInt()
+        private const val BOX = DuskTile.INNER
+        private const val BOX_BORDER = DuskTile.INNER_BORDER
+        private const val STRIPE = 0x08FFFFFF
     }
 }

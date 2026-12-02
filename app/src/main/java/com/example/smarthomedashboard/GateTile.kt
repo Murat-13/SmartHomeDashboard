@@ -1,8 +1,6 @@
 package com.example.smarthomedashboard
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -48,9 +46,9 @@ internal class GateTileCard(context: Context, val expanded: Boolean) : FrameLayo
         autoSize = true
     }
     private val title = TextView(context).apply {
-        setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); tag = "gate_tile_title"
+        setTextColor(DuskTile.TEXT); typeface = DuskTile.font(context, 600); tag = "gate_tile_title"
     }
-    private val status = TextView(context).apply { setTextColor(Color.argb(220, 255, 255, 255)); tag = "gate_tile_status" }
+    private val status = TextView(context).apply { setTextColor(DuskTile.TEXT_SECONDARY); typeface = DuskTile.font(context, 400); tag = "gate_tile_status" }
     val buttons = GateButtons(context, vertical = true)
     var gateId: String = ""
         private set
@@ -66,7 +64,7 @@ internal class GateTileCard(context: Context, val expanded: Boolean) : FrameLayo
     init {
         tag = if (expanded) "gate_expanded" else "gate_compact"
         if (expanded) {
-            background = BatteryModernCard.rounded(Color.argb(235, 16, 28, 40), 28 * density, Color.argb(110, 95, 168, 211))
+            background = DuskTile.TileDrawable(density, DuskTile.RADIUS_DP * density).apply { painter.bodyColor = DuskTile.BODY_EXPANDED }
             val column = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 val pad = (24 * density).toInt()
@@ -122,6 +120,7 @@ internal class GateTileCard(context: Context, val expanded: Boolean) : FrameLayo
             button.stateCaption = null
             button.stateHint = "в настройках плитки"
             button.isEnabled = true
+            button.idleAccent = DoorbellFrame.NEUTRAL
             title.text = "Проход не выбран"
             status.text = ""
             return

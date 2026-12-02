@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
@@ -31,7 +30,8 @@ internal open class DoorbellFrame(context: Context, private val large: Boolean) 
     protected var scale = 1f
         private set
     private var haloPx = PowerModernCard.haloFor(1f)
-    private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(9, 14, 20) }
+    /** Тело «Сумерки» под видео; цвет состояния — только рамкой поверх видео (свет снизу его бы закрасил). */
+    private val body = DuskTile.Painter(density).apply { bodyColor = DuskTile.BODY_EXPANDED }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val rect = RectF()
@@ -162,37 +162,30 @@ internal open class DoorbellFrame(context: Context, private val large: Boolean) 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0 || h <= 0) return
-        val r = radius(); val c = accent; val halo = haloPx
-        if (halo >= 1f) {
-            val band = halo / 3f
-            glowPaint.strokeWidth = band
-            for (i in 1..3) {
-                val offset = band * (i - 0.5f)
-                glowPaint.color = Color.argb((80 * glowLevel * (4 - i) / 3f).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
-                rect.set(halo - offset, halo - offset, w - halo + offset, h - halo + offset)
-                canvas.drawRoundRect(rect, r + offset, r + offset, glowPaint)
-            }
-        }
-        rect.set(halo, halo, w - halo, h - halo)
-        canvas.drawRoundRect(rect, r, r, basePaint)
+        rect.set(haloPx, haloPx, w - haloPx, h - haloPx)
+        body.draw(canvas, rect, radius())
     }
 
-    /** Рамка — поверх видео. */
+    /**
+     * Рамка — поверх видео. «Сумерки»: в покое тонкая светлая граница; человек, звонок и «нет сигнала» — рамка и мягкая
+     * кайма внутри в цвете состояния (пульс звонка — их яркость). Без новых объектов в кадре.
+     */
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0 || h <= 0) return
         val r = radius(); val c = accent; val halo = haloPx
-        for (i in 3 downTo 1) {
-            val stroke = 2.2f * i * scale * density
+        val strength = DuskTile.glowStrength(c) * glowLevel
+        if (strength > 0f) {
+            val stroke = 7f * scale * density
             glowPaint.strokeWidth = stroke
-            glowPaint.color = Color.argb((30 * glowLevel * (4 - i)).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+            glowPaint.color = DuskTile.withAlpha(c, 0.22f * strength)
             rect.set(halo + stroke / 2, halo + stroke / 2, w - halo - stroke / 2, h - halo - stroke / 2)
             canvas.drawRoundRect(rect, r, r, glowPaint)
         }
-        val border = (1.6f * scale * density).coerceAtLeast(1.5f)
+        val border = if (strength > 0f) (1.6f * scale * density).coerceAtLeast(1.5f) else density.coerceAtLeast(1f)
         borderPaint.strokeWidth = border
-        borderPaint.color = Color.argb((235 * glowLevel).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+        borderPaint.color = if (strength > 0f) DuskTile.withAlpha(c, 0.35f + 0.55f * strength) else DuskTile.HAIRLINE
         rect.set(halo + border / 2, halo + border / 2, w - halo - border / 2, h - halo - border / 2)
         canvas.drawRoundRect(rect, r, r, borderPaint)
     }
@@ -220,8 +213,8 @@ internal open class DoorbellFrame(context: Context, private val large: Boolean) 
         includeFontPadding = false
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
-        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        setShadowLayer(6f, 0f, 1f, Color.argb(200, 0, 0, 0))
+        typeface = DuskTile.font(context, if (bold) 600 else 400)
+        setShadowLayer(6f, 0f, 1f, Color.argb(170, 0, 0, 0))
         setTextSize(TypedValue.COMPLEX_UNIT_PX, base)
         scaled += this to base
     }
@@ -231,11 +224,16 @@ internal open class DoorbellFrame(context: Context, private val large: Boolean) 
     }
 
     companion object {
-        val NEUTRAL = 0xFF5FA8D3.toInt()
-        val PERSON = 0xFFFFB74D.toInt()
-        val RING = 0xFF34E89E.toInt()
-        val OFFLINE = 0xFFFF5252.toInt()
-        val SECONDARY = Color.rgb(196, 208, 216)
+        // «Сумерки»: обычное состояние — серый без насыщенности (рамка без свечения, см. DuskTile.glowStrength);
+        // человек — янтарь предупреждения, звонок — зелёный, нет сигнала — красный аварии.
+        val NEUTRAL = 0xFF7A858F.toInt()
+        val PERSON = DuskTile.WARNING
+        val RING = DuskTile.OK
+        val OFFLINE = DuskTile.ALARM
+        val SECONDARY = DuskTile.TEXT_SECONDARY
+        /** Кнопки поверх видео: графитовая «таблетка» с тонкой рамкой. */
+        val CHIP = 0xB31C2024.toInt()
+        val CHIP_BORDER = 0x29FFFFFF
     }
 }
 
@@ -252,17 +250,17 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
     private val bottomScrim = View(context)
     /** Значок: колокольчик у домофона, камера у плитки «Камера» (docs/camera-tz.md). */
     private val bell = ImageView(context).apply { setImageResource(if (camera) R.drawable.ic_camera else R.drawable.ic_doorbell) }
-    private val title = text(if (expanded) 34f else 22f, Color.WHITE, bold = true).apply { tag = "door_title" }
+    private val title = text(if (expanded) 34f else 22f, DuskTile.TEXT, bold = true).apply { tag = "door_title" }
     private val status = text(if (expanded) 24f else 16f, SECONDARY).apply { tag = "door_status" }
     private val last = text(if (expanded) 22f else 15f, SECONDARY).apply { tag = "door_last" }
-    private val missedBadge = text(if (expanded) 22f else 16f, Color.WHITE, bold = true).apply {
+    private val missedBadge = text(if (expanded) 22f else 16f, DuskTile.TEXT, bold = true).apply {
         tag = "door_missed"
         gravity = Gravity.CENTER
         background = GradientDrawable().apply { setColor(OFFLINE); cornerRadius = 999f }
         visibility = GONE
     }
     /** «HD»: на экране основной поток (решение владельца — только для себя, ненавязчиво). Триггер — сам поток. */
-    private val hd = text(if (expanded) 18f else 13f, Color.WHITE, bold = true).apply {
+    private val hd = text(if (expanded) 18f else 13f, DuskTile.TEXT, bold = true).apply {
         text = "HD"
         tag = "door_hd"
         alpha = 0f
@@ -272,22 +270,22 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
     /** Запись на этом планшете (ТЗ записи): красная «● REC» — идёт, янтарная точка — включена, но не идёт. */
     private val rec = text(if (expanded) 18f else 13f, OFFLINE, bold = true).apply { tag = "door_rec"; visibility = GONE }
     /** «Архив» — только у раскрытой карточки и в окне звонка ([onArchive]). */
-    private val archive = text(20f, Color.WHITE, bold = true).apply {
+    private val archive = text(20f, DuskTile.TEXT, bold = true).apply {
         text = "Архив"
         tag = "door_archive"
         gravity = Gravity.CENTER
-        background = GradientDrawable().apply { setColor(Color.argb(150, 20, 34, 44)); cornerRadius = 999f; setStroke(2, Color.argb(140, 95, 168, 211)) }
+        background = GradientDrawable().apply { setColor(CHIP); cornerRadius = 999f; setStroke(2, CHIP_BORDER) }
         visibility = GONE
         contentDescription = "Архив записей"
         setOnClickListener { onArchive?.invoke() }
     }
 
     /** «Звонки» — журнал звонков со снимками посетителя ([RingLog]); у раскрытой карточки, не в окне звонка. */
-    private val calls = text(20f, Color.WHITE, bold = true).apply {
+    private val calls = text(20f, DuskTile.TEXT, bold = true).apply {
         text = "Звонки"
         tag = "door_calls"
         gravity = Gravity.CENTER
-        background = GradientDrawable().apply { setColor(Color.argb(150, 20, 34, 44)); cornerRadius = 999f; setStroke(2, Color.argb(140, 95, 168, 211)) }
+        background = GradientDrawable().apply { setColor(CHIP); cornerRadius = 999f; setStroke(2, CHIP_BORDER) }
         visibility = GONE
         contentDescription = "Звонки со снимками"
         setOnClickListener { onCalls?.invoke() }
@@ -299,7 +297,7 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
      * «Автоответ: вкл/выкл» (docs/ring-away-tz.md) — без PIN, чтобы включить перед уходом. null — на этом планшете
      * фраза для автоответа не выбрана, кнопки нет. [onAutoReply] получает новое состояние.
      */
-    private val autoReplyButton = text(20f, Color.WHITE, bold = true).apply {
+    private val autoReplyButton = text(20f, DuskTile.TEXT, bold = true).apply {
         tag = "door_autoreply"
         gravity = Gravity.CENTER
         visibility = GONE
@@ -309,7 +307,7 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
     var onAutoReply: ((Boolean) -> Unit)? = null
 
     /** «Охрана: вкл/выкл» (docs/guard-tz.md) — без PIN; null — охрана на этом планшете не включена в редакторе. */
-    private val guardButton = text(20f, Color.WHITE, bold = true).apply {
+    private val guardButton = text(20f, DuskTile.TEXT, bold = true).apply {
         tag = "door_guard"
         gravity = Gravity.CENTER
         visibility = GONE
@@ -318,7 +316,7 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
     var onGuard: (() -> Unit)? = null
 
     /** «Прожектор: вкл/выкл» камеры (docs/camera-tz.md, часть 3); null — прожектора нет. */
-    private val lightButton = text(20f, Color.WHITE, bold = true).apply {
+    private val lightButton = text(20f, DuskTile.TEXT, bold = true).apply {
         tag = "door_floodlight"
         gravity = Gravity.CENTER
         visibility = GONE
@@ -334,8 +332,8 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
         set(lightButton, if (on) "💡 Прожектор: вкл" else "Прожектор: выкл")
         lightButton.contentDescription = if (on) "Прожектор включён — коснитесь, чтобы выключить" else "Прожектор выключен — коснитесь, чтобы включить"
         lightButton.background = GradientDrawable().apply {
-            setColor(if (on) Color.argb(170, 110, 95, 20) else Color.argb(150, 20, 34, 44)); cornerRadius = 999f
-            setStroke(2, if (on) Color.argb(220, 255, 214, 90) else Color.argb(140, 95, 168, 211))
+            setColor(if (on) 0xB33A2C16.toInt() else CHIP); cornerRadius = 999f
+            setStroke(2, if (on) DuskTile.WARM else CHIP_BORDER)
         }
     }
 
@@ -348,11 +346,11 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
         set(guardButton, if (armed) "🛡 Охрана: вкл" else "Охрана: выкл")
         guardButton.contentDescription = if (armed) "Охрана включена — коснитесь, чтобы выключить" else "Охрана выключена — коснитесь, чтобы включить"
         guardButton.background = GradientDrawable().apply {
-            setColor(if (armed) Color.argb(170, 90, 60, 20) else Color.argb(150, 20, 34, 44)); cornerRadius = 999f
-            setStroke(2, if (armed) Color.argb(220, 255, 183, 77) else Color.argb(140, 95, 168, 211))
+            setColor(if (armed) 0xB33A2C16.toInt() else CHIP); cornerRadius = 999f
+            setStroke(2, if (armed) DuskTile.WARNING else CHIP_BORDER)
         }
     }
-    private val guardMark = text(if (expanded) 18f else 13f, Color.WHITE).apply { tag = "door_guard_mark"; visibility = GONE; contentDescription = "Охрана включена" }
+    private val guardMark = text(if (expanded) 18f else 13f, DuskTile.TEXT).apply { tag = "door_guard_mark"; visibility = GONE; contentDescription = "Охрана включена" }
 
     /**
      * Значок «проход открыт» (docs/gate-tz.md): зелёный — открыт, красный — открыт дольше порога («оставили открытым»).
@@ -394,8 +392,8 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
         set(autoReplyButton, if (on) "Автоответ: вкл" else "Автоответ: выкл")
         autoReplyButton.contentDescription = if (on) "Автоответ включён — коснитесь, чтобы выключить" else "Автоответ выключен — коснитесь, чтобы включить"
         autoReplyButton.background = GradientDrawable().apply {
-            setColor(if (on) Color.argb(170, 20, 90, 60) else Color.argb(150, 20, 34, 44)); cornerRadius = 999f
-            setStroke(2, if (on) Color.argb(220, 52, 232, 158) else Color.argb(140, 95, 168, 211))
+            setColor(if (on) 0xB3153A2A.toInt() else CHIP); cornerRadius = 999f
+            setStroke(2, if (on) DuskTile.OK else CHIP_BORDER)
         }
     }
     /** Свернуть карточку (одиночное касание по неувеличенному видео). */
@@ -424,7 +422,7 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
     private val offlineVeil = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        setBackgroundColor(Color.argb(170, 8, 10, 14))
+        setBackgroundColor(0xAA0D0F11.toInt())
         visibility = GONE
         tag = "door_offline"
     }
@@ -625,7 +623,7 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
         iconViews.forEach { (d, v) ->
             val on = d in snapshot.detections
             v.visibility = if (on) VISIBLE else GONE
-            v.setColorFilter(if (d == DoorbellConfig.Detection.PERSON) PERSON else Color.WHITE)
+            v.setColorFilter(if (d == DoorbellConfig.Detection.PERSON) PERSON else DuskTile.TEXT)
         }
         // Недописанный адрес (нет узла) плееру не отдаётся: такая плитка — «не настроена», а не «нет сигнала».
         val mainRtsp = DoorbellConfig.playableRtsp(config.rtspMain)
@@ -693,8 +691,8 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
         phraseRow.removeAllViews()
         list.forEach { phrase ->
             val chip = TextView(context).apply {
-                setTextColor(Color.WHITE)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(DuskTile.TEXT)
+                typeface = DuskTile.font(context, 600)
                 text = phrase.title
                 tag = "door_phrase_${phrase.id}"
                 gravity = Gravity.CENTER
@@ -716,7 +714,7 @@ internal class DoorbellCard(context: Context, val expanded: Boolean, val camera:
         chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 19 * k)
         chip.minHeight = (48 * k).toInt()
         chip.setPadding((16 * k).toInt(), (8 * k).toInt(), (16 * k).toInt(), (8 * k).toInt())
-        chip.background = GradientDrawable().apply { setColor(Color.argb(150, 20, 34, 44)); cornerRadius = 999f; setStroke(2, Color.argb(140, 52, 232, 158)) }
+        chip.background = GradientDrawable().apply { setColor(CHIP); cornerRadius = 999f; setStroke(2, DuskTile.withAlpha(DuskTile.OK, 0.55f)) }
         (chip.layoutParams as? LinearLayout.LayoutParams)?.let { it.rightMargin = (8 * k).toInt(); it.bottomMargin = (8 * k).toInt() }
     }
 

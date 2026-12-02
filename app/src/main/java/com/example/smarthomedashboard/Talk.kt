@@ -4,8 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -1499,9 +1497,9 @@ internal class TalkButton(context: Context, private val talk: DoorbellTalk, priv
     init {
         tag = "door_talk"
         text = "Говорить"
-        setTextColor(Color.WHITE)
+        setTextColor(DuskTile.TEXT)
         gravity = Gravity.CENTER
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = DuskTile.font(context, 500)
         isClickable = true
         isFocusable = true
         contentDescription = "Говорить: удерживайте"
@@ -1547,18 +1545,19 @@ internal class TalkButton(context: Context, private val talk: DoorbellTalk, priv
         val talking = s.state == DoorbellTalk.State.TALKING
         val accent = when {
             // «Завершить» — красная, как отбой у телефона; уровень голоса — подсветкой.
-            callMode && talk.inCall -> Color.rgb(230, 80, 70)
+            callMode && talk.inCall -> DuskTile.DANGER
             else -> when (s.state) {
-            DoorbellTalk.State.TALKING -> Color.rgb(80, 210, 120)
-            DoorbellTalk.State.ERROR -> Color.rgb(255, 120, 110)
-            else -> Color.rgb(95, 168, 211)
+            DoorbellTalk.State.TALKING -> DuskTile.OK
+            DoorbellTalk.State.ERROR -> DuskTile.ALARM
+            else -> DuskTile.ACCENT
             }
         }
-        val alpha = if (talking) (90 + 140 * s.level).toInt().coerceIn(90, 230) else 60
+        // «Сумерки»: графитовая кнопка с отсветом своего цвета; уровень голоса — яркостью отсвета.
+        val alpha = if (talking) (0.25f + 0.45f * s.level).coerceIn(0.25f, 0.7f) else 0.14f
         background = GradientDrawable().apply {
             cornerRadius = 18f * density * scale()
-            setColor(Color.argb(alpha, Color.red(accent), Color.green(accent), Color.blue(accent)))
-            setStroke((1.5f * density).toInt(), Color.argb(220, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            setColor(androidx.core.graphics.ColorUtils.compositeColors(DuskTile.withAlpha(accent, alpha), 0xE6131619.toInt()))
+            setStroke((1.5f * density).toInt(), DuskTile.withAlpha(accent, 0.75f))
         }
     }
 }

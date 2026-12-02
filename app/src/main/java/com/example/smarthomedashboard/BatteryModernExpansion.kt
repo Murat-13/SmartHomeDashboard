@@ -4,7 +4,6 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -158,7 +157,7 @@ internal class BatteryModernExpansion(
 
         val dim = View(host.context).apply {
             tag = "bm_scrim"
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(0xFF0D0F11.toInt()) // «Сумерки»: затемнение — цвет фона окна
             alpha = 0f
             isClickable = false
             // Касание, которое карточка отдала своей области с жестами (график, варианты) и там никто не взял, дальше не идёт:

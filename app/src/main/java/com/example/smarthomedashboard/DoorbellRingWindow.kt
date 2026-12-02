@@ -10,7 +10,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -53,11 +52,11 @@ internal class DoorbellRingWindow private constructor(
         private set
     private val main = Handler(Looper.getMainLooper())
     private val density = resources.displayMetrics.density
-    private val scrim = View(context).apply { setBackgroundColor(Color.BLACK); alpha = 0f }
+    private val scrim = View(context).apply { setBackgroundColor(0xFF0D0F11.toInt()); alpha = 0f }
     private val panel = LinearLayout(context).apply { tag = "door_ring_panel" }
     val card = DoorbellCard(context, expanded = true).apply { ringMode = true; video.muted = true }
     private val controls = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "door_ring_controls" }
-    private val heading = label(30f, Color.WHITE, bold = true).apply { text = DoorbellHub.RING_PHRASE; tag = "door_ring_heading" }
+    private val heading = label(30f, DuskTile.TEXT, bold = true).apply { text = DoorbellHub.RING_PHRASE; tag = "door_ring_heading" }
     private val sub = label(19f, DoorbellFrame.SECONDARY).apply { tag = "door_ring_sub" }
     private val buttons = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val spacer = View(context)
@@ -105,8 +104,9 @@ internal class DoorbellRingWindow private constructor(
         elevation = 200f
         addView(scrim, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         controls.background = GradientDrawable().apply {
-            setColor(Color.rgb(12, 18, 25)); cornerRadius = 36f * density / 2
-            setStroke((1.5f * density).toInt(), Color.argb(90, 95, 168, 211))
+            // «Сумерки»: панель окна звонка — поверхность меню (непрозрачная: под ней видео и затемнение).
+            setColor(0xFF15181B.toInt()); cornerRadius = DuskTile.RADIUS_DP * density
+            setStroke((1f * density).toInt().coerceAtLeast(1), DuskTile.HAIRLINE)
         }
         controls.addView(heading)
         controls.addView(sub)
@@ -554,23 +554,23 @@ internal class DoorbellRingWindow private constructor(
     private fun label(size: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
         setTextColor(color)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
-        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = DuskTile.font(context, if (bold) 600 else 400)
         includeFontPadding = false
         setPadding(0, 0, 0, (6 * density).toInt())
     }
 
     private fun pill(text: String, icon: Int?) = TextView(context).apply {
         this.text = text
-        setTextColor(Color.WHITE)
+        setTextColor(DuskTile.TEXT)
         gravity = Gravity.CENTER
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = DuskTile.font(context, 500)
         isClickable = true
         isFocusable = true
         minHeight = (56 * density).toInt()
         setPadding((16 * density).toInt(), (10 * density).toInt(), (16 * density).toInt(), (10 * density).toInt())
         if (icon != null) {
             val d = context.getDrawable(icon)?.mutate()
-            d?.setTint(Color.WHITE)
+            d?.setTint(DuskTile.TEXT)
             d?.setBounds(0, 0, (26 * density).toInt(), (26 * density).toInt())
             setCompoundDrawablesRelative(d, null, null, null)
             compoundDrawablePadding = (10 * density).toInt()
@@ -583,8 +583,9 @@ internal class DoorbellRingWindow private constructor(
         val c = accent ?: DoorbellFrame.NEUTRAL
         view.background = GradientDrawable().apply {
             cornerRadius = 18f * density
-            setColor(if (accent != null) Color.argb(70, Color.red(c), Color.green(c), Color.blue(c)) else Color.argb(60, 30, 44, 56))
-            setStroke((1.5f * density).toInt(), Color.argb(if (accent != null) 220 else 90, Color.red(c), Color.green(c), Color.blue(c)))
+            // «Сумерки»: графитовая «таблетка»; включённое — отсвет и рамка своего цвета.
+            setColor(if (accent != null) DuskTile.withAlpha(c, 0.18f) else 0xFF1C2024.toInt())
+            setStroke((1.5f * density).toInt(), if (accent != null) DuskTile.withAlpha(c, 0.8f) else DuskTile.HAIRLINE)
         }
     }
 
@@ -681,11 +682,11 @@ internal class HoldButton(context: Context, label: String, icon: Int) : View(con
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        color = DuskTile.TEXT
+        typeface = DuskTile.font(context, 600)
         textAlign = Paint.Align.CENTER
     }
-    private val iconDrawable = context.getDrawable(icon)?.mutate()?.apply { setTint(Color.WHITE) }
+    private val iconDrawable = context.getDrawable(icon)?.mutate()?.apply { setTint(DuskTile.TEXT) }
     private val rect = RectF()
     private var progress = 0f
     var onComplete: (() -> Unit)? = null
@@ -836,17 +837,23 @@ internal class HoldButton(context: Context, label: String, icon: Int) : View(con
         val r = 18f * density
         val c = accent
         rect.set(0f, 0f, w, h)
-        bg.color = Color.argb(70, Color.red(c), Color.green(c), Color.blue(c))
+        // «Сумерки»: графитовое тело с лёгким отсветом цвета действия; удержание заполняет кнопку этим цветом.
+        val quiet = DuskTile.glowStrength(c) == 0f
+        bg.color = HOLD_BODY
         canvas.drawRoundRect(rect, r, r, bg)
+        if (!quiet) {
+            bg.color = DuskTile.withAlpha(c, 0.16f)
+            canvas.drawRoundRect(rect, r, r, bg)
+        }
         if (progress > 0f) {
-            fill.color = Color.argb(170, Color.red(c), Color.green(c), Color.blue(c))
+            fill.color = DuskTile.withAlpha(c, 0.5f)
             canvas.save()
             canvas.clipRect(0f, 0f, w * progress, h)
             canvas.drawRoundRect(rect, r, r, fill)
             canvas.restore()
         }
-        stroke.strokeWidth = 1.8f * density
-        stroke.color = Color.argb(230, Color.red(c), Color.green(c), Color.blue(c))
+        stroke.strokeWidth = 1.5f * density
+        stroke.color = if (quiet) 0x29FFFFFF else DuskTile.withAlpha(c, 0.7f)
         rect.inset(stroke.strokeWidth / 2, stroke.strokeWidth / 2)
         canvas.drawRoundRect(rect, r, r, stroke)
         // Надпись и подсказка всегда целиком внутри кнопки: длинное — мельче (до 60 %), не помещается и так — без значка,
@@ -903,6 +910,8 @@ internal class HoldButton(context: Context, label: String, icon: Int) : View(con
     internal val holdProgress get() = progress
 
     companion object {
+        /** Тело кнопки удержания: графит «Сумерек» (почти непрозрачный — кнопка лежит и на видео). */
+        private const val HOLD_BODY = 0xE6131619.toInt()
         const val HOLD_MS = 1_000L
         const val TAP_MS = 300L
         private const val RELEASE_MS = 220L
@@ -932,16 +941,16 @@ internal class DoorbellBanner private constructor(
         val pad = (14 * density).toInt()
         setPadding(pad * 2, pad, pad, pad)
         background = GradientDrawable().apply {
-            setColor(Color.rgb(12, 22, 18)); cornerRadius = 22f * density
-            setStroke((2 * density).toInt(), DoorbellFrame.RING)
+            setColor(0xFF15181B.toInt()); cornerRadius = DuskTile.RADIUS_DP * density
+            setStroke((1.5f * density).toInt(), DuskTile.withAlpha(DoorbellFrame.RING, 0.8f))
         }
         addView(ImageView(host).apply { setImageResource(R.drawable.ic_doorbell); setColorFilter(DoorbellFrame.RING) },
             LayoutParams((32 * density).toInt(), (32 * density).toInt()).apply { rightMargin = (12 * density).toInt() })
         addView(TextView(host).apply {
             text = DoorbellHub.RING_PHRASE
-            setTextColor(Color.WHITE)
+            setTextColor(DuskTile.TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = DuskTile.font(context, 600)
         }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(button("Позже", false) { dismiss(); onLater() }.apply { tag = "door_banner_later" })
         addView(button("Открыть", true) {
@@ -955,16 +964,16 @@ internal class DoorbellBanner private constructor(
 
     private fun button(text: String, primary: Boolean, action: () -> Unit) = TextView(host).apply {
         this.text = text
-        setTextColor(if (primary) Color.BLACK else Color.WHITE)
+        setTextColor(if (primary) 0xFF062A1C.toInt() else DuskTile.TEXT)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = DuskTile.font(context, 600)
         gravity = Gravity.CENTER
         minHeight = (48 * density).toInt()
         minWidth = (110 * density).toInt()
         setPadding((18 * density).toInt(), 0, (18 * density).toInt(), 0)
         background = GradientDrawable().apply {
-            cornerRadius = 16f * density
-            setColor(if (primary) DoorbellFrame.RING else Color.argb(60, 255, 255, 255))
+            cornerRadius = 999f
+            setColor(if (primary) DoorbellFrame.RING else 0xFF1C2024.toInt())
         }
         isClickable = true
         setOnClickListener { action() }

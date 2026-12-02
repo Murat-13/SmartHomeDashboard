@@ -2,12 +2,9 @@ package com.example.smarthomedashboard
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Shader
-import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -17,7 +14,7 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
-import androidx.core.graphics.ColorUtils
+import android.graphics.Typeface
 import java.util.Date
 import kotlin.math.max
 import kotlin.math.min
@@ -40,9 +37,10 @@ internal class HomeClimateCompactView(context: Context) : View(context), ModernH
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val bold = Typeface.create("sans-serif", Typeface.BOLD)
-    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private var bodyShader: Shader? = null
+    private val bold = DuskTile.font(context, 600)
+    private val medium = DuskTile.font(context, 500)
+    /** Тело «Сумерки»: часы и погода — спокойная плитка, без свечения. */
+    private val painter = DuskTile.Painter(density)
     private val tick = Runnable { invalidate(); scheduleTick() }
 
     // Отрисовка идёт каждую минуту (или секунду) неделями: всё, что нужно кадру, создаётся один раз.
@@ -114,31 +112,17 @@ internal class HomeClimateCompactView(context: Context) : View(context), ModernH
         super.onSizeChanged(w, h, oldw, oldh)
         val halo = halo()
         body.set(halo, halo, w - halo, h - halo)
-        bodyShader = LinearGradient(0f, body.top, 0f, body.bottom, BODY_TOP, BODY_BOTTOM, Shader.TileMode.CLAMP)
         invalidateOutline()
     }
 
     private fun halo() = min(width, height) * 0.035f
-    private fun radius() = min(body.width(), body.height()) * 0.11f
+    private fun radius() = DuskTile.radius(density, body.width(), body.height())
 
     override fun onDraw(canvas: Canvas) {
         val snap = snapshot ?: return
         val r = radius()
-        val halo = halo()
-        // Мягкое свечение: три кольца с убывающей яркостью в отступе карточки.
-        for (i in 1..3) {
-            stroke.color = ColorUtils.setAlphaComponent(NEON, 80 - i * 22)
-            stroke.strokeWidth = halo / 3f
-            val grow = halo * (i - 0.5f) / 3f
-            tmp.set(body.left - grow, body.top - grow, body.right + grow, body.bottom + grow)
-            canvas.drawRoundRect(tmp, r + grow, r + grow, stroke)
-        }
-        fill.shader = bodyShader
-        canvas.drawRoundRect(body, r, r, fill)
-        fill.shader = null
-        stroke.color = NEON
-        stroke.strokeWidth = max(1.5f * density, body.height() * 0.008f)
-        canvas.drawRoundRect(body, r, r, stroke)
+        // Тело «Сумерки» в прежнем отступе карточки; постоянного неонового ореола нет.
+        painter.draw(canvas, body, r)
 
         val pad = body.height() * 0.08f
         area.set(body.left + pad, body.top + pad, body.right - pad, body.bottom - pad)
@@ -341,18 +325,17 @@ internal class HomeClimateCompactView(context: Context) : View(context), ModernH
     }
 
     companion object {
-        private const val NEON = 0xFF22D3F5.toInt()
-        private const val BODY_TOP = 0xFF0C1E3A.toInt()
-        private const val BODY_BOTTOM = 0xFF07142A.toInt()
-        private const val DIVIDER = 0x6635A7D6
-        private const val TIME = 0xFFF4F8FF.toInt()
-        private const val DATE = 0xFFC6D4E8.toInt()
-        private const val TEMP = 0xFF5EEBFF.toInt()
-        private const val MUTED = 0xFF7F93AA.toInt()
-        private const val NAME = 0xFFDCE6F2.toInt()
-        private const val CELL = 0x8010274A.toInt()
-        private const val CELL_BORDER = 0xFF1F4C78.toInt()
-        val ROOM_COLORS = intArrayOf(0xFF4FD8FF.toInt(), 0xFF47E6A0.toInt(), 0xFFFFC94D.toInt(), 0xFFB48CFF.toInt(), 0xFF5AA9FF.toInt())
+        // «Сумерки»: текст палитры меню, внутренние блоки — светлая дымка, без неона.
+        private const val DIVIDER = DuskTile.DIVIDER
+        private const val TIME = DuskTile.TEXT
+        private const val DATE = DuskTile.TEXT_SECONDARY
+        private const val TEMP = DuskTile.TEXT
+        private const val MUTED = DuskTile.TEXT_HINT
+        private const val NAME = DuskTile.TEXT_SECONDARY
+        private const val CELL = DuskTile.INNER
+        private const val CELL_BORDER = DuskTile.INNER_BORDER
+        /** Значки комнат — приглушённые оттенки (различать комнаты), без кислотных цветов. */
+        val ROOM_COLORS = intArrayOf(0xFF8FC4D0.toInt(), 0xFF8CCFAE.toInt(), 0xFFE3C07F.toInt(), 0xFFB3A4E6.toInt(), 0xFF97B4D6.toInt())
 
         /** Задержка до следующей границы минуты/секунды по системным часам (+ небольшой запас). */
         fun delayToNextTick(seconds: Boolean, now: Long = System.currentTimeMillis()): Long {

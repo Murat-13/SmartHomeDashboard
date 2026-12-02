@@ -280,7 +280,7 @@ internal class DoorbellVideoView(context: Context) : FrameLayout(context), Panel
         private set
 
     init {
-        setBackgroundColor(android.graphics.Color.BLACK)
+        setBackgroundColor(0xFF0A0C0E.toInt()) // «Сумерки»: почти чёрный графит под видео
         addView(snapshot, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(guestTexture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))

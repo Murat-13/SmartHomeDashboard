@@ -135,7 +135,8 @@ internal class PixelCopyBackdrop(private val main: Handler) : ExpansionBackdrop 
                 (current.background as? ColorDrawable)?.let { if (Color.alpha(it.color) == 255) return it.color }
                 current = current.parent as? View
             }
-            return Color.BLACK
+            // «Сумерки»: под панелью — фон-свечение (не сплошной цвет); основа его — графит фона окна.
+            return 0xFF0D0F11.toInt()
         }
 
         private tailrec fun Context.findActivity(): Activity? = when (this) {
