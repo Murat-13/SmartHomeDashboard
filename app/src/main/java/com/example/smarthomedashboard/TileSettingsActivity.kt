@@ -386,7 +386,7 @@ class TileSettingsActivity : PinProtectedActivity() {
                 // Иконка — только если её меняли на этом экране; иначе config остаётся как был.
                 ModernIcon.writeIfChanged(existingConfig, it.icon, it.iconChanged)
                 if (type == "button") {
-                    if (it.style == TileButtonStyle.MODERN && !it.powerEditor.validate()) return null
+                    if ((TileButtonStyle.allModern || it.style == TileButtonStyle.MODERN) && !it.powerEditor.validate()) return null
                     if (it.powerEditor.changed || powerDraftChanged) it.powerEditor.config.writeTo(existingConfig)
                 }
             }

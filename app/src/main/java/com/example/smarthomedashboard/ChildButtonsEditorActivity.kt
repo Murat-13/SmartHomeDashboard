@@ -310,7 +310,7 @@ class ChildButtonsEditorActivity : PinProtectedActivity() {
     private fun loadChildButtons() {
         tileId?.let { id ->
             val tile = draft ?: tileManager.loadTiles().find { it.id == id } ?: return
-            modernStyle = TileButtonStyle.of(tile.config) == TileButtonStyle.MODERN
+            modernStyle = TileButtonStyle.isModern(tile.type, tile.config)
             groupIcon = ModernIcon.fromConfig(tile.config)
             try {
                 childItems.addAll(GroupChildren.fromConfig(JSONObject(tile.config)).items)

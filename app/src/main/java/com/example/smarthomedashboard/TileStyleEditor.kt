@@ -55,6 +55,9 @@ internal class TileStyleEditor(
         updateButtons()
     }
 
+    /** Как плитка будет нарисована: с «Сумерками» — всегда Modern; записанный стиль [style] не меняется. */
+    private fun shown() = if (TileButtonStyle.allModern) TileButtonStyle.MODERN else style
+
     fun select(next: TileButtonStyle) {
         if (style == next) return
         style = next
@@ -85,10 +88,11 @@ internal class TileStyleEditor(
         val density = activity.resources.displayMetrics.density
         val size = sizePx().coerceIn((64 * density).toInt(), (180 * density).toInt())
         val isGroup = type() == "group"
-        val key = listOf(style, size, isGroup)
+        val key = listOf(shown(), size, isGroup)
         if (key != previewKey) {
             preview.removeAllViews()
-            previewView = if (style == TileButtonStyle.MODERN) {
+            // «Сумерки»: предпросмотр — всегда Modern, как на панели (записанный стиль не меняется).
+            previewView = if (shown() == TileButtonStyle.MODERN) {
                 ModernTileView(activity, if (isGroup) ModernTileView.Kind.GROUP else ModernTileView.Kind.SINGLE).apply {
                     isClickable = false
                     isFocusable = false
@@ -110,8 +114,9 @@ internal class TileStyleEditor(
 
     /** Иконка настраивается только у Modern; подписи зависят от типа плитки. */
     private fun updatePicker() {
-        powerEditor.visibility = if (style == TileButtonStyle.MODERN && type() == "button") View.VISIBLE else View.GONE
-        val modernVisible = if (style == TileButtonStyle.MODERN) View.VISIBLE else View.GONE
+        // «Сумерки»: на панели все кнопки рисуются как Modern — значок и мощность доступны всем.
+        powerEditor.visibility = if (shown() == TileButtonStyle.MODERN && type() == "button") View.VISIBLE else View.GONE
+        val modernVisible = if (shown() == TileButtonStyle.MODERN) View.VISIBLE else View.GONE
         picker.visibility = modernVisible
         iconLabel?.visibility = modernVisible
         val type = type()

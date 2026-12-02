@@ -62,6 +62,9 @@ class TileButtonResources : ShadowResources() {
 @Config(manifest = Config.NONE, sdk = [28], shadows = [TileButtonResources::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class TileButtonFactoryTest {
+    /** Проверяет путь кнопок Classic (в приложении все кнопки — Modern, см. [ClassicPathRule]). */
+    @get:org.junit.Rule val classicPath = ClassicPathRule()
+
     private val activity by lazy {
         Robolectric.buildActivity(MainActivity::class.java).get().apply {
             pinGestureFixture(this)

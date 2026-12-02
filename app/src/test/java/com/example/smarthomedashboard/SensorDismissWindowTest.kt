@@ -31,6 +31,9 @@ import java.util.concurrent.TimeUnit
 @Config(manifest = Config.NONE, sdk = [28], shadows = [PanelSessionResources::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class SensorDismissWindowTest {
+    /** Проверяет путь кнопок Classic (в приложении все кнопки — Modern, см. [ClassicPathRule]). */
+    @get:org.junit.Rule val classicPath = ClassicPathRule()
+
     private val controller by lazy { Robolectric.buildActivity(MainActivity::class.java) }
     private val activity get() = controller.get().apply { pinGestureFixture(this) }
     private val manager by lazy { TileManager(activity) }

@@ -22,6 +22,9 @@ import org.robolectric.annotation.LooperMode
 @Config(manifest = Config.NONE, sdk = [28], shadows = [ButtonStateResources::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class ModernIconChoiceTest {
+    /** Проверяет путь кнопок Classic (в приложении все кнопки — Modern, см. [ClassicPathRule]). */
+    @get:org.junit.Rule val classicPath = ClassicPathRule()
+
 
     @Test fun catalogHasRequestedIconsWithUniqueStableKeys() {
         val keys = ModernIcon.choices.map { it.key!! }
