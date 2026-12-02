@@ -5,12 +5,9 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Shader
-import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -41,13 +38,16 @@ internal class PowerModernCard(
     private val density = resources.displayMetrics.density
 
     // ---- Оформление: только заранее созданные объекты, onDraw ничего не выделяет. ----
-    private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(9, 14, 20) }
-    private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    /** Тело «Сумерки»; свет снизу — в цвете правила напряжения, только когда цвет что-то значит. */
+    private val body = DuskTile.Painter(density).apply { if (expanded) bodyColor = DuskTile.BODY_EXPANDED }
+    /** Нет данных или состояние не определено: без свечения (нейтральный цвет правила). */
+    private var glowing = false
     private val rect = RectF()
     private val fitPaint = Paint()
-    private val frequencyBackground = android.graphics.drawable.GradientDrawable().apply { setColor(Color.argb(60, 20, 30, 38)) }
+    private val frequencyBackground = android.graphics.drawable.GradientDrawable().apply {
+        setColor(DuskTile.INNER)
+        setStroke(2, DuskTile.INNER_BORDER)
+    }
     /** Текущий отображаемый акцент (во время перехода — промежуточный). */
     var accent: Int = PowerModernConfig.NEUTRAL
         private set
@@ -66,15 +66,15 @@ internal class PowerModernCard(
 
     // ---- Содержимое ----
     private val icon = ImageView(context).apply { tag = "pm_icon" }
-    private val title = text(if (expanded) 30f else 22f, Color.WHITE, bold = true).apply { tag = "pm_title"; maxLines = 1 }
-    private val status = text(if (expanded) 22f else 16f, Color.WHITE, bold = true).apply { tag = "pm_status"; maxLines = 1 }
-    private val voltage = text(MAIN, Color.WHITE, bold = true).apply { tag = "pm_voltage"; maxLines = 1 }
+    private val title = text(if (expanded) 30f else 22f, DuskTile.TEXT, bold = true).apply { tag = "pm_title"; maxLines = 1 }
+    private val status = text(if (expanded) 22f else 16f, DuskTile.TEXT, bold = true).apply { tag = "pm_status"; maxLines = 1 }
+    private val voltage = text(MAIN, DuskTile.TEXT, bold = true).apply { tag = "pm_voltage"; maxLines = 1 }
     private val voltageUnit = text(MAIN * UNIT_RATIO, UNIT_COLOR, bold = true).apply { tag = "pm_voltage_unit"; maxLines = 1 }
-    private val power = text(MAIN, Color.WHITE, bold = true).apply { tag = "pm_power"; maxLines = 1 }
+    private val power = text(MAIN, DuskTile.TEXT, bold = true).apply { tag = "pm_power"; maxLines = 1 }
     private val powerUnit = text(MAIN * UNIT_RATIO, UNIT_COLOR, bold = true).apply { tag = "pm_power_unit"; maxLines = 1 }
     private val sine = ImageView(context).apply { setImageResource(R.drawable.ic_power_sine) }
     private val frequencyLabel = text(if (expanded) 20f else 15f, SECONDARY).apply { text = "Частота" }
-    private val frequency = text(if (expanded) 30f else 24f, Color.WHITE, bold = true).apply { tag = "pm_frequency"; maxLines = 1 }
+    private val frequency = text(if (expanded) 30f else 24f, DuskTile.TEXT, bold = true).apply { tag = "pm_frequency"; maxLines = 1 }
     private val frequencyBox = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -185,6 +185,11 @@ internal class PowerModernCard(
         val freqDecimals = freqRow?.decimals ?: if (expanded) sourceDecimals(freqReading, limit = 2) else 1
         set(frequency, joined(value(freqRow, freqReading, freqDecimals, "Гц")))
         if (expanded) bindExtras(config, readings, visual)
+        if (glowing == visual.neutral) {
+            glowing = !visual.neutral
+            body.dim = visual.neutral && readings.of(config.row(PowerModernConfig.ROLE_VOLTAGE)) !is BatteryReading.Value
+            invalidate()
+        }
         applyVisual(visual.color, visual.pulse, animate, config.transitionMs)
     }
 
@@ -220,7 +225,7 @@ internal class PowerModernCard(
             extraIcons.clear()
             extrasBody.removeAllViews()
             rows.forEachIndexed { index, row ->
-                if (index > 0) extrasBody.addView(View(context).apply { setBackgroundColor(Color.argb(50, 255, 255, 255)) },
+                if (index > 0) extrasBody.addView(View(context).apply { setBackgroundColor(DuskTile.DIVIDER) },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
                 extrasBody.addView(extraRow(row))
             }
@@ -238,7 +243,7 @@ internal class PowerModernCard(
                 val text = BatteryFormat.text(row, reading)
                 set(view, if (!row.configured && editor != null) "выбрать источник"
                     else listOf(text.value, if (reading is BatteryReading.Value) unitRu(text.unit) else "").filter { it.isNotBlank() }.joinToString(" "))
-                view.setTextColor(Color.WHITE)
+                view.setTextColor(DuskTile.TEXT)
             }
         }
     }
@@ -253,7 +258,7 @@ internal class PowerModernCard(
             setPadding(p, p, p, p)
         }
         // Иконка из общего набора Modern (как у АКБ), в цвете состояния плитки.
-        val icon = text(24f, accent, bold = true).apply {
+        val icon = text(24f, SECONDARY, bold = true).apply {
             tag = "pm_icon_${row.id}"
             gravity = Gravity.CENTER
             text = BatteryIcons.glyph(row.icon)
@@ -265,7 +270,7 @@ internal class PowerModernCard(
             text = if (row.hidden) "${row.label} (скрыто)" else row.label
             maxLines = 1
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val value = text(24f, Color.WHITE, bold = true).apply {
+        val value = text(24f, DuskTile.TEXT, bold = true).apply {
             tag = "pm_value_${row.id}"
             gravity = Gravity.END
             maxLines = 1
@@ -373,60 +378,24 @@ internal class PowerModernCard(
 
     private fun setAccentNow(color: Int) {
         accent = color
+        // «Сумерки»: цвет состояния — у значка, статуса и света снизу; разделители и частота — нейтральные.
         icon.setColorFilter(color)
-        sine.setColorFilter(color)
+        sine.setColorFilter(SECONDARY)
         status.setTextColor(color)
-        extraIcons.values.forEach { it.setTextColor(color) }
-        divider.setBackgroundColor(Color.argb(90, Color.red(color), Color.green(color), Color.blue(color)))
-        frequencyBackground.setStroke(2, Color.argb(70, Color.red(color), Color.green(color), Color.blue(color)))
-        updateShader()
+        divider.setBackgroundColor(DuskTile.DIVIDER)
         invalidate()
-    }
-
-    private fun updateShader() {
-        if (height <= 0) return
-        val c = accent
-        tintPaint.shader = LinearGradient(haloPx, haloPx, width * 0.35f, height - haloPx,
-            Color.argb(92, Color.red(c), Color.green(c), Color.blue(c)),
-            Color.argb(22, Color.red(c), Color.green(c), Color.blue(c)), Shader.TileMode.CLAMP)
     }
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0 || h <= 0) return
-        val r = radius()
-        val c = accent
-        val halo = haloPx
-        // Внешний ореол: три кольца в зарезервированном отступе, яркость убывает наружу и следует
-        // пульсации. Только заранее созданные Paint/RectF, без размытия и без выделений памяти.
-        if (halo >= 1f) {
-            val band = halo / 3f
-            glowPaint.strokeWidth = band
-            for (i in 1..3) {
-                val offset = band * (i - 0.5f)
-                glowPaint.color = Color.argb((70 * glowLevel * (4 - i) / 3f).toInt().coerceIn(0, 255),
-                    Color.red(c), Color.green(c), Color.blue(c))
-                rect.set(halo - offset, halo - offset, w - halo + offset, h - halo + offset)
-                canvas.drawRoundRect(rect, r + offset, r + offset, glowPaint)
-            }
-        }
-        rect.set(halo, halo, w - halo, h - halo)
-        canvas.drawRoundRect(rect, r, r, basePaint)
-        canvas.drawRoundRect(rect, r, r, tintPaint)
-        // Мягкое свечение у внутренней кромки тела.
-        for (i in 3 downTo 1) {
-            val stroke = 2.2f * i * scale * density
-            glowPaint.strokeWidth = stroke
-            glowPaint.color = Color.argb((26 * glowLevel * (4 - i)).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
-            rect.set(halo + stroke / 2, halo + stroke / 2, w - halo - stroke / 2, h - halo - stroke / 2)
-            canvas.drawRoundRect(rect, r, r, glowPaint)
-        }
-        val border = (1.4f * scale * density).coerceAtLeast(1.5f)
-        borderPaint.strokeWidth = border
-        borderPaint.color = Color.argb((235 * glowLevel).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
-        rect.set(halo + border / 2, halo + border / 2, w - halo - border / 2, h - halo - border / 2)
-        canvas.drawRoundRect(rect, r, r, borderPaint)
+        // Тело в прежнем отступе haloPx (раскладка не меняется); постоянного ореола нет. Пульсация аварии — яркость
+        // готового света ([glowLevel]), без новых объектов в кадре.
+        body.setGlow(if (glowing) accent else null, DuskTile.glowStrength(accent))
+        body.level = glowLevel
+        rect.set(haloPx, haloPx, w - haloPx, h - haloPx)
+        body.draw(canvas, rect, radius())
     }
 
     // ---- Адаптивность ----
@@ -434,7 +403,6 @@ internal class PowerModernCard(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0) return
-        updateShader()
         val next = scaleFor(w, h)
         if (next != scale) post { applyScale(next) }
     }
@@ -608,7 +576,7 @@ internal class PowerModernCard(
     private fun text(base: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
         setTextColor(color)
         includeFontPadding = false
-        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = DuskTile.font(context, if (bold) 600 else 400)
         scaled += this to base
     }
 
@@ -635,8 +603,8 @@ internal class PowerModernCard(
 
         /** Масштаб компактной карточки по размеру плитки — как в onSizeChanged. */
         fun compactScale(width: Int, height: Int) = minOf(width / 300f, height / 360f).coerceIn(0.35f, 2.6f)
-        val SECONDARY = Color.rgb(170, 186, 196)
-        val UNIT_COLOR = Color.argb(225, 255, 255, 255)
+        val SECONDARY = DuskTile.TEXT_SECONDARY
+        val UNIT_COLOR = DuskTile.TEXT_UNIT
 
         /** Доли высоты правой колонки: строки показателей и график. */
         const val EXTRAS_WEIGHT = 0.38f

@@ -5,12 +5,9 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Shader
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
@@ -43,10 +40,9 @@ internal class InverterModernCard(
     private val density = resources.displayMetrics.density
 
     // ---- Оформление: только заранее созданные объекты, onDraw ничего не выделяет. ----
-    private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(9, 14, 20) }
-    private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    /** Тело «Сумерки»; свет снизу — только при работе от солнца и АКБ, предупреждении и аварии. */
+    private val body = DuskTile.Painter(density).apply { if (expanded) bodyColor = DuskTile.BODY_EXPANDED }
+    private var glowing = false
     private val rect = RectF()
     var accent: Int = PowerModernConfig.NEUTRAL
         private set
@@ -63,8 +59,8 @@ internal class InverterModernCard(
 
     // ---- Содержимое ----
     private val icon = ImageView(context).apply { tag = "inv_icon"; setImageResource(R.drawable.ic_power_inverter) }
-    private val title = text(if (expanded) 30f else 22f, Color.WHITE, bold = true).apply { tag = "inv_title"; maxLines = 1 }
-    private val status = text(if (expanded) 22f else 17f, Color.WHITE, bold = true).apply {
+    private val title = text(if (expanded) 30f else 22f, DuskTile.TEXT, bold = true).apply { tag = "inv_title"; maxLines = 1 }
+    private val status = text(if (expanded) 22f else 17f, DuskTile.TEXT, bold = true).apply {
         tag = "inv_status"
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
@@ -82,7 +78,7 @@ internal class InverterModernCard(
     /** Выбор варианта приоритета (панель спрашивает подтверждение и PIN). null — только просмотр. */
     var onPriority: ((option: String) -> Unit)? = null
     private val priorityBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "inv_priority" }
-    private val priorityCurrent = text(22f, Color.WHITE, bold = true).apply { tag = "inv_priority_current" }
+    private val priorityCurrent = text(22f, DuskTile.TEXT, bold = true).apply { tag = "inv_priority_current" }
     private val priorityChips = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "inv_priority_chips" }
     private val chipBackgrounds = mutableListOf<Pair<GradientDrawable, Boolean>>()
     private var priorityKey: String? = null
@@ -146,6 +142,9 @@ internal class InverterModernCard(
             bindDetails(config, readings)
             bindPriority(config, readings, pendingPriority)
         }
+        val glow = look == InverterModel.Look.AUTONOMOUS || look == InverterModel.Look.WARNING || look == InverterModel.Look.FAULT
+        if (glow != glowing) { glowing = glow; body.dim = look == InverterModel.Look.NO_DATA; invalidate() }
+        body.dim = look == InverterModel.Look.NO_DATA
         applyVisual(look.color, look.pulse, animate)
     }
 
@@ -197,7 +196,7 @@ internal class InverterModernCard(
                 }
             }
             set(view, text)
-            view.setTextColor(Color.WHITE)
+            view.setTextColor(DuskTile.TEXT)
         }
     }
 
@@ -213,7 +212,7 @@ internal class InverterModernCard(
         groupIcons += mark
         line.addView(mark, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { rightMargin = (10 * scale).toInt() })
-        line.addView(text(22f, Color.WHITE, bold = true).apply { text = node.title })
+        line.addView(text(22f, DuskTile.TEXT, bold = true).apply { text = node.title })
         return line
     }
 
@@ -235,7 +234,7 @@ internal class InverterModernCard(
         }
         line.addView(text(21f, PowerModernCard.SECONDARY).apply { text = row.label; maxLines = 1 },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val value = text(23f, Color.WHITE, bold = true).apply {
+        val value = text(23f, DuskTile.TEXT, bold = true).apply {
             tag = "inv_value_${row.id}"
             gravity = Gravity.END
             maxLines = 1
@@ -270,7 +269,7 @@ internal class InverterModernCard(
             current != null -> InverterModel.priorityLabel(current)
             else -> BatteryFormat.text(row, reading).value
         })
-        priorityCurrent.setTextColor(if (pending != null) InverterModel.AMBER else Color.WHITE)
+        priorityCurrent.setTextColor(if (pending != null) InverterModel.AMBER else DuskTile.TEXT)
         // Варианты меняются только при смене списка/текущего/ожидания: строим заново (их единицы).
         val key = "${options.joinToString("\u0001")}|$current|$pending|${onPriority != null && editor == null}"
         if (key == priorityKey) return
@@ -283,7 +282,7 @@ internal class InverterModernCard(
             val selected = option == current
             val background = GradientDrawable().apply { cornerRadius = 18f * scale }
             chipBackgrounds += background to selected
-            val chip = text(21f, Color.WHITE, bold = selected).apply {
+            val chip = text(21f, DuskTile.TEXT, bold = selected).apply {
                 tag = "inv_option_$option"
                 text = InverterModel.priorityLabel(option).let { if (it == option) it else "$it  ·  $option" }
                 this.background = background
@@ -309,9 +308,9 @@ internal class InverterModernCard(
     private fun paintChips() {
         val c = accent
         chipBackgrounds.forEach { (background, selected) ->
-            background.setColor(if (selected) Color.argb(70, Color.red(c), Color.green(c), Color.blue(c)) else Color.argb(50, 20, 30, 38))
-            background.setStroke((1.5f * density).toInt().coerceAtLeast(1),
-                Color.argb(if (selected) 220 else 70, Color.red(c), Color.green(c), Color.blue(c)))
+            // «Сумерки»: выбранный вариант — бирюза элементов управления, остальные — спокойный графит.
+            background.setColor(if (selected) 0x3326C6DA else DuskTile.INNER)
+            background.setStroke((1.5f * density).toInt().coerceAtLeast(1), if (selected) DuskTile.ACCENT else DuskTile.INNER_BORDER)
         }
     }
 
@@ -402,53 +401,20 @@ internal class InverterModernCard(
         icon.setColorFilter(color)
         status.setTextColor(color)
         flow.accent = color
-        divider.setBackgroundColor(Color.argb(90, Color.red(color), Color.green(color), Color.blue(color)))
+        divider.setBackgroundColor(DuskTile.DIVIDER)
         paintChips()
-        updateShader()
         invalidate()
-    }
-
-    private fun updateShader() {
-        if (height <= 0) return
-        val c = accent
-        tintPaint.shader = LinearGradient(haloPx, haloPx, width * 0.35f, height - haloPx,
-            Color.argb(92, Color.red(c), Color.green(c), Color.blue(c)),
-            Color.argb(22, Color.red(c), Color.green(c), Color.blue(c)), Shader.TileMode.CLAMP)
     }
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0 || h <= 0) return
-        val r = radius()
-        val c = accent
-        val halo = haloPx
-        if (halo >= 1f) {
-            val band = halo / 3f
-            glowPaint.strokeWidth = band
-            for (i in 1..3) {
-                val offset = band * (i - 0.5f)
-                glowPaint.color = Color.argb((70 * glowLevel * (4 - i) / 3f).toInt().coerceIn(0, 255),
-                    Color.red(c), Color.green(c), Color.blue(c))
-                rect.set(halo - offset, halo - offset, w - halo + offset, h - halo + offset)
-                canvas.drawRoundRect(rect, r + offset, r + offset, glowPaint)
-            }
-        }
-        rect.set(halo, halo, w - halo, h - halo)
-        canvas.drawRoundRect(rect, r, r, basePaint)
-        canvas.drawRoundRect(rect, r, r, tintPaint)
-        for (i in 3 downTo 1) {
-            val stroke = 2.2f * i * scale * density
-            glowPaint.strokeWidth = stroke
-            glowPaint.color = Color.argb((26 * glowLevel * (4 - i)).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
-            rect.set(halo + stroke / 2, halo + stroke / 2, w - halo - stroke / 2, h - halo - stroke / 2)
-            canvas.drawRoundRect(rect, r, r, glowPaint)
-        }
-        val border = (1.4f * scale * density).coerceAtLeast(1.5f)
-        borderPaint.strokeWidth = border
-        borderPaint.color = Color.argb((235 * glowLevel).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
-        rect.set(halo + border / 2, halo + border / 2, w - halo - border / 2, h - halo - border / 2)
-        canvas.drawRoundRect(rect, r, r, borderPaint)
+        // Тело «Сумерки» в прежнем отступе haloPx; пульсация аварии — яркость света, без новых объектов в кадре.
+        body.setGlow(if (glowing) accent else null, DuskTile.glowStrength(accent))
+        body.level = glowLevel
+        rect.set(haloPx, haloPx, w - haloPx, h - haloPx)
+        body.draw(canvas, rect, radius())
     }
 
     // ---- Адаптивность ----
@@ -456,7 +422,6 @@ internal class InverterModernCard(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0) return
-        updateShader()
         val next = scaleFor(w, h)
         if (next != scale) post { applyScale(next) }
     }
@@ -550,7 +515,7 @@ internal class InverterModernCard(
     private fun text(base: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
         setTextColor(color)
         includeFontPadding = false
-        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = DuskTile.font(context, if (bold) 600 else 400)
         scaled += this to base
     }
 

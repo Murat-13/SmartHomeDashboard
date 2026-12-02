@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.util.TypedValue
@@ -49,14 +48,14 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
     var tab = Tab.OVERVIEW
         private set
     private val density = resources.displayMetrics.density
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(9, 16, 28) }
-    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.argb(90, 120, 190, 255) }
+    /** Тело «Сумерки» раскрытой карточки: плотный графит и тонкая граница, без свечения. */
+    private val body = DuskTile.Painter(resources.displayMetrics.density).apply { bodyColor = DuskTile.BODY_EXPANDED }
     private val rect = RectF()
-    private val title = text("", 22f, Color.WHITE, bold = true).apply { tag = "ec_x_title"; maxLines = 1 }
+    private val title = text("", 22f, EnergyFlowView.TEXT, bold = true).apply { tag = "ec_x_title"; maxLines = 1 }
     private val demoMark = text("ДЕМО", 18f, EnergyFlowView.AMBER, bold = true).apply { tag = "ec_x_demo"; visibility = GONE }
     private val tabButtons = LinkedHashMap<Tab, TextView>()
     private val content = FrameLayout(context).apply { tag = "ec_x_content" }
-    val flow = EnergyFlowView(context).apply { tag = "ec_x_flow"; demoMark = false }
+    val flow = EnergyFlowView(context).apply { tag = "ec_x_flow"; demoMark = false; framed = false }
     private val pages = HashMap<Tab, View>()
     private val lists = HashMap<Tab, LinearLayout>()
     private val signatures = HashMap<Tab, String>()
@@ -271,7 +270,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         rows.forEach { row ->
             when (row.kind) {
                 ROW_HEADER -> {
-                    val view = text(row.a, 17f, Color.WHITE, bold = true).apply { setPadding(0, dp(12), 0, dp(4)) }
+                    val view = text(row.a, 17f, EnergyFlowView.TEXT, bold = true).apply { setPadding(0, dp(12), 0, dp(4)) }
                     list.addView(view); made += view to null
                 }
                 ROW_NOTE -> {
@@ -296,7 +295,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
                     val input = EditText(context).apply {
                         this.tag = "ec_x_number_${row.key}"
                         hint = row.a
-                        setTextColor(Color.WHITE); setHintTextColor(EnergyFlowView.NEUTRAL)
+                        setTextColor(EnergyFlowView.TEXT); setHintTextColor(EnergyFlowView.NEUTRAL)
                         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                         isSingleLine = true
                         setOnFocusChangeListener { _, _ -> onTouch?.invoke() }
@@ -736,12 +735,8 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
     // ---- Оформление ----
 
     override fun onDraw(canvas: Canvas) {
-        val radius = dp(22).toFloat()
         rect.set(0f, 0f, width.toFloat(), height.toFloat())
-        canvas.drawRoundRect(rect, radius, radius, bgPaint)
-        edgePaint.strokeWidth = density * 1.2f
-        rect.inset(density, density)
-        canvas.drawRoundRect(rect, radius, radius, edgePaint)
+        body.draw(canvas, rect, dp(DuskTile.RADIUS_DP.toInt()).toFloat())
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -769,10 +764,10 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         text = value
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         setTextColor(color)
-        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = DuskTile.font(context, if (bold) 600 else 400)
     }
 
-    private fun chip(label: String, tag: String, action: () -> Unit) = text(label, 15f, Color.WHITE, bold = true).apply {
+    private fun chip(label: String, tag: String, action: () -> Unit) = text(label, 15f, EnergyFlowView.TEXT, bold = true).apply {
         this.tag = tag
         gravity = Gravity.CENTER
         minWidth = dp(48)
@@ -788,8 +783,9 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         if (view.background != null && view.isSelected == selected) return
         view.background = GradientDrawable().apply {
             cornerRadius = dp(12).toFloat()
-            setColor(if (selected) Color.rgb(36, 92, 150) else Color.rgb(24, 38, 58))
-            setStroke(dp(1), if (selected) Color.rgb(108, 196, 245) else Color.argb(70, 255, 255, 255))
+            // «Сумерки»: выбранная вкладка/период — бирюза элементов управления, остальные — графитовые «таблетки».
+            setColor(if (selected) 0x3326C6DA else 0xFF1C2024.toInt())
+            setStroke(dp(1), if (selected) DuskTile.ACCENT else DuskTile.HAIRLINE)
         }
         view.isSelected = selected
     }
@@ -807,7 +803,7 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         val STAT_GROUPS = linkedMapOf("power" to "Мощность", "soc" to "Заряд", "voltage" to "Напряжение", "frequency" to "Частота")
         val SERIES_OF = mapOf(
             "power" to listOf(EnergyRecorder.PV to EnergyFlowView.SUN, EnergyRecorder.HOUSE to EnergyFlowView.HOME, EnergyRecorder.GRID to EnergyFlowView.GRID,
-                EnergyRecorder.BATTERY to Color.rgb(200, 150, 255)),
+                EnergyRecorder.BATTERY to 0xFFB3A4E6.toInt()),
             "soc" to listOf(EnergyRecorder.SOC to EnergyFlowView.BATTERY),
             "voltage" to listOf(EnergyRecorder.GRID_V to EnergyFlowView.GRID, EnergyRecorder.HOUSE_V to EnergyFlowView.HOME),
             "frequency" to listOf(EnergyRecorder.GRID_HZ to EnergyFlowView.GRID))

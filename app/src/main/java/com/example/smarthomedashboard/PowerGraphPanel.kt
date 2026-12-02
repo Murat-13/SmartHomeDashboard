@@ -2,7 +2,6 @@ package com.example.smarthomedashboard
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -44,19 +43,20 @@ internal class PowerGraphPanel(
     private val nowButton = TextView(context).apply {
         tag = "pg_live"
         text = "◉ Сейчас"
-        setTextColor(Color.WHITE)
+        setTextColor(DuskTile.TEXT)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         gravity = Gravity.CENTER
         setPadding(dp(16), dp(8), dp(16), dp(8))
         minHeight = dp(48)
         background = GradientDrawable().apply {
-            setColor(Color.argb(200, 20, 110, 140)); cornerRadius = dp(20).toFloat(); setStroke(dp(1), PowerGraphView.POSITIVE)
+            setColor(PILL_ACTIVE); cornerRadius = dp(20).toFloat(); setStroke(dp(1), DuskTile.ACCENT)
         }
         setOnClickListener { onTouch(); state.reset(clock()); state.cursor = null; changed(reloadData = true) }
     }
     private val hint = TextView(context).apply {
         text = "Свайп — история · 2 пальца — масштаб · касание — значение"
-        setTextColor(Color.argb(160, 255, 255, 255))
+        setTextColor(DuskTile.TEXT_HINT)
+        typeface = DuskTile.font(context, 400)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
     }
 
@@ -83,17 +83,18 @@ internal class PowerGraphPanel(
         val header = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         header.addView(TextView(context).apply {
             text = "История мощности"
-            setTextColor(Color.WHITE)
+            setTextColor(DuskTile.TEXT)
+            typeface = DuskTile.font(context, 600)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (fullscreen) 22f else 18f)
         }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(TextView(context).apply {
             tag = if (fullscreen) "pg_close" else "pg_expand"
             text = if (fullscreen) "✕" else "⛶"
             contentDescription = if (fullscreen) "Закрыть полноэкранный график" else "Развернуть график"
-            setTextColor(Color.WHITE)
+            setTextColor(DuskTile.TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply { setColor(Color.argb(120, 20, 60, 80)); cornerRadius = dp(10).toFloat(); setStroke(dp(1), PowerGraphView.POSITIVE) }
+            background = GradientDrawable().apply { setColor(PILL); cornerRadius = dp(12).toFloat(); setStroke(dp(1), DuskTile.HAIRLINE) }
             visibility = if (onExpand == null) GONE else VISIBLE
             setOnClickListener { onTouch(); onExpand?.invoke() }
         }, LayoutParams(dp(48), dp(48)))
@@ -108,8 +109,8 @@ internal class PowerGraphPanel(
             stats.addView(LinearLayout(context).apply {
                 orientation = VERTICAL
                 setPadding(dp(10), dp(6), dp(10), dp(6))
-                background = GradientDrawable().apply { setColor(Color.argb(110, 5, 20, 34)); cornerRadius = dp(10).toFloat(); setStroke(dp(1), Color.argb(70, 255, 255, 255)) }
-                addView(TextView(context).apply { text = name; setTextColor(Color.argb(170, 255, 255, 255)); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f) })
+                background = GradientDrawable().apply { setColor(DuskTile.INNER); cornerRadius = dp(12).toFloat(); setStroke(dp(1), DuskTile.INNER_BORDER) }
+                addView(TextView(context).apply { text = name; setTextColor(DuskTile.TEXT_SECONDARY); typeface = DuskTile.font(context, 400); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f) })
                 addView(value)
             }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) })
         }
@@ -146,6 +147,7 @@ internal class PowerGraphPanel(
         tag = "pg_period_${period.key}"
         text = period.label
         gravity = Gravity.CENTER
+        typeface = DuskTile.font(context, 500)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         setOnClickListener {
             onTouch()
@@ -160,7 +162,8 @@ internal class PowerGraphPanel(
     private fun statValue(id: String) = TextView(context).apply {
         tag = id
         text = "—"
-        setTextColor(Color.WHITE)
+        setTextColor(DuskTile.TEXT)
+        typeface = DuskTile.font(context, 600)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         maxLines = 1
     }
@@ -168,10 +171,11 @@ internal class PowerGraphPanel(
     private fun renderControls() {
         pills.forEach { (period, view) ->
             val active = period == state.period
-            view.setTextColor(if (active) Color.WHITE else Color.argb(200, 255, 255, 255))
+            // «Сумерки»: выбранный период — бирюза элементов управления, остальные — графитовые «таблетки».
+            view.setTextColor(if (active) DuskTile.TEXT else DuskTile.TEXT_SECONDARY)
             view.background = GradientDrawable().apply {
-                setColor(if (active) Color.rgb(29, 140, 190) else Color.argb(90, 10, 40, 60))
-                cornerRadius = dp(22).toFloat(); setStroke(dp(1), Color.argb(if (active) 255 else 110, 79, 209, 245))
+                setColor(if (active) PILL_ACTIVE else PILL)
+                cornerRadius = dp(22).toFloat(); setStroke(dp(1), if (active) DuskTile.ACCENT else DuskTile.HAIRLINE)
             }
             view.isSelected = active
         }
@@ -182,7 +186,7 @@ internal class PowerGraphPanel(
 
     private fun setStat(view: TextView, watts: Double?) {
         view.text = PowerHistory.formatWatts(watts)
-        view.setTextColor(when { watts == null -> Color.WHITE; watts < 0 -> PowerGraphView.NEGATIVE; watts > 0 -> PowerGraphView.POSITIVE; else -> Color.WHITE })
+        view.setTextColor(when { watts == null -> DuskTile.TEXT; watts < 0 -> PowerGraphView.NEGATIVE; watts > 0 -> PowerGraphView.POSITIVE; else -> DuskTile.TEXT })
     }
 
     /** Участок/период/источник изменился: элементы управления сразу, данные — без лишних запросов. */
@@ -269,6 +273,8 @@ internal class PowerGraphPanel(
     }
 
     companion object {
+        private const val PILL = 0xFF1C2024.toInt()
+        private const val PILL_ACTIVE = 0x3326C6DA
         const val RELOAD_DEBOUNCE_MS = 120L
         const val STATS_THROTTLE_MS = 5_000L
         fun prefKey(tileId: String) = "power_graph_period_$tileId"

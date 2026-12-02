@@ -89,7 +89,6 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         private set
 
     // ---- Краски и фигуры: создаются один раз ----
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -100,8 +99,14 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val regular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val bold: Typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    private val regular: Typeface = DuskTile.font(context, 400)
+    private val bold: Typeface = DuskTile.font(context, 600)
+    /** Тело «Сумерки» плитки; свет снизу — только при аварии и предупреждении сети или инвертора. */
+    private val painter = DuskTile.Painter(resources.displayMetrics.density)
+
+    /** false — схема внутри раскрытой карточки: своё тело — лёгкий внутренний блок, без свечения. */
+    var framed = true
+        set(value) { if (field != value) { field = value; invalidate() } }
     private val rect = RectF()
     private val tmp = RectF()
     private val path = Path()
@@ -123,7 +128,6 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     private val bypassWire = Wire()
     private val wires = arrayOf(pvWire, gridWire, houseWire, batWire, bypassWire)
     private var unit = 1f
-    private var bgShader: Shader? = null
 
     internal val labels = ArrayList<Label>()
 
@@ -267,7 +271,6 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             else -> Detail.MINI
         }
         unit = min(w / 16f, h / 9f) * if (tall) 1.25f else 1f
-        bgShader = LinearGradient(0f, 0f, w, h, intArrayOf(BG_TOP, BG_MID, BG_BOTTOM), null, Shader.TileMode.CLAMP)
         fun set(r: RectF, l: Float, t: Float, rr: Float, b: Float) = r.set(w * l, h * t, w * rr, h * b)
         when {
             // Узкая высокая мини-плитка: блоки строками на всю ширину — главные числа и статус целиком (EC-AUD-032).
@@ -585,12 +588,12 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         val column = r.width() * (if (tall) 0.32f else 0.31f)
         put(Zone.BATTERY, b.label, r.left + pad, r.top + h * 0.24f, h * 0.15f * k, TEXT, maxWidth = column)
         val soc = b.soc.takeIf { it.shown }?.value
-        put(Zone.BATTERY, if (soc == null) "—" else EnergyText.percent(soc), r.left + pad, r.top + h * 0.74f, h * 0.53f, if (soc == null) NEUTRAL else Color.WHITE,
+        put(Zone.BATTERY, if (soc == null) "—" else EnergyText.percent(soc), r.left + pad, r.top + h * 0.74f, h * 0.53f, if (soc == null) NEUTRAL else TEXT,
             bold = true, maxWidth = column, minScale = 0.4f)
         val cx = r.left + r.width() * (if (tall) 0.60f else 0.50f)
         val middle = r.width() * (if (tall) 0.34f else 0.28f)
         // Подписи «Заряд/Разряд» нет: направление видно по знаку мощности (слово владельца 01.12); мощность — крупнее.
-        put(Zone.BATTERY, power(b.power, signed = true), cx, r.top + h * 0.56f, h * 0.42f, valueColor(b.power, Color.WHITE), Paint.Align.CENTER, true, middle, 0.4f)
+        put(Zone.BATTERY, power(b.power, signed = true), cx, r.top + h * 0.56f, h * 0.42f, valueColor(b.power, TEXT), Paint.Align.CENTER, true, middle, 0.4f)
         // Напряжение и разбаланс ячеек — одной строкой, одним шрифтом (разбаланс — слово владельца 30.11: важно иметь на виду).
         if (full && !tall) voltsAndCells(b, cx, r.top + h * 0.78f, h * 0.16f * k.coerceAtMost(1.1f), r.width() * 0.30f, null)
         if (!tall) {
@@ -598,7 +601,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             val wide = r.width() * 0.30f
             val e = b.estimate
             if (e.remainingKwh != null) {
-                put(Zone.BATTERY, "≈ " + EnergyText.kwh(e.remainingKwh), right, r.top + h * 0.34f, h * 0.22f, Color.WHITE, Paint.Align.RIGHT, true, wide)
+                put(Zone.BATTERY, "≈ " + EnergyText.kwh(e.remainingKwh), right, r.top + h * 0.34f, h * 0.22f, TEXT, Paint.Align.RIGHT, true, wide)
                 if (full && e.toReserveKwh != null) put(Zone.BATTERY, "всего · до резерва " + EnergyText.kwh(e.toReserveKwh), right, r.top + h * 0.53f, h * 0.125f * k,
                     SECONDARY, Paint.Align.RIGHT, false, wide)
             }
@@ -662,9 +665,9 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         val r = rInner
         val soc = s.battery.soc.takeIf { it.shown }?.value
         put(Zone.BATTERY, if (soc == null) "—" else EnergyText.percent(soc), r.left + r.width() * 0.04f, r.centerY() + r.height() * 0.22f, r.height() * 0.62f,
-            if (soc == null) NEUTRAL else Color.WHITE, bold = true, maxWidth = r.width() * 0.40f, minScale = MINI_MIN_SCALE)
+            if (soc == null) NEUTRAL else TEXT, bold = true, maxWidth = r.width() * 0.40f, minScale = MINI_MIN_SCALE)
         put(Zone.BATTERY, power(s.battery.power, signed = true), r.right - r.width() * 0.04f, r.centerY() + r.height() * 0.17f, r.height() * 0.46f,
-            valueColor(s.battery.power, Color.WHITE), Paint.Align.RIGHT, true, r.width() * 0.48f, MINI_MIN_SCALE)
+            valueColor(s.battery.power, TEXT), Paint.Align.RIGHT, true, r.width() * 0.48f, MINI_MIN_SCALE)
         // «ДЕМО» — в правом верхнем углу поля статуса: слева значок сети, по центру статус (раньше пометка наезжала на значок).
         if (s.demo) put(Zone.STATUS, "ДЕМО", rStatus.right - rStatus.height() * 0.25f, rStatus.top + rStatus.height() * 0.30f, rStatus.height() * 0.22f,
             AMBER, Paint.Align.RIGHT, bold = true)
@@ -693,6 +696,14 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         EnergyState.GridStatus.UNKNOWN -> NEUTRAL
     }
 
+    /** Свет плитки: только когда что-то не так с сетью или инвертором; заряд и потоки видны на самой схеме. */
+    private fun glowOf(s: EnergyState) = when {
+        s.inverter.fault != null || s.grid.status == EnergyState.GridStatus.ABSENT -> DuskTile.Glow.ALARM
+        s.grid.status == EnergyState.GridStatus.FAULTY -> if (s.grid.level == EnergyState.Level.CRIT) DuskTile.Glow.ALARM else DuskTile.Glow.WARNING
+        s.inverter.warning != null -> DuskTile.Glow.WARNING
+        else -> DuskTile.Glow.NONE
+    }
+
     private fun inverterColor(s: EnergyState) = when {
         s.inverter.fault != null -> RED
         s.inverter.online == false -> NEUTRAL
@@ -705,10 +716,16 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     private fun drawStill(canvas: Canvas) {
         val s = state ?: return
         if (width <= 0 || rBat.isEmpty) return
-        bgPaint.shader = bgShader
-        val corner = unit * 0.55f
+        val corner = cornerRadius(width.toFloat(), height.toFloat(), resources.displayMetrics.density)
         rect.set(0f, 0f, width.toFloat(), height.toFloat())
-        canvas.drawRoundRect(rect, corner, corner, bgPaint)
+        if (framed) {
+            painter.bodyColor = DuskTile.BODY
+            painter.setGlow(glowOf(s))
+        } else {
+            painter.bodyColor = DuskTile.INNER
+            painter.setGlow(DuskTile.Glow.NONE)
+        }
+        painter.draw(canvas, rect, corner)
 
         val statusColor = statusColor(s)
         val glow = 1f
@@ -772,8 +789,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         val snow = s.sky.weather == EnergyState.Weather.SNOW
         iconPaint.style = Paint.Style.STROKE
         iconPaint.strokeWidth = (box * 0.022f).coerceAtLeast(1f)
-        iconPaint.color = if (snow) Color.WHITE else Color.rgb(120, 190, 255)
-        fillPaint.color = Color.WHITE
+        iconPaint.color = if (snow) TEXT else Color.rgb(120, 190, 255)
+        fillPaint.color = TEXT
         for (i in 0 until 5) {
             val fall = ((clock * (if (snow) 0.25f else 0.9f) + i * 0.21f) % 1f)
             val x = left + box * (0.26f + i * 0.12f)
@@ -785,19 +802,13 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
 
     /** Матовое стекло: полупрозрачная заливка, тонкий светлый край и мягкий цветной ореол (без размытия — слоями). */
     private fun glass(canvas: Canvas, r: RectF, tint: Int, radius: Float, glow: Float, strong: Boolean = false) {
-        glassPaint.color = Color.argb(if (strong) 150 else 120, 16, 28, 44)
+        // «Сумерки»: спокойный внутренний блок — светлая дымка, лёгкий отсвет своего цвета и тонкая рамка.
+        glassPaint.color = if (strong) 0x14FFFFFF else 0x0DFFFFFF
         canvas.drawRoundRect(r, radius, radius, glassPaint)
-        glassPaint.color = alpha(tint, if (strong) 26 else 14)
+        glassPaint.color = alpha(tint, if (strong) 16 else 10)
         canvas.drawRoundRect(r, radius, radius, glassPaint)
-        val line = (unit * 0.022f).coerceAtLeast(1f)
-        strokePaint.strokeWidth = line * 5f
-        strokePaint.color = alpha(tint, (20 * glow).toInt())
-        canvas.drawRoundRect(r, radius, radius, strokePaint)
-        strokePaint.strokeWidth = line * 2.4f
-        strokePaint.color = alpha(tint, (46 * glow).toInt())
-        canvas.drawRoundRect(r, radius, radius, strokePaint)
-        strokePaint.strokeWidth = line
-        strokePaint.color = alpha(tint, (150 * glow).toInt().coerceIn(40, 255))
+        strokePaint.strokeWidth = (unit * 0.022f).coerceAtLeast(1f)
+        strokePaint.color = alpha(tint, (80 * glow).toInt().coerceIn(30, 255))
         canvas.drawRoundRect(r, radius, radius, strokePaint)
     }
 
@@ -833,7 +844,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
                     if (t == 0) {
                         dotPaint.color = alpha(wire.color, (70 * fade).toInt())
                         canvas.drawCircle(pos[0], pos[1], r * 2.3f, dotPaint)
-                        dotPaint.color = alpha(Color.WHITE, (235 * fade).toInt())
+                        dotPaint.color = alpha(TEXT, (235 * fade).toInt())
                         canvas.drawCircle(pos[0], pos[1], r, dotPaint)
                     } else {
                         dotPaint.color = alpha(wire.color, (150 * fade / (t + 0.4f)).toInt())
@@ -868,7 +879,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             px = x; py = y
         }
         wavePaint.strokeWidth = (unit * 0.028f).coerceAtLeast(1f)
-        wavePaint.color = alpha(Color.WHITE, (200 * wire.wave).toInt())
+        wavePaint.color = alpha(TEXT, (200 * wire.wave).toInt())
         canvas.drawLines(wavePoints, 0, count, wavePaint)
     }
 
@@ -911,7 +922,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             canvas.drawCircle(sunX, sunY, box * 0.15f, fillPaint)
             fillPaint.color = Color.rgb(16, 28, 44)
             canvas.drawCircle(sunX + box * 0.07f, sunY - box * 0.04f, box * 0.13f, fillPaint)
-            fillPaint.color = alpha(Color.WHITE, 200)
+            fillPaint.color = alpha(TEXT, 200)
             canvas.drawCircle(left + box * 0.70f, top + box * 0.16f, box * 0.018f, fillPaint)
             canvas.drawCircle(left + box * 0.86f, top + box * 0.34f, box * 0.014f, fillPaint)
             canvas.drawCircle(left + box * 0.14f, top + box * 0.12f, box * 0.014f, fillPaint)
@@ -961,11 +972,11 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         val skew = box * 0.10f
         path.reset()
         path.moveTo(px + skew, py); path.lineTo(px + pw, py); path.lineTo(px + pw - skew, py + ph); path.lineTo(px, py + ph); path.close()
-        fillPaint.color = Color.rgb(24, 62, 120)
+        fillPaint.color = 0xFF22385A.toInt()
         canvas.drawPath(path, fillPaint)
         iconPaint.style = Paint.Style.STROKE
         iconPaint.strokeWidth = (box * 0.018f).coerceAtLeast(1f)
-        iconPaint.color = Color.rgb(140, 190, 255)
+        iconPaint.color = 0xFF8FB2D6.toInt()
         canvas.drawPath(path, iconPaint)
         for (i in 1..3) {
             val t = i / 4f
@@ -1081,7 +1092,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         glass(canvas, rBody, level, radius, 1f, strong = true)
         if (known && soc > 0.002f) {
             val inner = radius * 0.72f
-            fillPaint.shader = LinearGradientCache.get(rInner.left, rInner.top, rInner.left, rInner.bottom, alpha(level, 150), alpha(level, 70))
+            fillPaint.shader = LinearGradientCache.get(rInner.left, rInner.top, rInner.left, rInner.bottom, alpha(level, 115), alpha(level, 50))
             canvas.withClip(rInner.left, rInner.top, rInner.left + rInner.width() * soc.coerceIn(0f, 1f), rInner.bottom) { drawRoundRect(rInner, inner, inner, fillPaint) }
             fillPaint.shader = null
             // Передний край заряда — светлая черта.
@@ -1289,21 +1300,22 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         /** Пока планшет перегрет, плитка раз в столько проверяет, не пора ли снова двигать точки. */
         const val HEAT_RECHECK_MS = 5_000L
         const val AUTO_BUSY_MS = 150L
-        val BG_TOP = Color.rgb(13, 26, 44)
-        val BG_MID = Color.rgb(9, 18, 32)
-        val BG_BOTTOM = Color.rgb(6, 12, 22)
-        val SUN = Color.rgb(245, 192, 74)
-        val GRID = Color.rgb(76, 214, 138)
-        val HOME = Color.rgb(108, 196, 245)
-        val BATTERY = Color.rgb(70, 212, 131)
-        val RED = Color.rgb(255, 90, 82)
-        val AMBER = Color.rgb(255, 176, 32)
-        val NEUTRAL = Color.rgb(139, 152, 168)
-        val TEXT = Color.rgb(238, 243, 248)
-        val SECONDARY = Color.rgb(165, 180, 198)
-        val WINDOW = Color.rgb(255, 214, 110)
-        private val BODY_LIGHT = Color.rgb(66, 80, 100)
-        private val BODY_DARK = Color.rgb(28, 38, 54)
+        // «Сумерки»: цвета смысла (солнце, сеть, дом, АКБ, авария) сохранены, но приглушены под палитру меню.
+        val SUN = 0xFFF2C14E.toInt()
+        val GRID = 0xFF4FCF91.toInt()
+        val HOME = 0xFF8FB8DA.toInt()
+        val BATTERY = 0xFF46D490.toInt()
+        val RED = DuskTile.ALARM
+        val AMBER = DuskTile.WARNING
+        val NEUTRAL = 0xFF8A949E.toInt()
+        val TEXT = DuskTile.TEXT
+        val SECONDARY = DuskTile.TEXT_SECONDARY
+        val WINDOW = 0xFFF0C674.toInt()
+        private val BODY_LIGHT = 0xFF3A4048.toInt()
+        private val BODY_DARK = 0xFF1C2024.toInt()
+
+        /** Радиус тела плитки — общий у отрисовки и у контура обрезки ([EnergyCenterCard.createTile]). */
+        fun cornerRadius(width: Float, height: Float, density: Float) = DuskTile.radius(density, width, height)
 
         fun alpha(color: Int, a: Int) = Color.argb(a.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 

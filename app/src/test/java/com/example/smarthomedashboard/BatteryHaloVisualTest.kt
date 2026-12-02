@@ -44,12 +44,12 @@ class BatteryHaloVisualTest {
         assertEquals("Ореол АКБ по той же формуле", PowerModernCard.haloFor(1f), card.haloPx, 0.01f)
         val bitmap = Bitmap.createBitmap(920, 420, Bitmap.Config.ARGB_8888)
         Canvas(bitmap).apply { drawColor(Color.rgb(5, 8, 12)); row.draw(this) }
-        // Внутри полосы ореола (2 px от края плитки) — свечение, а не фон.
-        val px = bitmap.getPixel(340 + 270, 5 + 3)
-        assertTrue("Ореол вокруг АКБ виден", Color.green(px) > 20)
         val file = File("build/reports/battery-halo/tiles.png")
         file.parentFile?.mkdirs()
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // «Сумерки» (этап 3): постоянного ореола нет — в полосе бывшего ореола (3 px от края плитки) виден фон.
+        val px = bitmap.getPixel(340 + 270, 5 + 3)
+        assertTrue("Ореола в покое нет", Color.green(px) <= 20)
         VisualGolden.verify(file, bitmap)
     }
 }
