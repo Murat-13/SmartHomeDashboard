@@ -3,7 +3,6 @@ package com.example.smarthomedashboard
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Outline
-import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -12,13 +11,20 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.graphics.toColorInt
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 internal object SensorCardFactory {
     data class CardViews(val card: FrameLayout, val resizeHandle: ImageView)
+
+    /** Мягкая тень текста: читается и на цвете правила, и на графите. */
+    const val SHADOW = 0x8C000000.toInt()
+
+    /** Тонкая рамка «Сумерки» поверх фона карточки (тело прозрачное — цвет даёт фон). */
+    fun hairline(context: Context) = DuskTile.TileDrawable(context.resources.displayMetrics.density).apply {
+        painter.bodyColor = Color.TRANSPARENT
+    }
 
     // Два шага позволяют Activity применить известный заряд после слоя батареи,
     // до построения текста и подключения обработчиков, как в исходном методе.
@@ -33,13 +39,15 @@ internal object SensorCardFactory {
         val card = FrameLayout(context).apply {
             layoutParams = FrameLayout.LayoutParams(savedWidth, savedHeight)
             tag = tileId
-            alpha = 0.85f
             elevation = 8f
-            setBackgroundColor("#80333333".toColorInt())
+            // «Сумерки»: полупрозрачный графит; правило цвета пользователя по-прежнему красит весь фон.
+            setBackgroundColor(DuskTile.BODY)
+            foreground = hairline(context)
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, 32f)
+                    outline.setRoundRect(0, 0, view.width, view.height,
+                        DuskTile.radius(view.resources.displayMetrics.density, view.width.toFloat(), view.height.toFloat()))
                 }
             }
         }
@@ -49,7 +57,7 @@ internal object SensorCardFactory {
             val progressFill = View(context).apply {
                 tag = "battery_progress_fill"
                 layoutParams = FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT)
-                setBackgroundColor("#8033CC33".toColorInt())
+                setBackgroundColor(BatteryWidgetRenderer.FILL_OK)
             }
             card.addView(progressFill)
         }
@@ -82,10 +90,10 @@ internal object SensorCardFactory {
         if (type == "clock") {
             val clockView = TextView(context).apply {
                 tag = "clock_text"
-                setTextColor(Color.WHITE)
+                setTextColor(DuskTile.TEXT)
                 gravity = Gravity.CENTER
-                setShadowLayer(8f, 0f, 0f, Color.BLACK)
-                typeface = Typeface.DEFAULT_BOLD
+                setShadowLayer(6f, 0f, 1f, SHADOW)
+                typeface = DuskTile.font(context, 500)
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, savedHeight * 0.4f)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -96,9 +104,10 @@ internal object SensorCardFactory {
 
             val dateView = TextView(context).apply {
                 tag = "clock_date"
-                setTextColor(Color.WHITE)
+                setTextColor(DuskTile.TEXT)
                 gravity = Gravity.CENTER
-                setShadowLayer(4f, 0f, 0f, Color.BLACK)
+                setShadowLayer(4f, 0f, 1f, SHADOW)
+                typeface = DuskTile.font(context, 400)
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, savedHeight * 0.15f)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -117,9 +126,10 @@ internal object SensorCardFactory {
             val titleView = TextView(context).apply {
                 text = title
                 textSize = SensorContentRenderer.fontSize(fontSize).toFloat()
-                setTextColor(Color.WHITE)
+                setTextColor(DuskTile.TEXT)
                 gravity = Gravity.CENTER
-                setShadowLayer(4f, 2f, 2f, Color.BLACK)
+                setShadowLayer(4f, 0f, 1f, SHADOW)
+                typeface = DuskTile.font(context, 600)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -158,7 +168,7 @@ internal object SensorCardFactory {
         val weatherIcon = TextView(context).apply {
             tag = "weather_icon"
             text = "☀️"
-            setTextColor(Color.WHITE)
+            setTextColor(DuskTile.TEXT)
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_PX, savedHeight * 0.35f)
             layoutParams = LinearLayout.LayoutParams(
@@ -171,9 +181,9 @@ internal object SensorCardFactory {
         val tempView = TextView(context).apply {
             tag = "weather_temp"
             text = "—°C"
-            setTextColor(Color.WHITE)
+            setTextColor(DuskTile.TEXT)
             gravity = Gravity.CENTER
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = DuskTile.font(context, 600)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, savedHeight * 0.25f)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -185,7 +195,8 @@ internal object SensorCardFactory {
         val descView = TextView(context).apply {
             tag = "weather_desc"
             text = "Загрузка..."
-            setTextColor(Color.WHITE)
+            setTextColor(DuskTile.TEXT)
+            typeface = DuskTile.font(context, 400)
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_PX, savedHeight * 0.12f)
             layoutParams = LinearLayout.LayoutParams(

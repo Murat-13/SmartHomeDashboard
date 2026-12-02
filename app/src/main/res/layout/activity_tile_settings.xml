@@ -135,12 +135,16 @@
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
                         android:text="Стиль"
-                        android:textAppearance="@style/TextAppearance.Modern.Title" />
+                        android:textAppearance="@style/TextAppearance.Modern.Title"
+                        android:visibility="gone" />
 
+                    <!-- «Сумерки», этап 3: Classic и Modern рисуются одинаково, выбор скрыт. Поле стиля в настройках
+                         плитки читается и пишется как раньше (старые настройки сохраняются без изменений). -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal">
+                        android:orientation="horizontal"
+                        android:visibility="gone">
 
                         <android.widget.Button
                             android:id="@+id/btnStyleClassic"
@@ -165,7 +169,6 @@
                         android:id="@+id/buttonStylePreview"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
                         android:background="@drawable/modern_bg_input"
                         android:minHeight="140dp"
                         android:padding="16dp" />

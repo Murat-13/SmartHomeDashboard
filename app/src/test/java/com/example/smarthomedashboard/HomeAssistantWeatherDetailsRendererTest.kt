@@ -115,7 +115,7 @@ class HomeAssistantWeatherDetailsRendererTest {
         assertEquals(LinearLayout.HORIZONTAL, top.orientation)
         assertEquals(2, (container.getChildAt(1) as GridLayout).columnCount)
         val title = (top.getChildAt(1) as LinearLayout).getChildAt(0) as TextView
-        assertEquals(Color.WHITE, title.currentTextColor)
+        assertEquals(DuskTile.TEXT, title.currentTextColor)
         val scroll = container.getChildAt(3) as HorizontalScrollView
         assertTrue(scroll.isFillViewport)
         assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, scroll.layoutParams.width)

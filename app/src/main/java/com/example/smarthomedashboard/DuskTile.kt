@@ -1,0 +1,192 @@
+package com.example.smarthomedashboard
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.widget.TextView
+import androidx.core.graphics.ColorUtils
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Плитки панели в стиле «Сумерки» (этап 3, docs/design-dusk.md): одна палитра и один способ рисовать тело
+ * плитки для всех типов, чтобы вид был общим и правился в одном месте.
+ *
+ * В покое плитка спокойная: полупрозрачный графит, тонкая светлая граница, скруглённые углы. Мягкое свечение
+ * (свет снизу внутри плитки и рамка в тот же цвет) — только когда состояние что-то говорит: включено — тёплый
+ * янтарь, заряд и «всё в порядке» — зелёный, предупреждение — янтарь, авария — красный. Нет данных — без
+ * свечения, содержимое приглушено. Бирюза — только у элементов управления (рамка режима правки, выбор, ожидание).
+ *
+ * Без размытия и без выделений памяти в кадре: градиент строится при смене размера или цвета, яркость
+ * (пульсация аварии) меняется альфой готовой кисти.
+ */
+internal object DuskTile {
+    // Палитра — те же значения, что у меню (res/values/modern_colors.xml).
+    const val BODY = 0xC7131619.toInt()
+    /** Раскрытая карточка: плотнее, под ней затемнённая панель. */
+    const val BODY_EXPANDED = 0xF7141719.toInt()
+    /** Нет данных: тело чуть прозрачнее, без свечения. */
+    const val BODY_DIM = 0xA6111315.toInt()
+    const val HAIRLINE = 0x17FFFFFF
+    /** Внутренний блок карточки (окно мощности, строка показателей). */
+    const val INNER = 0x0CFFFFFF
+    const val INNER_BORDER = 0x14FFFFFF
+    const val DIVIDER = 0x1AFFFFFF
+    const val TEXT = 0xFFE8ECEF.toInt()
+    const val TEXT_SECONDARY = 0xFFA3ACB4.toInt()
+    const val TEXT_HINT = 0xFF6E777F.toInt()
+    /** Подпись единицы рядом с крупным числом. */
+    const val TEXT_UNIT = 0xFFC9D0D6.toInt()
+    const val ACCENT = 0xFF26C6DA.toInt()
+    /** Включено: тёплый свет. */
+    const val WARM = 0xFFF0B35E.toInt()
+    /** Заряд, «всё в порядке». */
+    const val OK = 0xFF34E89E.toInt()
+    const val WARNING = 0xFFFFCD78.toInt()
+    const val ALARM = 0xFFFF7878.toInt()
+    const val DANGER = 0xFFFF5252.toInt()
+    /** Нейтральный (нет данных) — значки и шкалы без смысла состояния. */
+    const val NEUTRAL = 0xFF5E676F.toInt()
+    /** Насколько приглушается содержимое без данных. */
+    const val DIM_ALPHA = 0.5f
+    const val RADIUS_DP = 20f
+
+    /** Сила свечения по смыслу: «всё в порядке» тише, авария ярче. */
+    enum class Glow(val color: Int?, val strength: Float) {
+        NONE(null, 0f), ON(WARM, 0.85f), OK(DuskTile.OK, 0.6f), WARNING(DuskTile.WARNING, 0.9f), ALARM(DuskTile.ALARM, 1f)
+    }
+
+    /**
+     * Свечение по произвольному цвету (цвет правила пользователя, состояния инвертора): серый — без свечения;
+     * зелёные и бирюзовые оттенки («норма», «всё в порядке») — тише; тёплые и красные (предупреждение, авария) — ярче.
+     */
+    fun glowStrength(color: Int): Float {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(color, hsl)
+        return when {
+            hsl[1] < 0.25f -> 0f
+            hsl[0] in 120f..200f -> Glow.OK.strength
+            else -> 0.85f
+        }
+    }
+
+    private val fonts = HashMap<Int, Typeface>()
+
+    /** Onest нужного веса (400/500/600/700), один объект на вес на всё приложение. */
+    fun font(context: Context, weight: Int = 400): Typeface =
+        synchronized(fonts) { fonts.getOrPut(weight) { ModernUi.font(context.applicationContext ?: context, weight) } }
+
+    fun TextView.duskFont(weight: Int = 400) { typeface = font(context, weight) }
+
+    /** Радиус тела плитки: 20dp, но не больше четверти меньшей стороны. */
+    fun radius(density: Float, width: Float, height: Float) = min(RADIUS_DP * density, min(width, height) / 4f)
+
+    fun withAlpha(color: Int, alpha: Float) = ColorUtils.setAlphaComponent(color, (Color.alpha(color) * alpha).toInt().coerceIn(0, 255))
+
+    /** Простой фон внутреннего блока (окно мощности, строка показателей, «таблетка»). */
+    fun inner(radius: Float, fill: Int = INNER, stroke: Int? = INNER_BORDER, strokePx: Int = 2) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = radius
+        stroke?.let { setStroke(strokePx, it) }
+    }
+
+    /**
+     * Тело плитки и свечение состояния. Один объект на View; [draw] не выделяет память.
+     */
+    class Painter(private val density: Float) {
+        private val body = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val matrix = Matrix()
+        private val inset = RectF()
+        private var shaderKey = 0L
+        private var shaderColor = 0
+        /** Цвет свечения; null — спокойная плитка. */
+        var glow: Int? = null
+            private set
+        private var strength = 0f
+        /** Яркость свечения поверх силы (пульсация аварии), 0..1. */
+        var level = 1f
+        var bodyColor = BODY
+        /** Нет данных: тело прозрачнее, рамка тоньше по цвету. */
+        var dim = false
+
+        fun setGlow(color: Int?, strength: Float = 0.8f) {
+            glow = color?.takeIf { strength > 0f }
+            this.strength = if (glow == null) 0f else strength
+        }
+
+        fun setGlow(glow: Glow) = setGlow(glow.color, glow.strength)
+
+        fun draw(canvas: Canvas, rect: RectF, radius: Float) {
+            body.color = if (dim) BODY_DIM else bodyColor
+            canvas.drawRoundRect(rect, radius, radius, body)
+            val c = glow
+            val bw = max(1f, density)
+            if (c != null) {
+                val key = (rect.width().toLong() shl 40) xor (rect.height().toLong() shl 20) xor rect.left.toLong() xor
+                    (rect.top.toLong() shl 10)
+                if (key != shaderKey || c != shaderColor || glowPaint.shader == null) {
+                    shaderKey = key
+                    shaderColor = c
+                    val cx = rect.centerX()
+                    val cy = rect.bottom + rect.height() * 0.12f
+                    val r = rect.height() * 1.05f
+                    val shader = RadialGradient(cx, cy, r,
+                        intArrayOf(withAlpha(c, 0.42f), withAlpha(c, 0.16f), withAlpha(c, 0f)),
+                        floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+                    // Свет вытянут вдоль широкой плитки — эллипс, а не круг.
+                    matrix.setScale(max(1f, rect.width() / rect.height() * 0.85f), 1f, cx, cy)
+                    shader.setLocalMatrix(matrix)
+                    glowPaint.shader = shader
+                }
+                glowPaint.alpha = (255 * strength * level).toInt().coerceIn(0, 255)
+                canvas.drawRoundRect(rect, radius, radius, glowPaint)
+                border.color = ColorUtils.blendARGB(HAIRLINE, withAlpha(c, 0.75f), (strength * level).coerceIn(0f, 1f) * 0.8f)
+            } else {
+                border.color = HAIRLINE
+            }
+            border.strokeWidth = bw
+            inset.set(rect)
+            inset.inset(bw / 2, bw / 2)
+            canvas.drawRoundRect(inset, radius, radius, border)
+        }
+    }
+
+    /**
+     * Фон для плиток из обычных View (кнопка Classic, сенсор, погода): то же тело и свечение, что у [Painter].
+     */
+    class TileDrawable(private val density: Float, private val fixedRadius: Float? = null) : Drawable() {
+        val painter = Painter(density)
+        private val rect = RectF()
+
+        fun setGlow(color: Int?, strength: Float = 0.8f) { painter.setGlow(color, strength); invalidateSelf() }
+        fun setGlow(glow: Glow) { painter.setGlow(glow); invalidateSelf() }
+        fun setDim(dim: Boolean) { if (painter.dim != dim) { painter.dim = dim; invalidateSelf() } }
+
+        override fun onBoundsChange(bounds: Rect) { rect.set(bounds) }
+
+        override fun draw(canvas: Canvas) {
+            if (rect.isEmpty) return
+            val radius = fixedRadius?.let { min(it, min(rect.width(), rect.height()) / 2f) }
+                ?: radius(density, rect.width(), rect.height())
+            painter.draw(canvas, rect, radius)
+        }
+
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+}

@@ -7,7 +7,6 @@ import android.graphics.DashPathEffect
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
@@ -54,7 +53,7 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
 
     private val powerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        typeface = DuskTile.font(context, 500)
     }
 
     private data class Palette(val background: Int, val border: Int, val icon: Int)
@@ -98,11 +97,15 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
     }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = TEXT
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = DuskTile.font(context, 500)
     }
     private var titleLayout: StaticLayout? = null
     private var titleKey: Any? = null
 
+    private val body = DuskTile.Painter(density)
+    // Свечение состояния: цвет и яркость, плавно вместе со сменой цветов (COLOR_MS).
+    private var glowColor: Int? = null
+    private var glowLevel = 0f
     private val card = RectF()
     private val tmp = RectF()
     private val thumbArc = RectF()
@@ -147,6 +150,8 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
             transition?.cancel()
             shown = palette; target = palette
             thumbsShown = thumbColors; thumbsTarget = thumbColors
+            glowColor = glowOf(palette)
+            glowLevel = if (glowColor == null) 0f else 1f
         } else if (palette != target || !thumbColors.contentEquals(thumbsTarget)) {
             startTransition(palette, thumbColors)
         }
@@ -208,10 +213,16 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
         target = palette
         thumbsFrom = if (thumbsShown.size == thumbs.size) thumbsShown.copyOf() else thumbs
         thumbsTarget = thumbs
+        val nextGlow = glowOf(palette)
+        // Новый цвет свечения разгорается с нуля; уходящее гаснет в прежнем цвете.
+        val levelStart = if (nextGlow != null && nextGlow != glowColor) 0f else glowLevel
+        if (nextGlow != null) glowColor = nextGlow
         transition = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = COLOR_MS
             addUpdateListener {
                 val f = it.animatedFraction
+                glowLevel = if (nextGlow != null) levelStart + (1f - levelStart) * f else levelStart * (1f - f)
+                if (nextGlow == null && f >= 1f) glowColor = null
                 val a = from ?: palette
                 shown = Palette(blend(a.background, palette.background, f), blend(a.border, palette.border, f),
                     blend(a.icon, palette.icon, f))
@@ -251,7 +262,7 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
         removeCallbacks(refresh)
         transition?.cancel()
         transition = null
-        target?.let { shown = it }
+        target?.let { shown = it; glowColor = glowOf(it); glowLevel = if (glowColor == null) 0f else 1f }
         thumbsShown = thumbsTarget
         spinner?.cancel()
         spinner = null
@@ -271,29 +282,20 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
         invalidateOutline()
     }
 
-    private fun radius() = min(dp(16f), min(card.width(), card.height()) / 4f)
+    private fun radius() = DuskTile.radius(density, card.width(), card.height())
 
     override fun onDraw(canvas: Canvas) {
         val current = model ?: return
         val palette = shown ?: return
         val r = radius()
 
-        // Ореол ON: статичный, без пульсации; рисуется в собственном отступе карточки.
-        if (target == ON) {
-            for (i in 1..3) {
-                stroke.color = ColorUtils.setAlphaComponent(palette.border, 70 - i * 20)
-                stroke.strokeWidth = dp(1f)
-                val grow = i * card.left / 3.5f
-                tmp.set(card.left - grow, card.top - grow, card.right + grow, card.bottom + grow)
-                canvas.drawRoundRect(tmp, r + grow, r + grow, stroke)
-            }
-        }
-        fill.color = palette.background
-        canvas.drawRoundRect(card, r, r, fill)
-        stroke.color = palette.border
-        stroke.strokeWidth = dp(1f)
-        tmp.set(card); tmp.inset(stroke.strokeWidth / 2, stroke.strokeWidth / 2)
-        canvas.drawRoundRect(tmp, r, r, stroke)
+        // «Сумерки»: спокойное графитовое тело; свечение снизу — только у включённого и при ошибке.
+        body.bodyColor = palette.background
+        body.dim = target == UNAVAILABLE
+        body.setGlow(glowColor, GLOW_STRENGTH)
+        body.level = glowLevel
+        body.draw(canvas, card, r)
+        textPaint.color = if (target == UNAVAILABLE) DuskTile.TEXT_SECONDARY else TEXT
         if (highlight) {
             stroke.color = HIGHLIGHT
             stroke.strokeWidth = dp(1.5f)
@@ -379,7 +381,7 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
             val key = thumbsShown.getOrElse(i) { thumbKey(item.state) }
             val failed = thumbsTarget.getOrNull(i) == ERROR_BORDER
             val base = thumbPalette(thumbsTarget.getOrElse(i) { key })
-            fill.color = if (failed) ERROR.background else base.background
+            fill.color = thumbFill(if (failed) ERROR else base)
             canvas.drawRoundRect(tmp, tr, tr, fill)
             stroke.color = key
             stroke.strokeWidth = max(1f, min(dp(1f), thumbCell * 0.04f))
@@ -462,9 +464,9 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
         val radius = (thumb.width() * 0.17f).coerceAtLeast(dp(3f))
         val cx = thumb.right - radius * 0.35f
         val cy = thumb.top + radius * 0.35f
-        fill.color = if (state == ConfirmedState.ON) ON.background else OFF.background
+        fill.color = 0xF0131619.toInt()
         canvas.drawCircle(cx, cy, radius * 1.25f, fill)
-        stroke.color = if (state == ConfirmedState.ON) ON.icon else SPINNER
+        stroke.color = SPINNER
         stroke.strokeWidth = max(dp(1f), radius * 0.3f)
         stroke.strokeCap = Paint.Cap.ROUND
         val arc = thumbArc
@@ -479,7 +481,7 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
         val pad = side * 0.07f
         val cx = card.right - pad - radius
         val cy = card.top + pad + radius
-        stroke.color = if (displayedVisual == Visual.ON) ON.icon else SPINNER
+        stroke.color = SPINNER
         stroke.strokeWidth = max(dp(1.5f), radius * 0.28f)
         stroke.strokeCap = Paint.Cap.ROUND
         tmp.set(cx - radius, cy - radius, cx + radius, cy + radius)
@@ -533,15 +535,32 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
         private const val INSET_DP = 4f
         private const val GAP = 0.18f
 
-        const val TEXT = 0xFFFFFFFF.toInt()
-        const val EDIT_OUTLINE = 0xFF4FC3F7.toInt()
-        const val HIGHLIGHT = 0xFFCFFFF4.toInt()
-        const val SPINNER = 0xFFB6CBE0.toInt()
-        private val ON = Palette(0xFF10382E.toInt(), 0xFF35D99C.toInt(), 0xFFA5FFDA.toInt())
-        private val OFF = Palette(0xFF142638.toInt(), 0xFF435E78.toInt(), 0xFF8B9EB2.toInt())
-        private val UNAVAILABLE = Palette(0xFF262A30.toInt(), 0xFF4A5059.toInt(), 0xFF8E949C.toInt())
-        private val ERROR = Palette(0xFF3A1F24.toInt(), 0xFFD0645C.toInt(), 0xFFFF9C94.toInt())
+        const val TEXT = DuskTile.TEXT
+        /** Рамка режима правки — бирюза элементов управления. */
+        const val EDIT_OUTLINE = DuskTile.ACCENT
+        const val HIGHLIGHT = 0xCC9FEAF3.toInt()
+        const val SPINNER = DuskTile.ACCENT
+        private const val GLOW_STRENGTH = 0.85f
+        // background — тело (у миниатюр — заливка), border — рамка миниатюры и ключ её состояния, icon — значок.
+        private val ON = Palette(DuskTile.BODY, 0xB3F0B35E.toInt(), DuskTile.WARM)
+        private val OFF = Palette(DuskTile.BODY, 0x24FFFFFF, DuskTile.TEXT_SECONDARY)
+        private val UNAVAILABLE = Palette(DuskTile.BODY_DIM, 0x14FFFFFF, DuskTile.TEXT_HINT)
+        private val ERROR = Palette(DuskTile.BODY, 0xB3FF7878.toInt(), DuskTile.ALARM)
         private val ERROR_BORDER = ERROR.border
+
+        private fun glowOf(palette: Palette) = when (palette) {
+            ON -> DuskTile.WARM
+            ERROR -> DuskTile.ALARM
+            else -> null
+        }
+
+        /** Заливка миниатюры группы: лёгкий отсвет цвета состояния, у выключенной — светлая дымка. */
+        private fun thumbFill(palette: Palette) = when (palette) {
+            ON -> 0x2EF0B35E
+            ERROR -> 0x2EFF7878
+            UNAVAILABLE -> 0x08FFFFFF
+            else -> 0x0FFFFFFF
+        }
 
         private fun palette(visual: Visual) = when (visual) {
             Visual.ON -> ON

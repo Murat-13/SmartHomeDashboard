@@ -87,16 +87,16 @@ class BatteryWidgetRendererTest {
     @Test fun normalBoundariesAndColorsKeepExistingAppearance() {
         val card = card()
         for ((value, width, color) in listOf(
-            Triple("0", 0, "#80FF3333"), Triple("10", 20, "#80FF3333"),
-            Triple("15", 30, "#80FFCC00"), Triple("20", 40, "#80FFCC00"),
-            Triple("50", 100, "#8033CC33"), Triple("100", 200, "#8033CC33"))) {
+            Triple("0", 0, "#47FF7878"), Triple("10", 20, "#47FF7878"),
+            Triple("15", 30, "#38FFCD78"), Triple("20", 40, "#38FFCD78"),
+            Triple("50", 100, "#3334E89E"), Triple("100", 200, "#3334E89E"))) {
             states["sensor.soc"] = value
             render(tile(), card)
             settle(card)
             assertEquals(value, width, fill(card).width)
             assertEquals(Color.parseColor(color), (fill(card).background as ColorDrawable).color)
         }
-        assertEquals(Color.parseColor("#80333333"), (card.background as ColorDrawable).color)
+        assertEquals(Color.parseColor("#C7131619"), (card.background as ColorDrawable).color)
         assertEquals(0.85f, card.alpha, 0f)
         assertEquals("battery_progress_fill", fill(card).tag)
         assertEquals(FrameLayout.LayoutParams.MATCH_PARENT, fill(card).layoutParams.height)
@@ -108,17 +108,17 @@ class BatteryWidgetRendererTest {
         render(tile(), card)
         settle(card)
         assertEquals(25, fill(card).width)
-        assertEquals(Color.parseColor("#80FFCC00"), (fill(card).background as ColorDrawable).color)
+        assertEquals(Color.parseColor("#38FFCD78"), (fill(card).background as ColorDrawable).color)
     }
 
     @Test fun absentInvalidValuesAreNeutralAndFiniteOutOfRangeKeepsClamping() {
         for ((value, width, color) in listOf(
-            Triple<String?, Int, String>(null, 0, "#80333333"),
-            Triple("unknown", 0, "#80333333"), Triple("unavailable", 0, "#80333333"),
-            Triple("", 0, "#80333333"), Triple("50,5", 0, "#80333333"),
-            Triple("-20", 0, "#80FF3333"), Triple("150", 200, "#8033CC33"),
-            Triple("NaN", 0, "#80333333"), Triple("Infinity", 0, "#80333333"),
-            Triple("-Infinity", 0, "#80333333"), Triple("1e100", 0, "#80333333"))) {
+            Triple<String?, Int, String>(null, 0, "#C7131619"),
+            Triple("unknown", 0, "#C7131619"), Triple("unavailable", 0, "#C7131619"),
+            Triple("", 0, "#C7131619"), Triple("50,5", 0, "#C7131619"),
+            Triple("-20", 0, "#47FF7878"), Triple("150", 200, "#3334E89E"),
+            Triple("NaN", 0, "#C7131619"), Triple("Infinity", 0, "#C7131619"),
+            Triple("-Infinity", 0, "#C7131619"), Triple("1e100", 0, "#C7131619"))) {
             states.clear()
             if (value != null) states["sensor.soc"] = value
             val card = card()
@@ -268,7 +268,7 @@ class BatteryWidgetRendererTest {
         render(tile(), card)
         settle(card)
         assertEquals(0, fill(card).width)
-        assertEquals(Color.parseColor("#80FF3333"), (fill(card).background as ColorDrawable).color)
+        assertEquals(Color.parseColor("#47FF7878"), (fill(card).background as ColorDrawable).color)
     }
 
     @Test fun repeatedSameTargetFinishesAtExpectedWidth() {
@@ -310,7 +310,7 @@ class BatteryWidgetRendererTest {
         layout(card, 400)
         settle(card)
         assertEquals(0, fill(card).width)
-        assertEquals(Color.parseColor("#80333333"), (fill(card).background as ColorDrawable).color)
+        assertEquals(Color.parseColor("#C7131619"), (fill(card).background as ColorDrawable).color)
         states["sensor.soc"] = "50"
         render(tile(), card)
         settle(card)
@@ -336,7 +336,7 @@ class BatteryWidgetRendererTest {
         layout(card, 300)
         settle(card)
         assertEquals(75, fill(card).width)
-        assertEquals(Color.parseColor("#8033CC33"), (fill(card).background as ColorDrawable).color)
+        assertEquals(Color.parseColor("#3334E89E"), (fill(card).background as ColorDrawable).color)
     }
 
     @Test fun invalidBeforeMeasurementCannotReappearOnFirstLayout() {
@@ -352,7 +352,7 @@ class BatteryWidgetRendererTest {
         render(tile(), card)
         settle(card)
         assertEquals(20, fill(card).width)
-        assertEquals(Color.parseColor("#80FF3333"), (fill(card).background as ColorDrawable).color)
+        assertEquals(Color.parseColor("#47FF7878"), (fill(card).background as ColorDrawable).color)
     }
 
     @Test fun zeroRestoredBeforeLayoutCannotRestartTheOldMeasuredFill() {

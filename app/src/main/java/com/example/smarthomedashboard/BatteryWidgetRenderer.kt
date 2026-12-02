@@ -5,11 +5,13 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.view.View
 import android.widget.FrameLayout
-import androidx.core.graphics.toColorInt
 import com.example.smarthomedashboard.data.TileEntity
 import org.json.JSONObject
 
 internal object BatteryWidgetRenderer {
+    const val FILL_OK = 0x3334E89E
+    const val FILL_WARNING = 0x38FFCD78
+    const val FILL_ALARM = 0x47FF7878
     fun render(tile: TileEntity, view: FrameLayout, stateForEntity: (String) -> String?) {
         val progressFill = view.findViewWithTag<View>("battery_progress_fill")
         val previous = view.getTag(R.id.battery_widget_renderer_state) as? FillState
@@ -28,14 +30,15 @@ internal object BatteryWidgetRenderer {
         }
         state.update(percent)
 
+        // «Сумерки»: заливка заряда — мягкий отсвет цвета состояния поверх графита.
         val color = when {
-            soc == null -> "#80333333"
-            soc > 20f -> "#8033CC33"
-            soc > 10f -> "#80FFCC00"
-            else -> "#80FF3333"
+            soc == null -> DuskTile.BODY
+            soc > 20f -> FILL_OK
+            soc > 10f -> FILL_WARNING
+            else -> FILL_ALARM
         }
-        progressFill.setBackgroundColor(color.toColorInt())
-        view.setBackgroundColor("#80333333".toColorInt())
+        progressFill.setBackgroundColor(color)
+        view.setBackgroundColor(DuskTile.BODY)
     }
 
     // Общий список датчиков задаёт SOC; конфигурации свёрнутого/развёрнутого текста его не заменяют.

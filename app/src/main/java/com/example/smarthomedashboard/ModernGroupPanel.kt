@@ -6,8 +6,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import androidx.core.content.ContextCompat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -178,8 +178,8 @@ internal class ModernGroupPanel(
         val card = FrameLayout(context).apply {
             background = GradientDrawable().apply {
                 setColor(PANEL_BG)
-                setStroke(dpi(1f), PANEL_BORDER)
-                cornerRadius = dp(20f)
+                setStroke(dpi(1f), DuskTile.HAIRLINE)
+                cornerRadius = dp(DuskTile.RADIUS_DP)
             }
             elevation = dp(24f)
             isClickable = true // Касание пустого места панели не закрывает её и не доходит до плиток.
@@ -188,8 +188,8 @@ internal class ModernGroupPanel(
         val header = FrameLayout(context)
         titleView = TextView(context).apply {
             text = title
-            setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(DuskTile.TEXT)
+            typeface = DuskTile.font(context, 600)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -200,11 +200,11 @@ internal class ModernGroupPanel(
         header.addView(titleView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         val close = ImageButton(context).apply {
             setImageResource(R.drawable.ic_close)
-            setColorFilter(0xFFD5E2EF.toInt())
+            setColorFilter(DuskTile.TEXT)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xFF1E3550.toInt())
-                setStroke(dpi(1f), PANEL_BORDER)
+                setColor(ContextCompat.getColor(context, R.color.modern_pill))
+                setStroke(dpi(1f), DuskTile.HAIRLINE)
             }
             contentDescription = "Закрыть"
             setOnClickListener { close() }
@@ -239,7 +239,8 @@ internal class ModernGroupPanel(
         }
         emptyView = TextView(context).apply {
             text = "В группе пока нет устройств"
-            setTextColor(0xFF9FB3C8.toInt())
+            setTextColor(DuskTile.TEXT_SECONDARY)
+            typeface = DuskTile.font(context, 400)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             gravity = Gravity.CENTER
             setPadding(dpi(24f), dpi(28f), dpi(24f), dpi(28f))
@@ -531,9 +532,10 @@ internal class ModernGroupPanel(
         const val DIM_ALPHA = 0.35f
         private const val PAD_DP = 14f
         private const val MAX_FLIGHTS = 40
-        const val PANEL_BG = 0xFF13263A.toInt()
-        const val PANEL_BORDER = 0xFF3A5672.toInt()
-        private const val SCROLLBAR = 0xFF5B7C9C.toInt()
+        /** «Сумерки»: непрозрачная поверхность (как у диалогов) — под панелью затемнённые плитки. */
+        const val PANEL_BG = 0xFF15181B.toInt()
+        const val PANEL_BORDER = DuskTile.DIVIDER
+        private const val SCROLLBAR = 0x66E8ECEF
     }
 }
 

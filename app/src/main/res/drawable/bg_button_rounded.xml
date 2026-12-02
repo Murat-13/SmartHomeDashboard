@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Тело кнопки Classic «Сумерки»: цвет задаёт setTint по состоянию (ButtonCommandAppearance),
+     рамка и свечение — передний план DuskTile.TileDrawable. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <corners android:radius="16dp" />
-    <solid android:color="#424242" />
+    <corners android:radius="20dp" />
+    <solid android:color="#C7131619" />
 </shape>

@@ -2,12 +2,17 @@ package com.example.smarthomedashboard
 
 import android.widget.Button
 
-/** Статичный акцент и подпись: нет бесконечного аниматора или дополнительного таймера View. */
+/**
+ * Кнопка Classic в стиле «Сумерки»: тело — оттенок фона кнопки (тот же setTint, что и раньше), свечение и тонкая
+ * рамка — передний план [DuskTile.TileDrawable] с прозрачным телом. Статичный вид: нет аниматора или таймера View.
+ */
 internal object ButtonCommandAppearance {
-    const val ON = 0x8033CC33.toInt()
-    const val OFF = 0xFF424242.toInt()
-    const val PENDING = 0xFF80652F.toInt()
-    const val UNAVAILABLE = 0xFF455A64.toInt()
+    /** Включено: графит с тёплым оттенком, свечение янтарём. */
+    const val ON = 0xCC1E1A15.toInt()
+    const val OFF = DuskTile.BODY
+    /** Команда выполняется: графит с холодным оттенком, слабая бирюза. */
+    const val PENDING = 0xCC132226.toInt()
+    const val UNAVAILABLE = DuskTile.BODY_DIM
 
     private data class Appearance(val title: String, val color: Int, val status: String?)
 
@@ -25,7 +30,21 @@ internal object ButtonCommandAppearance {
         if (button.getTag(R.id.button_command_appearance) == appearance) return
         button.setTag(R.id.button_command_appearance, appearance)
         button.background?.setTint(appearance.color)
+        glow(button).setGlow(when (appearance.color) {
+            ON -> DuskTile.WARM
+            PENDING -> DuskTile.ACCENT
+            else -> null
+        }, if (appearance.color == PENDING) 0.45f else 0.85f)
+        button.setTextColor(if (appearance.color == UNAVAILABLE) DuskTile.TEXT_SECONDARY else DuskTile.TEXT)
         button.text = appearance.status?.let { "$title\n$it" } ?: title
         button.contentDescription = "$title: ${appearance.status ?: if (confirmed == ConfirmedState.ON) "Включено" else "Выключено"}"
     }
+
+    /** Свечение и рамка поверх тела кнопки (тело прозрачное — цвет даёт фон кнопки). */
+    fun glow(button: Button): DuskTile.TileDrawable =
+        button.foreground as? DuskTile.TileDrawable ?: DuskTile.TileDrawable(button.resources.displayMetrics.density,
+            20f * button.resources.displayMetrics.density).also {
+            it.painter.bodyColor = android.graphics.Color.TRANSPARENT
+            button.foreground = it
+        }
 }

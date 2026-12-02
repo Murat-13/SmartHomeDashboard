@@ -1,6 +1,5 @@
 package com.example.smarthomedashboard
 
-import android.graphics.Color
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
@@ -68,9 +67,9 @@ internal object SensorContentRenderer {
                 TextView(container.context).apply {
                     setTag(R.id.sensor_content_renderer_row, true)
                     textSize = fontSize
-                    setTextColor(Color.WHITE)
+                    setTextColor(DuskTile.TEXT)
                     gravity = Gravity.CENTER
-                    setShadowLayer(4f, 2f, 2f, Color.BLACK)
+                    setShadowLayer(4f, 0f, 1f, SensorCardFactory.SHADOW)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT

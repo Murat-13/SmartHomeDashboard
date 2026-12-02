@@ -1,8 +1,6 @@
 package com.example.smarthomedashboard
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.Log
 import android.view.Gravity
@@ -11,7 +9,6 @@ import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.graphics.toColorInt
 import com.example.smarthomedashboard.data.TileEntity
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -67,9 +64,9 @@ internal object HomeAssistantWeatherDetailsRenderer {
         }
         mainInfo.addView(TextView(context).apply {
             text = tile.title
-            setTextColor(Color.WHITE)
+            setTextColor(DuskTile.TEXT)
             textSize = 24f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = DuskTile.font(context, 600)
         })
         mainInfo.addView(TextView(context).apply {
             val stRus = when {
@@ -83,7 +80,7 @@ internal object HomeAssistantWeatherDetailsRenderer {
                 else -> state.replaceFirstChar { it.uppercase() }
             }
             text = stRus
-            setTextColor(Color.LTGRAY)
+            setTextColor(DuskTile.TEXT_SECONDARY)
             textSize = 16f
         })
         topRow.addView(mainInfo)
@@ -94,9 +91,9 @@ internal object HomeAssistantWeatherDetailsRenderer {
         val bigTemp = TextView(context).apply {
             val t = attrs.opt("temperature")?.toString() ?: "—"
             text = "$t°C"
-            setTextColor(Color.WHITE)
+            setTextColor(DuskTile.TEXT)
             textSize = 32f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = DuskTile.font(context, 600)
         }
         topRow.addView(bigTemp)
         container.addView(topRow)
@@ -117,8 +114,8 @@ internal object HomeAssistantWeatherDetailsRenderer {
                 orientation = LinearLayout.VERTICAL
                 setPadding(15, 0, 0, 0)
             }
-            txt.addView(TextView(context).apply { text = label; setTextColor(Color.LTGRAY); textSize = 12f })
-            txt.addView(TextView(context).apply { text = value; setTextColor(Color.WHITE); textSize = 14f })
+            txt.addView(TextView(context).apply { text = label; setTextColor(DuskTile.TEXT_SECONDARY); textSize = 12f })
+            txt.addView(TextView(context).apply { text = value; setTextColor(DuskTile.TEXT); textSize = 14f })
             row.addView(txt)
             detailsGrid.addView(row)
         }
@@ -133,9 +130,9 @@ internal object HomeAssistantWeatherDetailsRenderer {
         // 3. Прогноз
         val forecastLabel = TextView(context).apply {
             text = "Прогноз:"
-            setTextColor(Color.WHITE)
+            setTextColor(DuskTile.TEXT)
             textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = DuskTile.font(context, 600)
             setPadding(0, 10, 0, 10)
         }
         container.addView(forecastLabel)
@@ -181,7 +178,7 @@ internal object HomeAssistantWeatherDetailsRenderer {
                     gravity = Gravity.CENTER
                     setPadding(20, 15, 20, 15)
                     background = GradientDrawable().apply {
-                        setColor("#25FFFFFF".toColorInt())
+                        setColor(DuskTile.INNER); setStroke(2, DuskTile.INNER_BORDER)
                         cornerRadius = 16f
                     }
                     val lp = LinearLayout.LayoutParams(
@@ -209,7 +206,7 @@ internal object HomeAssistantWeatherDetailsRenderer {
 
                 day.addView(TextView(context).apply {
                     text = dateLabel
-                    setTextColor(Color.LTGRAY)
+                    setTextColor(DuskTile.TEXT_SECONDARY)
                     textSize = 10f
                 })
 
@@ -234,8 +231,8 @@ internal object HomeAssistantWeatherDetailsRenderer {
 
                 day.addView(TextView(context).apply {
                     text = if (tempLow.isNotEmpty()) "$tempHigh°/$tempLow°" else "$tempHigh°"
-                    setTextColor(Color.WHITE)
-                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(DuskTile.TEXT)
+                    typeface = DuskTile.font(context, 600)
                     textSize = 13f
                 })
                 forecastRow.addView(day)
@@ -245,7 +242,7 @@ internal object HomeAssistantWeatherDetailsRenderer {
         if (forecastRow.isEmpty()) {
             forecastRow.addView(TextView(context).apply {
                 text = "Прогноз временно недоступен\n(Проверьте атрибуты в HA)"
-                setTextColor(Color.GRAY)
+                setTextColor(DuskTile.TEXT_HINT)
                 textSize = 12f
                 gravity = Gravity.CENTER
                 setPadding(40, 40, 40, 40)

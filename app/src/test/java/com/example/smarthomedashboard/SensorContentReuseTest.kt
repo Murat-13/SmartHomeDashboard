@@ -121,7 +121,7 @@ class SensorContentReuseTest {
         render(container, font = 22)
         assertSame(first, row(container, 0))
         assertEquals(22f * context.resources.displayMetrics.scaledDensity, first.textSize, 0.001f)
-        assertEquals(Color.WHITE, first.currentTextColor)
+        assertEquals(DuskTile.TEXT, first.currentTextColor)
         assertEquals(Gravity.CENTER, first.gravity)
         assertEquals(4f, first.shadowRadius, 0f)
         assertEquals(-1, first.layoutParams.width)
