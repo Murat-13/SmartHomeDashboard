@@ -119,19 +119,31 @@ internal object SettingsHub {
         }
     }
 
+    /** Экран открыт из меню «Настроек» (и «Настройки» лежат прямо под ним). */
+    private const val EXTRA_FROM_HUB = "settings_hub_from"
+
     private fun open(activity: Activity, page: Page, onSection: ((Int) -> Unit)?) {
+        // Двойное касание: экран уже уходит — второй раз тот же экран не открываем.
+        if (activity.isFinishing) return
+        val fromHub = activity is SettingsActivity || activity.intent?.getBooleanExtra(EXTRA_FROM_HUB, false) == true
         when {
             page.section >= 0 && onSection != null -> onSection(page.section)
-            page.section >= 0 -> {
-                // Отдельный экран → раздел «Настроек»: «Настройки» уже лежат под ним — возвращаемся в них.
+            page.section >= 0 && fromHub -> {
+                // Отдельный экран → раздел «Настроек»: «Настройки» лежат прямо под ним — возвращаемся в них.
                 activity.startActivity(Intent(activity, SettingsActivity::class.java)
                     .putExtra(EXTRA_SECTION, page.section)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                 finishQuietly(activity)
             }
+            page.section >= 0 -> {
+                // Экран открыт не из «Настроек» (из редактора, с панели): CLEAR_TOP закрыл бы всё между ними,
+                // в том числе редактор с несохранёнными правками. Открываем «Настройки» поверх, ничего не закрывая.
+                activity.startActivity(Intent(activity, SettingsActivity::class.java).putExtra(EXTRA_SECTION, page.section))
+                quiet(activity)
+            }
             page.screen != null -> {
-                activity.startActivity(Intent(activity, page.screen))
-                // С отдельного экрана на другой — замена, чтобы «Назад» вёл в «Настройки», а не по цепочке.
+                activity.startActivity(Intent(activity, page.screen).putExtra(EXTRA_FROM_HUB, fromHub))
+                // С отдельного экрана на другой — замена, чтобы «Назад» вёл туда, откуда пришли, а не по цепочке.
                 if (activity !is SettingsActivity) finishQuietly(activity) else quiet(activity)
             }
         }

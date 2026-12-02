@@ -75,7 +75,7 @@ class CopyInActivity : PinProtectedActivity(), PanelIdle.Busy {
     private fun build(): View {
         val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
         val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(820); setPadding(pad, 0, pad, pad) }
-        column.addView(ModernUi.topBar(this, "Скопировать с другого планшета") { finish() }.apply { tag = "copy_cancel" })
+        column.addView(ModernUi.topBar(this, "Скопировать с другого планшета") { finish() }.apply { findViewWithTag<android.view.View>("modern_back").tag = "copy_cancel" })
         column.addView(gap(8))
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "copy_in" }
         column.addView(content)

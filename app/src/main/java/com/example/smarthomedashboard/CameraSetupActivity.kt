@@ -60,7 +60,7 @@ class CameraSetupActivity : PinProtectedActivity(), PanelIdle.Busy {
     private fun build(): View {
         val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
         val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(820); setPadding(pad, 0, pad, pad) }
-        column.addView(ModernUi.topBar(this, found.title) { finish() }.apply { tag = "camera_cancel" })
+        column.addView(ModernUi.topBar(this, found.title) { finish() }.apply { findViewWithTag<android.view.View>("modern_back").tag = "camera_cancel" })
         column.addView(ModernUi.secondary(this, listOf(found.brand.title, found.host).filter { it.isNotBlank() }.distinct().joinToString(" · ")))
         column.addView(gap())
         column.addView(ModernUi.body(this, "Логин и пароль самой камеры (не облачного приложения). Пароль хранится на планшете зашифрованно."))

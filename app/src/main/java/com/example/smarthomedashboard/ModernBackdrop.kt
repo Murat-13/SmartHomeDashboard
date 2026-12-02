@@ -158,7 +158,13 @@ internal class ModernBackdrop(context: Context) : Drawable() {
             Color.argb((alpha * 255).toInt(), Color.red(color), Color.green(color), Color.blue(color))
 
         /** Фон экрана, если он подключён; иначе null (главная панель, плитки). */
-        fun of(activity: Activity): ModernBackdrop? = activity.window?.decorView?.background as? ModernBackdrop
+        fun of(activity: Activity): ModernBackdrop? = when (val bg = activity.window?.decorView?.background) {
+            is ModernBackdrop -> bg
+            // Android 15+: SystemBarInsets кладёт фон окна в LayerDrawable вместе с полосами системы.
+            is android.graphics.drawable.LayerDrawable ->
+                (0 until bg.numberOfLayers).firstNotNullOfOrNull { bg.getDrawable(it) as? ModernBackdrop }
+            else -> null
+        }
 
         private fun usesModernTheme(activity: Activity): Boolean = runCatching {
             activity.packageManager.getActivityInfo(activity.componentName, 0).themeResource ==

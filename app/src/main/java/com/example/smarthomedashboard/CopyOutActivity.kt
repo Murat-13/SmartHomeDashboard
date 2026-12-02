@@ -47,7 +47,7 @@ class CopyOutActivity : PinProtectedActivity(), PanelIdle.Busy {
     private fun build(): View {
         val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
         val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(820); setPadding(pad, 0, pad, pad) }
-        column.addView(ModernUi.topBar(this, "Скопировать на другой планшет") { finish() }.apply { tag = "copy_done" })
+        column.addView(ModernUi.topBar(this, "Скопировать на другой планшет") { finish() }.apply { findViewWithTag<android.view.View>("modern_back").tag = "copy_done" })
         column.addView(ModernUi.secondary(this, "Копируются плитки, страницы, адреса Home Assistant и настройки панели — как в файле копии. Вход в Home Assistant, " +
             "пароли камер, ключ Яндекса и PIN не копируются."))
         column.addView(gap())

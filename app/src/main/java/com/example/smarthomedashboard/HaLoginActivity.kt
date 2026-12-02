@@ -101,7 +101,7 @@ class HaLoginActivity : PinProtectedActivity(), PanelIdle.Busy {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, 0, pad, pad)
         }
-        column.addView(ModernUi.topBar(this, "Вход в Home Assistant") { finish() }.apply { tag = "login_cancel" })
+        column.addView(ModernUi.topBar(this, "Вход в Home Assistant") { finish() }.apply { findViewWithTag<android.view.View>("modern_back").tag = "login_cancel" })
         column.addView(ModernUi.secondary(this, (if (serverName.isBlank()) "" else "$serverName · ") + origin))
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, dp(12)) }
         Mode.entries.forEach { m ->

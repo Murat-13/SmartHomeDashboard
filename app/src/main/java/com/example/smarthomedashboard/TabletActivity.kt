@@ -28,6 +28,13 @@ class TabletActivity : PinProtectedActivity() {
         setContentView(SettingsHub.screen(this, "tablet", build()))
     }
 
+    // Экран не пересоздаётся при повороте (configChanges): меню и колонку собираем заново под новую ориентацию.
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        setContentView(SettingsHub.screen(this, "tablet", build()))
+        render()
+    }
+
     override fun onResume() {
         super.onResume()
         render()
