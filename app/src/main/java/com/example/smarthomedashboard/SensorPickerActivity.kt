@@ -56,6 +56,7 @@ class SensorPickerActivity : PinProtectedActivity() {
         rvSensors = findViewById(R.id.rvSensors)
         btnSave = findViewById(R.id.btnSave)
         tvStatus = findViewById(R.id.tvStatus)
+        findViewById<View>(R.id.btnCancel).setOnClickListener { finish() }
 
         val preSelected = intent.getStringArrayListExtra("selected_sensors") ?: arrayListOf()
         selectedSensors.addAll(preSelected)

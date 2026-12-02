@@ -38,9 +38,9 @@ class ModernDesignSystemTest {
         assertEquals(BatteryModernCard.ACCENT, c(R.color.modern_accent))
         assertEquals(BatteryModernCard.BORDER, c(R.color.modern_border))
         assertEquals(BatteryModernCard.GREEN, c(R.color.modern_success))
-        assertEquals(Color.rgb(200, 214, 222), c(R.color.modern_text_secondary))
-        assertEquals(Color.rgb(120, 140, 150), c(R.color.modern_text_hint))
-        assertEquals(Color.rgb(10, 16, 20), c(R.color.modern_background))
+        assertEquals(Color.rgb(163, 172, 180), c(R.color.modern_text_secondary))
+        assertEquals(Color.rgb(110, 119, 127), c(R.color.modern_text_hint))
+        assertEquals(Color.rgb(13, 15, 17), c(R.color.modern_background))
         assertEquals(Color.rgb(255, 120, 120), c(R.color.modern_error))
         assertEquals(Color.rgb(255, 205, 120), c(R.color.modern_warning))
     }

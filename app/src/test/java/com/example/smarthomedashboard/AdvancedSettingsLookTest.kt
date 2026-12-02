@@ -83,12 +83,14 @@ class AdvancedSettingsLookTest {
         // Фон экрана даёт окно темы Modern (лишний фон корня убран — lint Overdraw, вид тот же).
         val root = (activity.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0)
         assertNull(root.background)
-        assertEquals(color(R.color.modern_background), (activity.window.decorView.background as ColorDrawable).color)
+        // Фон окна — «Сумерки»: графит со свечением раздела (ModernBackdrop).
+        assertTrue(activity.window.decorView.background is ModernBackdrop)
 
         val save = activity.findViewById<Button>(R.id.btnSave)
         val cancel = activity.findViewById<Button>(R.id.btnCancel)
         assertTrue("кнопки — MaterialButton темы Modern", save is MaterialButton && cancel is MaterialButton)
-        assertEquals(color(R.color.modern_accent), (cancel as MaterialButton).strokeColor!!.defaultColor)
+        // Второстепенная кнопка — нейтральная «таблетка» с тонкой границей, цвет только у главного действия.
+        assertEquals(color(R.color.modern_hairline), (cancel as MaterialButton).strokeColor!!.defaultColor)
         listOf(R.id.btnSave, R.id.btnCancel, R.id.btnAddCollapsed, R.id.btnAddExpanded, R.id.btnAddColorRule).forEach {
             assertTrue("касание не меньше 48dp", activity.findViewById<View>(it).height >= dp(48) - 1)
         }

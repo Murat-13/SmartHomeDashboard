@@ -117,6 +117,8 @@ class MainActivity : AppCompatActivity() {
     private val screenH get() = windowSize.second
 
     companion object {
+        /** Свечение панели по времени суток пересчитывается раз в 5 минут. */
+        private const val BACKDROP_TICK_MS = 5 * 60_000L
         private const val REQUEST_TILE_SETTINGS = 100
         internal const val PREF_STARTER_TILES_DONE = "starter_tiles_done"
         private const val PREF_WELCOME_SHOWN = "welcome_shown"
@@ -155,6 +157,9 @@ class MainActivity : AppCompatActivity() {
         aliveScreen = java.lang.ref.WeakReference(this)
         setupPanelWindow()
         setContentView(R.layout.activity_main)
+        // Фон «Сумерки»: графит со свечением по времени суток (docs/design-dusk.md).
+        findViewById<View>(R.id.mainRoot).background = panelBackdrop
+        ModernBackdrop.TimeOfDay.apply(panelBackdrop)
         bottomPanel = findViewById(R.id.bottomPanel)
         dimOverlay = findViewById(R.id.dimOverlay)
         dimOverlay.setOnClickListener { panelController.collapseAll() }
@@ -284,8 +289,18 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    private val panelBackdrop by lazy { ModernBackdrop(this) }
+    private val backdropTick = object : Runnable {
+        override fun run() {
+            ModernBackdrop.TimeOfDay.apply(panelBackdrop)
+            window.decorView.postDelayed(this, BACKDROP_TICK_MS)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        window.decorView.removeCallbacks(backdropTick)
+        backdropTick.run()
         lastTouchAt = android.os.SystemClock.uptimeMillis()
         if (!::tileManager.isInitialized) return
         refreshPinState()
@@ -319,6 +334,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        window.decorView.removeCallbacks(backdropTick)
         pendingPin?.cancel()
         pendingPin = null
         pinStateRequest?.cancel()

@@ -131,6 +131,7 @@ class ChildButtonsEditorActivity : PinProtectedActivity() {
         })
         itemTouchHelper.attachToRecyclerView(rvChildButtons)
 
+        findViewById<Button>(R.id.btnCancel).setOnClickListener { closeAskingAboutChanges() }
         findViewById<Button>(R.id.btnAddChild).setOnClickListener {
             addLauncher.launch(Intent(this, SensorPickerActivity::class.java))
         }
@@ -229,13 +230,8 @@ class ChildButtonsEditorActivity : PinProtectedActivity() {
             return
         }
         // Изменения применяются только по «Сохранить»: случайный «назад» не должен их терять молча.
-        AlertDialog.Builder(this)
-            .setTitle("Сохранить изменения?")
-            .setMessage("Устройства или имена кнопок группы изменены.")
-            .setPositiveButton("Сохранить") { _, _ -> btnSave.performClick() }
-            .setNegativeButton("Не сохранять") { _, _ -> finish() }
-            .setNeutralButton("Отмена", null)
-            .show()
+        ModernUi.leaveDialog(this, "Устройства или имена кнопок группы изменены.",
+            onSave = { btnSave.performClick() }, onDiscard = { finish() }).show()
     }
 
     private fun pickReplacement(position: Int) {

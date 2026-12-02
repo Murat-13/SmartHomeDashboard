@@ -210,8 +210,8 @@ internal class ModernEditorKit(
         LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            setBackgroundColor(ModernUi.color(activity, R.color.modern_surface))
+            background = androidx.core.content.ContextCompat.getDrawable(activity, R.drawable.modern_bg_bar)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             val tileId = activity.intent.getStringExtra("tile_id")
             // С дополнительной кнопкой ширина делится поровну: на узком экране «Сохранить» не уходит за край.
             val shared = extra != null

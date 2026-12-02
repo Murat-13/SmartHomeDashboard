@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Подсказка в редакторах и настройках: слабая бирюзовая подложка, без рамки. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/modern_accent_soft" />
+    <corners android:radius="@dimen/modern_radius_control" />
+</shape>

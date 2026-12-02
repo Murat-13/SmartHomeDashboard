@@ -159,8 +159,7 @@ internal class TileStyleEditor(
 
     private fun updateButtons() {
         fun paint(button: Button, selected: Boolean) {
-            button.backgroundTintList = ColorStateList.valueOf(if (selected) 0xFF1E88E5.toInt() else 0xFF424242.toInt())
-            button.alpha = if (selected) 1f else 0.75f
+            // Вид — общий вариант выбора Modern (modern_bg_choice): выбранный подсвечен бирюзой.
             button.isSelected = selected
         }
         paint(classic, style == TileButtonStyle.CLASSIC)

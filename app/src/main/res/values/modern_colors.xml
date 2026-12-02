@@ -2,18 +2,22 @@
 <!-- Палитра Modern для настроек и редакторов. Значения взяты из уже работающих Modern-плиток
      (BatteryModernCard, Modern-редакторы); ModernDesignSystemTest следит, чтобы они не разошлись. -->
 <resources>
-    <color name="modern_background">#FF0A1014</color>
-    <color name="modern_surface">#FF0E1E26</color>
-    <color name="modern_surface_input">#FF0F1A20</color>
+    <color name="modern_background">#FF0D0F11</color>
+    <color name="modern_surface">#FF15181B</color>
+    <color name="modern_surface_input">#B30A0C0E</color>
+    <!-- Нижняя панель действий и шапка списков: на ступень темнее карточки. -->
+    <color name="modern_surface_bar">#E60D0F11</color>
+    <!-- Тонкая нейтральная граница карточек и разделителей; бирюза — только у выбранного и в фокусе. -->
+    <color name="modern_hairline">#17FFFFFF</color>
     <color name="modern_border">#6E347880</color>
     <color name="modern_accent">#FF26C6DA</color>
     <color name="modern_accent_pressed">#FF1FA3B4</color>
     <color name="modern_accent_soft">#3C26C6DA</color>
     <color name="modern_on_accent">#FF062A30</color>
-    <color name="modern_text_primary">#FFFFFFFF</color>
-    <color name="modern_text_secondary">#FFC8D6DE</color>
-    <color name="modern_text_hint">#FF788C96</color>
-    <color name="modern_disabled">#FF2A3A42</color>
+    <color name="modern_text_primary">#FFE8ECEF</color>
+    <color name="modern_text_secondary">#FFA3ACB4</color>
+    <color name="modern_text_hint">#FF6E777F</color>
+    <color name="modern_disabled">#FF252A2E</color>
     <color name="modern_pressed_overlay">#1AFFFFFF</color>
     <color name="modern_success">#FF34E89E</color>
     <color name="modern_warning">#FFFFCD78</color>
@@ -21,4 +25,19 @@
     <color name="modern_danger">#FFFF5252</color>
     <color name="modern_danger_soft">#33FF5252</color>
     <color name="modern_neutral">#FF78909C</color>
+    <!-- «Сумерки»: карточки полупрозрачны — сквозь них чуть видно свечение фона. -->
+    <color name="modern_card">#C7131619</color>
+    <!-- Нейтральная кнопка-«таблетка» и выбранный пункт меню: светлее карточки, без цвета. -->
+    <color name="modern_pill">#FF1C2024</color>
+    <color name="modern_pill_pressed">#FF262B30</color>
+    <!-- Цвет свечения разделов настроек: говорит, где вы находитесь. -->
+    <color name="modern_hue_connections">#FF26C6DA</color>
+    <color name="modern_hue_screen">#FFF0B35E</color>
+    <color name="modern_hue_security">#FF9F8CF0</color>
+    <color name="modern_hue_device">#FF4FD39B</color>
+    <color name="modern_hue_about">#FF8AA4C0</color>
+    <color name="modern_hue_voice">#FFEF8BA8</color>
+    <color name="modern_hue_gates">#FFE89A6A</color>
+    <color name="modern_hue_backups">#FF6FB3F2</color>
+    <color name="modern_hue_support">#FFD98A8A</color>
 </resources>

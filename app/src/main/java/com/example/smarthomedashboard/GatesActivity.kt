@@ -23,7 +23,7 @@ class GatesActivity : PinProtectedActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GateHub.attach(applicationContext)
-        setContentView(build())
+        setContentView(SettingsHub.screen(this, "gates", build()))
     }
 
     override fun onResume() {
@@ -38,9 +38,7 @@ class GatesActivity : PinProtectedActivity() {
     }
 
     private fun build(): View {
-        val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
-        column.addView(ModernUi.header(this, "Калитки и ворота"))
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(ModernUi.secondary(this, "Что можно открыть с панели: калитка, ворота, дверь. Проход настраивается один раз, " +
             "а его кнопки показываются у отмеченных плиток домофона и камеры — в раскрытой плитке (и без звонка) и в окне " +
             "звонка. Открыть или закрыть — удержанием 1 секунду, «Стоп» — сразу."))
@@ -58,11 +56,7 @@ class GatesActivity : PinProtectedActivity() {
         column.addView(gap()); column.addView(ModernUi.secondary(this, "Безопасность: открывать ворота с приводом дистанционно " +
             "можно, только если их видно (камера), а у привода есть фотоэлементы и ограничение усилия. Порядок «магнит → " +
             "открыть → закрыть», автовыключение реле и автозакрытие настраиваются в самом приводе или реле."))
-        column.addView(gap()); column.addView(ModernUi.secondaryButton(this, "Готово") { finish() }.apply { tag = "gates_done" })
-        return ScrollView(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@GatesActivity, R.color.modern_background))
-            addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
+        return column
     }
 
     private fun renderList() {

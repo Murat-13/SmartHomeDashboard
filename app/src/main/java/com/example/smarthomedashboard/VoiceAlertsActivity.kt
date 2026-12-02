@@ -28,7 +28,7 @@ class VoiceAlertsActivity : PinProtectedActivity() {
         super.onCreate(savedInstanceState)
         PanelAlerts.attach(applicationContext)
         current = PanelAlerts.settings()
-        setContentView(build())
+        setContentView(SettingsHub.screen(this, "voice", build()))
         PanelAlerts.announcer()?.warmUp()
     }
 
@@ -42,13 +42,10 @@ class VoiceAlertsActivity : PinProtectedActivity() {
         super.onPause()
     }
 
-    private fun build(): ScrollView {
-        val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
+    private fun build(): android.view.View {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
         }
-        column.addView(ModernUi.header(this, "Голосовые уведомления"))
         column.addView(ModernUi.secondary(this, "Планшет произносит короткую фразу после мягкого сигнала. Одно и то же событие " +
             "не повторяется чаще, чем раз в несколько минут, фразы не накладываются. Настройки — только этого планшета."))
 
@@ -95,11 +92,7 @@ class VoiceAlertsActivity : PinProtectedActivity() {
         val low = slider(current.batteryLowPercent, "voice_battery_low", lowLabel, { "Низкий заряд АКБ — ниже ${it.coerceAtLeast(1)}%" },
             max = 90) { value -> change(current.copy(batteryLowPercent = value.coerceAtLeast(1))) }
         column.addView(gap()); column.addView(section("Пороги", lowLabel, low))
-        column.addView(gap()); column.addView(ModernUi.secondaryButton(this, "Готово") { finish() }.apply { tag = "voice_done" })
-        return ScrollView(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@VoiceAlertsActivity, R.color.modern_background))
-            addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
+        return column
     }
 
     private fun change(next: VoiceAlertSettings) {

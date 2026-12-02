@@ -45,16 +45,24 @@ class SettingsSectionsTest {
         SettingsActivity::class.java.declaredMethods.single { it.name == name }.apply { isAccessible = true }.invoke(activity)
     } catch (e: InvocationTargetException) { throw e.targetException }
 
+    /** Пункт общего меню настроек (docs/design-dusk.md) по ключу раздела. */
+    private fun navItem(key: String) = nav().getChildAt(SettingsHub.pages.indexOfFirst { it.key == key })
+
     @Test fun navigationShowsOneSectionInAgreedOrder() {
-        assertEquals(listOf("Соединения", "Экран", "Безопасность", "Устройство", "О приложении"),
+        // «Сумерки» (решение владельца 02.12.2026): все разделы одним списком, отдельные экраны — тоже в нём.
+        assertEquals(listOf("Соединения", "Экран", "Голос", "Калитки и ворота", "Планшет", "Копии и перенос",
+            "Безопасность", "Сбои и отчёт", "О приложении"),
             (0 until nav().childCount).map { (nav().getChildAt(it) as TextView).text.toString() })
         assertTrue(visible(R.id.sectionConnections))
-        assertTrue(nav().getChildAt(0).isSelected)
-        nav().getChildAt(3).performClick()
+        assertTrue(navItem("connections").isSelected)
+        navItem("backups").performClick()
         assertTrue(visible(R.id.sectionDevice))
         listOf(R.id.sectionConnections, R.id.sectionScreen, R.id.sectionSecurity, R.id.sectionAbout).forEach { assertFalse(visible(it)) }
-        assertTrue(nav().getChildAt(3).isSelected)
-        assertFalse(nav().getChildAt(0).isSelected)
+        assertTrue(navItem("backups").isSelected)
+        assertFalse(navItem("connections").isSelected)
+        // Отдельный экран открывается из того же меню одним касанием.
+        navItem("gates").performClick()
+        assertEquals(GatesActivity::class.java.name, shadowOf(activity).nextStartedActivity.component!!.className)
     }
 
     @Test fun signInAgainUsesAddressesFromFieldsAndShowsSavedOnesAfterwards() {
@@ -204,7 +212,7 @@ class SettingsSectionsTest {
             AppUpdater.Deps(UpdateHttp(okhttp3.OkHttpClient(), "http://127.0.0.1:9/releases"), PackageApkCheck(ctx), File(ctx.cacheDir, "u"))
         }
         try {
-            nav().getChildAt(4).performClick()
+            navItem("about").performClick()
             assertTrue(visible(R.id.sectionAbout))
             // Номер версии меняется с каждым выпуском (формула — AppVersionTest); здесь — что на экране именно она.
             val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
@@ -238,8 +246,8 @@ class SettingsSectionsTest {
     @Test fun rendersSectionsPortrait() = render("portrait", 800, 1232)
 
     private fun render(name: String, width: Int, height: Int) {
-        for (index in listOf(0, 1, 3, 4)) {
-            nav().getChildAt(index).performClick()
+        for ((index, key) in listOf("connections", "screen", "backups", "about").withIndex()) {
+            navItem(key).performClick()
             val root = activity.findViewById<View>(android.R.id.content)
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))

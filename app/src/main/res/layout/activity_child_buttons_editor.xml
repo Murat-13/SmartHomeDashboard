@@ -1,37 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Устройства группы: шапка, список кнопок, внизу «+ Добавить устройство» и «Отмена / Сохранить». -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#1A1A1A">
+    android:orientation="vertical">
 
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="#2A2A2A"
-        app:navigationIcon="?attr/homeAsUpIndicator"
-        app:title="Устройства группы"
-        app:titleTextColor="#FFFFFF" />
+        android:layout_height="@dimen/modern_bar_height"
+        app:title="Устройства группы" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="16dp"
-        android:text="Нажмите на устройство, чтобы заменить его. Перетащите строку, чтобы изменить порядок кнопок. Изменения применяются после «Сохранить»."
-        android:textColor="#888888"
-        android:textSize="14sp" />
+        android:paddingStart="@dimen/modern_space_xl"
+        android:paddingEnd="@dimen/modern_space_xl"
+        android:paddingBottom="@dimen/modern_space_m"
+        android:text="Нажмите на устройство, чтобы заменить его. Удерживайте строку и перетащите, чтобы изменить порядок кнопок."
+        android:textAppearance="@style/TextAppearance.Modern.Secondary" />
 
     <TextView
         android:id="@+id/tvGroupEmpty"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="16dp"
+        android:layout_marginStart="@dimen/modern_space_xl"
+        android:layout_marginEnd="@dimen/modern_space_xl"
+        android:background="@drawable/modern_bg_section"
         android:gravity="center"
-        android:text="В группе нет устройств. Добавьте хотя бы одно."
-        android:textColor="#BDBDBD"
-        android:textSize="16sp"
+        android:padding="@dimen/modern_space_xl"
+        android:text="В группе пока нет устройств. Добавьте хотя бы одно — кнопкой внизу."
+        android:textAppearance="@style/TextAppearance.Modern.Secondary"
         android:visibility="gone" />
 
     <androidx.recyclerview.widget.RecyclerView
@@ -39,28 +39,43 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:padding="8dp" />
+        android:clipToPadding="false"
+        android:paddingStart="@dimen/modern_space_xl"
+        android:paddingEnd="@dimen/modern_space_xl"
+        android:paddingBottom="@dimen/modern_space_l" />
 
-    <Button
-        android:id="@+id/btnAddChild"
+    <LinearLayout
+        style="@style/Widget.Modern.ActionBar"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginEnd="16dp"
-        android:text="+ Добавить устройство"
-        android:textColor="#FFFFFF"
-        android:backgroundTint="#616161"
-        android:textSize="16sp" />
+        android:layout_height="wrap_content">
 
-    <Button
-        android:id="@+id/btnSave"
-        android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_margin="16dp"
-        android:text="Сохранить"
-        android:textColor="#FFFFFF"
-        android:backgroundTint="#4CAF50"
-        android:textSize="16sp" />
+        <Button
+            android:id="@+id/btnAddChild"
+            style="@style/Widget.Modern.Button.Secondary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="+ Добавить устройство" />
 
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/btnCancel"
+            style="@style/Widget.Modern.Button.Secondary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="@dimen/modern_button_min_width"
+            android:text="Отмена" />
+
+        <Button
+            android:id="@+id/btnSave"
+            style="@style/Widget.Modern.Button.Primary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/modern_space_m"
+            android:minWidth="@dimen/modern_button_min_width"
+            android:text="Сохранить" />
+    </LinearLayout>
 </LinearLayout>

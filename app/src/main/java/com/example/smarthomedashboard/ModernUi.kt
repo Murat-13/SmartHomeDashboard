@@ -35,6 +35,14 @@ internal object ModernUi {
     }
 
     fun color(context: Context, @ColorRes id: Int) = ContextCompat.getColor(context, id)
+
+    /** Onest нужного веса (400 обычный, 500 средний, 600 полужирный). До Android 9 — обычный или жирный. */
+    fun font(context: Context, weight: Int = 400): android.graphics.Typeface {
+        val base = runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, R.font.onest) }.getOrNull()
+            ?: android.graphics.Typeface.DEFAULT
+        return if (android.os.Build.VERSION.SDK_INT >= 28) android.graphics.Typeface.create(base, weight, false)
+        else android.graphics.Typeface.create(base, if (weight >= 600) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+    }
     private fun px(context: Context, dimen: Int) = context.resources.getDimensionPixelSize(dimen)
 
     private fun text(context: Context, value: CharSequence, @StyleRes appearance: Int) = TextView(context).apply {
@@ -42,6 +50,7 @@ internal object ModernUi {
         setTextAppearance(appearance)
     }
 
+    fun display(context: Context, value: CharSequence) = text(context, value, R.style.TextAppearance_Modern_Display)
     fun header(context: Context, value: CharSequence) = text(context, value, R.style.TextAppearance_Modern_Header)
     fun title(context: Context, value: CharSequence) = text(context, value, R.style.TextAppearance_Modern_Title)
     fun body(context: Context, value: CharSequence) = text(context, value, R.style.TextAppearance_Modern_Body)
@@ -84,20 +93,23 @@ internal object ModernUi {
         MaterialButton(context).apply {
             text = label
             isAllCaps = false
+            typeface = font(context, 600)
+            letterSpacing = 0f
             setTextSize(TypedValue.COMPLEX_UNIT_PX, context.resources.getDimension(R.dimen.modern_text_body))
-            cornerRadius = px(context, R.dimen.modern_radius_control)
+            cornerRadius = px(context, R.dimen.modern_radius_pill)
             minHeight = px(context, R.dimen.modern_touch_target)
             minimumHeight = minHeight
             if (filled) {
                 backgroundTintList = ContextCompat.getColorStateList(context, R.color.modern_button_primary_bg)
                 setTextColor(color(context, R.color.modern_on_accent))
             } else {
-                backgroundTintList = ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
-                strokeColor = ColorStateList.valueOf(color(context, content))
+                // «Таблетка» из графита: цвет только у текста опасного действия.
+                backgroundTintList = ContextCompat.getColorStateList(context, R.color.modern_button_neutral_bg)
+                strokeColor = ColorStateList.valueOf(color(context, R.color.modern_hairline))
                 strokeWidth = (context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
                 setTextColor(color(context, content))
                 rippleColor = ColorStateList.valueOf(color(context,
-                    if (content == R.color.modern_danger) R.color.modern_danger_soft else R.color.modern_accent_soft))
+                    if (content == R.color.modern_danger) R.color.modern_danger_soft else R.color.modern_pressed_overlay))
             }
             setOnClickListener { onClick() }
         }
@@ -107,7 +119,7 @@ internal object ModernUi {
         button(context, label, R.color.modern_on_accent, filled = true, onClick)
 
     fun secondaryButton(context: Context, label: CharSequence, onClick: () -> Unit) =
-        button(context, label, R.color.modern_accent, filled = false, onClick)
+        button(context, label, R.color.modern_text_primary, filled = false, onClick)
 
     /** Только удаление и рискованные действия. */
     fun dangerButton(context: Context, label: CharSequence, onClick: () -> Unit) =
@@ -141,11 +153,33 @@ internal object ModernUi {
         row.tag = status
     }
 
+    /**
+     * Значок в скруглённом квадрате: подложка — слабый [hue], сам значок — [hue]. Им отмечается раздел
+     * (заголовок настроек, карточки ссылок), чтобы цвет говорил, где вы.
+     */
+    fun iconTile(context: Context, icon: Int, hue: Int, sizeDp: Int = 40): android.graphics.drawable.Drawable {
+        val d = context.resources.displayMetrics.density
+        val size = (sizeDp * d).toInt()
+        val tile = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = size * 0.3f
+            setColor(android.graphics.Color.argb(36, android.graphics.Color.red(hue), android.graphics.Color.green(hue), android.graphics.Color.blue(hue)))
+            setStroke((d).toInt().coerceAtLeast(1), android.graphics.Color.argb(60, android.graphics.Color.red(hue), android.graphics.Color.green(hue), android.graphics.Color.blue(hue)))
+            setSize(size, size)
+        }
+        val glyph = ContextCompat.getDrawable(context, icon)?.mutate()?.apply { setTint(hue) }
+            ?: return tile
+        val inset = (size - (size * 0.5f)).toInt() / 2
+        return android.graphics.drawable.LayerDrawable(arrayOf(tile, glyph)).apply {
+            setLayerInset(1, inset, inset, inset, inset)
+        }
+    }
+
     /** Пункт левого меню настроек; выбранный — `isSelected = true`. */
     fun navItem(context: Context, label: CharSequence, icon: Int? = null) = TextView(context).apply {
         text = label
         background = ContextCompat.getDrawable(context, R.drawable.modern_bg_nav_item)
         setTextColor(ContextCompat.getColorStateList(context, R.color.modern_nav_text))
+        typeface = font(context, 500)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, context.resources.getDimension(R.dimen.modern_text_body))
         minHeight = px(context, R.dimen.modern_touch_target)
         gravity = Gravity.CENTER_VERTICAL
@@ -160,6 +194,59 @@ internal object ModernUi {
         }
         isClickable = true
         isFocusable = true
+    }
+
+    /**
+     * Вариант выбора (сегмент, вкладка редактора, карточка типа). Выбранный — `isSelected = true`:
+     * мягкая бирюза и бирюзовая рамка. Один вид для всех экранов вместо своих цветов у каждого.
+     */
+    fun choice(context: Context, label: CharSequence, onClick: () -> Unit) = TextView(context).apply {
+        text = label
+        background = ContextCompat.getDrawable(context, R.drawable.modern_bg_choice)
+        setTextColor(ContextCompat.getColorStateList(context, R.color.modern_choice_text))
+        typeface = font(context, 500)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, context.resources.getDimension(R.dimen.modern_text_body))
+        gravity = Gravity.CENTER
+        minHeight = px(context, R.dimen.modern_touch_target)
+        val pad = px(context, R.dimen.modern_space_m)
+        setPadding(pad, px(context, R.dimen.modern_space_s), pad, px(context, R.dimen.modern_space_s))
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClick() }
+    }
+
+    /** Ряд вариантов одинаковой ширины; [selected] — индекс выбранного, [onPick] — выбор нового. */
+    fun choiceRow(context: Context, labels: List<CharSequence>, selected: Int, onPick: (Int) -> Unit): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val gap = px(context, R.dimen.modern_space_s)
+            labels.forEachIndexed { index, label ->
+                val view = choice(context, label) {
+                    for (i in 0 until childCount) getChildAt(i).isSelected = i == index
+                    onPick(index)
+                }
+                view.isSelected = index == selected
+                addView(view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { if (index > 0) marginStart = gap })
+            }
+        }
+
+    /** Шапка экрана, собираемого кодом: стрелка «Назад» и заголовок, как у экранов из XML. */
+    fun topBar(activity: Activity, title: CharSequence, onBack: () -> Unit) = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = px(activity, R.dimen.modern_bar_height)
+        setPadding(px(activity, R.dimen.modern_space_xs), 0, px(activity, R.dimen.modern_space_l), 0)
+        val touch = px(activity, R.dimen.modern_touch_target)
+        addView(android.widget.ImageButton(activity).apply {
+            setImageResource(R.drawable.ic_modern_back)
+            contentDescription = "Назад"
+            background = ContextCompat.getDrawable(activity, R.drawable.modern_bg_nav_item)
+            setOnClickListener { onBack() }
+            tag = "modern_back"
+        }, LinearLayout.LayoutParams(touch, touch))
+        addView(header(activity, title).apply { tag = "modern_title" },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = px(activity, R.dimen.modern_space_s) })
     }
 
     /** Уход с несохранёнными изменениями: «Сохранить / Не сохранять / Продолжить редактирование». */
