@@ -137,10 +137,9 @@ class DoorbellEditorActivity : PinProtectedActivity() {
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(9, 14, 20))
             setPadding(kit.dp(16), kit.dp(12), kit.dp(16), kit.dp(12))
         }
-        root.addView(kit.label(if (camera) "Камера — настройка" else "Домофон — настройка", 22f, bold = true))
+        root.addView(ModernUi.topBar(this, if (camera) "Камера" else "Домофон") { leave() })
         if (camera) root.addView(kit.label("Введите адрес камеры, логин и пароль и нажмите «Найти потоки» — ссылки на видео " +
             "приложение найдёт само (ONVIF). Изменения применяются кнопкой «Сохранить».", 13f))
         else root.addView(kit.hintBar(UserHints.Hint.DOORBELL_EDITOR,
@@ -148,7 +147,6 @@ class DoorbellEditorActivity : PinProtectedActivity() {
                 "домашней сети; вне дома видео идёт через Home Assistant (камера HA). Звук и тихие часы — только этого " +
                 "планшета. Изменения применяются кнопкой «Сохранить»."))
 
-        val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         preview = DoorbellCard(this, expanded = false, camera = camera).apply { tileId = original.id }
         val previewBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         val frame = FrameLayout(this).apply { tag = "door_editor_preview" }
@@ -158,9 +156,8 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         })
         previewBox.addView(kit.label("Предпросмотр — данные панели и видео, как на плитке.", 13f))
         if (!camera) previewBox.addView(kit.button("Проверить звук звонка", "door_test_ring") { testRing() })
-        body.addView(previewBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
-        val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(kit.dp(16), 0, 0, 0) }
+        val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(kit.dp(8), 0, kit.dp(8), 0) }
         side.addView(header("Название"))
         side.addView(kit.input(title, DoorbellConfig.DEFAULT_TITLE).apply {
             tag = "door_title_input"
@@ -189,6 +186,7 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         side.addView(kit.input("", "Новый пароль (хранится зашифрованно)").apply {
             tag = "door_password"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            typeface = ModernUi.font(this@DoorbellEditorActivity)
             addTextChangedListener(kit.watcher { password = it.takeIf { v -> v.isNotEmpty() }; refreshPassword() })
         })
         passwordStatus = kit.label("", 13f).apply { tag = "door_password_status" }
@@ -230,7 +228,13 @@ class DoorbellEditorActivity : PinProtectedActivity() {
 
         side.addView(kit.button("Тип, размер, удаление плитки…", "door_tile_settings") { openTileSettings() })
         val scroll = ScrollView(this).apply { addView(side); tag = "door_side_scroll" }
-        body.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.25f))
+        // В книжной предпросмотр сверху только своей высоты, настройки — под ним.
+        val body = if (ModernUi.isPortrait(this)) LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(previewBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(ModernUi.sideCard(this@DoorbellEditorActivity, scroll), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                .apply { topMargin = kit.dp(12) })
+        } else ModernUi.editorBody(this, previewBox, scroll, 1f, 1.25f)
         // Из «Камеры: есть советы» (боковая панель, Настройки) — сразу к разделу «Диагностика видео».
         if (intent.getBooleanExtra(EXTRA_DIAGNOSTICS, false)) scroll.post { scroll.scrollTo(0, diagHeader.top) }
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -334,10 +338,10 @@ class DoorbellEditorActivity : PinProtectedActivity() {
             diagList.addView(kit.label("${c.level.mark} ${c.title}: ${c.detail}", 14f).apply {
                 tag = "door_diag_${c.id}"
                 setTextColor(when (c.level) {
-                    CameraDiagnostics.Level.BAD -> Color.rgb(255, 120, 110)
-                    CameraDiagnostics.Level.IMPROVE -> Color.rgb(255, 196, 90)
-                    CameraDiagnostics.Level.OK -> Color.rgb(140, 214, 160)
-                    CameraDiagnostics.Level.UNKNOWN -> Color.rgb(140, 150, 160)
+                    CameraDiagnostics.Level.BAD -> ModernUi.color(this@DoorbellEditorActivity, R.color.modern_error)
+                    CameraDiagnostics.Level.IMPROVE -> ModernUi.color(this@DoorbellEditorActivity, R.color.modern_warning)
+                    CameraDiagnostics.Level.OK -> ModernUi.color(this@DoorbellEditorActivity, R.color.modern_success)
+                    CameraDiagnostics.Level.UNKNOWN -> ModernUi.color(this@DoorbellEditorActivity, R.color.modern_neutral)
                 })
             })
             if (c.advice.isNotBlank() && (c.level == CameraDiagnostics.Level.BAD || c.level == CameraDiagnostics.Level.IMPROVE)) {
@@ -857,10 +861,10 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         val status = DirectEvents.status(this, original.id)
         directStatus.text = status.text
         directStatus.setTextColor(when (status.level) {
-            DirectEvents.Level.OK -> Color.rgb(110, 220, 140)
-            DirectEvents.Level.WARN -> Color.rgb(255, 200, 90)
-            DirectEvents.Level.ERROR -> Color.rgb(255, 120, 110)
-            else -> Color.rgb(170, 180, 190)
+            DirectEvents.Level.OK -> ModernUi.color(this, R.color.modern_success)
+            DirectEvents.Level.WARN -> ModernUi.color(this, R.color.modern_warning)
+            DirectEvents.Level.ERROR -> ModernUi.color(this, R.color.modern_error)
+            else -> ModernUi.color(this, R.color.modern_neutral)
         })
     }
 
@@ -1043,7 +1047,7 @@ class DoorbellEditorActivity : PinProtectedActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = kit.dp(56)
-            background = BatteryModernCard.rounded(Color.argb(50, 30, 44, 56), kit.dp(12).toFloat(), Color.argb(80, 95, 168, 211))
+            background = androidx.core.content.ContextCompat.getDrawable(this@DoorbellEditorActivity, R.drawable.modern_bg_choice)
             setPadding(kit.dp(12), kit.dp(6), kit.dp(4), kit.dp(6))
             tag = "door_row_$role"
             isClickable = true
@@ -1056,8 +1060,9 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(kit.button("✕", "door_clear_$role") { set(role, "") }.apply {
             contentDescription = "Очистить: $label"
-            setBackgroundColor(Color.TRANSPARENT)
-            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.TRANSPARENT)
+            strokeWidth = 0
+            setPadding(0, 0, 0, 0)
         }, LinearLayout.LayoutParams(kit.dp(48), kit.dp(48)))
         row.setOnClickListener {
             kit.pickEntityWhere(value(), { DoorbellModel.fits(role, it) }) { picked -> set(role, picked) }
@@ -1107,10 +1112,9 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         }
     ).apply { setPadding(0, 0, 0, 0) }
 
-    private fun switch(tag: String, label: String, checked: Boolean, onChange: (Boolean) -> Unit) = SwitchCompat(this).apply {
+    private fun switch(tag: String, label: String, checked: Boolean, onChange: (Boolean) -> Unit) = ModernUi.plainSwitch(this).apply {
         this.tag = tag
         text = label
-        setTextColor(Color.WHITE)
         isChecked = checked
         minHeight = kit.dp(48)
         setOnCheckedChangeListener { _, value -> onChange(value) }
@@ -1126,12 +1130,8 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(kit.label(label, 15f))
         val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; this.tag = tag }
-        val buttons = items.mapIndexed { index, item -> kit.button(item, "${tag}_$index") {}.apply { isAllCaps = false } }
-        fun paint(active: Int) = buttons.forEachIndexed { i, b ->
-            b.background = BatteryModernCard.rounded(if (i == active) Color.argb(90, 95, 168, 211) else Color.argb(40, 30, 44, 56),
-                kit.dp(10).toFloat(), Color.argb(if (i == active) 220 else 70, 95, 168, 211))
-            b.setTextColor(Color.WHITE)
-        }
+        val buttons = items.mapIndexed { index, item -> ModernUi.choice(this, item) {}.apply { this.tag = "${tag}_$index" } }
+        fun paint(active: Int) = buttons.forEachIndexed { i, b -> b.isSelected = i == active }
         buttons.forEachIndexed { i, b ->
             b.setOnClickListener { paint(i); onPick(i) }
             line.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(6) })
@@ -1328,11 +1328,7 @@ class DoorbellEditorActivity : PinProtectedActivity() {
 
     internal fun leave() {
         if (!::original.isInitialized || !isDirty) { finish(); return }
-        kit.show(AlertDialog.Builder(this).setTitle("Сохранить изменения?")
-            .setMessage("Настройки «${title.ifBlank { DoorbellConfig.DEFAULT_TITLE }}» пока не записаны.")
-            .setPositiveButton("Сохранить") { _, _ -> save() }
-            .setNegativeButton("Не сохранять") { _, _ -> finish() }
-            .setNeutralButton("Продолжить редактирование", null).create())
+        kit.show(ModernUi.leaveDialog(this, "Настройки «${title.ifBlank { DoorbellConfig.DEFAULT_TITLE }}» пока не записаны.", { save() }, { finish() }))
     }
 
     private fun openTileSettings() {

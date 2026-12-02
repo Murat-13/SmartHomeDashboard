@@ -3,7 +3,6 @@ package com.example.smarthomedashboard
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -66,37 +65,33 @@ class BatteryModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Ed
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(10, 16, 20))
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
-        root.addView(label("АКБ Modern — настройка", 22f, bold = true))
+        root.addView(ModernUi.topBar(this, "АКБ Modern") { leave() })
 
         val hint = hintBar(UserHints.Hint.BATTERY_MODERN_EDITOR,
             "Нажмите на любую зону или строку, чтобы выбрать сущность Home Assistant, подпись, иконку, " +
                 "точность и единицу. Изменения применяются только кнопкой «Сохранить».")
-        root.addView(hint)
+        root.addView(hint, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { bottomMargin = dp(12) })
 
-        val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         preview = BatteryModernCard(this, expanded = true, editor = this)
         val previewFrame = FrameLayout(this).apply { tag = "bm_editor_preview" }
         previewFrame.addView(preview, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        body.addView(previewFrame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 2.2f))
 
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), 0, 0, 0)
+            setPadding(dp(8), 0, dp(8), 0)
         }
-        invertSwitch = SwitchCompat(this).apply {
+        invertSwitch = ModernUi.plainSwitch(this).apply {
             text = "Инвертировать знак мощности\n(по умолчанию: минус — разряд, плюс — заряд)"
-            setTextColor(Color.WHITE)
             tag = "bm_invert"
             setOnCheckedChangeListener { _, checked -> if (!syncingControls) { draft.setInvertPowerSign(checked); render() } }
         }
         side.addView(invertSwitch)
         side.addView(label("Порог «Ожидание» (в единицах датчика мощности)", 14f))
-        thresholdInput = EditText(this).apply {
+        thresholdInput = kit.input("", "").apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setTextColor(Color.WHITE)
             tag = "bm_threshold"
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -109,9 +104,8 @@ class BatteryModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Ed
             })
         }
         side.addView(thresholdInput)
-        hideSwitch = SwitchCompat(this).apply {
+        hideSwitch = ModernUi.plainSwitch(this).apply {
             text = "Скрывать строки без источника\n(иначе показывать «—»)"
-            setTextColor(Color.WHITE)
             tag = "bm_hide_unconfigured"
             setOnCheckedChangeListener { _, checked -> if (!syncingControls) { draft.setHideUnconfigured(checked); render() } }
         }
@@ -124,7 +118,7 @@ class BatteryModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Ed
         }
         side.addView(button("Название, тип, удаление плитки…", "bm_tile_settings") { openTileSettings() })
         val sideScroll = ScrollView(this).apply { addView(side) }
-        body.addView(sideScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        val body = ModernUi.editorBody(this, previewFrame, sideScroll)
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         root.addView(kit.footer("bm", { leave() }, { save() }))
@@ -226,11 +220,7 @@ class BatteryModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Ed
 
     internal fun leave() {
         if (!::draft.isInitialized || !draft.isDirty) { finish(); return }
-        show(AlertDialog.Builder(this).setTitle("Сохранить изменения?")
-            .setMessage("Настройки АКБ Modern пока не записаны.")
-            .setPositiveButton("Сохранить") { _, _ -> save() }
-            .setNegativeButton("Не сохранять") { _, _ -> finish() }
-            .setNeutralButton("Продолжить редактирование", null).create())
+        show(ModernUi.leaveDialog(this, "Настройки АКБ Modern пока не записаны.", { save() }, { finish() }))
     }
 
     private fun openTileSettings() {
