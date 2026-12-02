@@ -294,6 +294,10 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
         body.dim = target == UNAVAILABLE
         body.setGlow(glowColor, GLOW_STRENGTH)
         body.level = glowLevel
+        body.key = true
+        // Индикатор как у настенного выключателя: горит зелёным — включено, колечко — выключено.
+        body.led = when (target) { ON -> DuskTile.SWITCH_ON; ERROR -> DuskTile.ALARM; else -> null }
+        body.ledRing = target == OFF
         body.draw(canvas, card, r)
         textPaint.color = if (target == UNAVAILABLE) DuskTile.TEXT_SECONDARY else TEXT
         if (highlight) {
@@ -542,21 +546,23 @@ internal class ModernTileView(context: Context, val kind: Kind) : View(context) 
         const val SPINNER = DuskTile.ACCENT
         private const val GLOW_STRENGTH = 0.85f
         // background — тело (у миниатюр — заливка), border — рамка миниатюры и ключ её состояния, icon — значок.
-        private val ON = Palette(DuskTile.BODY, 0xB3F0B35E.toInt(), DuskTile.WARM)
-        private val OFF = Palette(DuskTile.BODY, 0x24FFFFFF, DuskTile.TEXT_SECONDARY)
+        // Клавиши (02.12.2026): выключенная — светлый графит со светлым значком, включённая — глубокий зелёный
+        // с мятным значком и зелёным свечением; нет данных — приглушённая, ошибка — красная рамка.
+        private val ON = Palette(DuskTile.KEY_ON, 0xCC3DDC97.toInt(), DuskTile.SWITCH_ON_ICON)
+        private val OFF = Palette(DuskTile.KEY_OFF, 0x40FFFFFF, DuskTile.KEY_OFF_ICON)
         private val UNAVAILABLE = Palette(DuskTile.BODY_DIM, 0x14FFFFFF, DuskTile.TEXT_HINT)
-        private val ERROR = Palette(DuskTile.BODY, 0xB3FF7878.toInt(), DuskTile.ALARM)
+        private val ERROR = Palette(DuskTile.KEY_OFF, 0xB3FF7878.toInt(), DuskTile.ALARM)
         private val ERROR_BORDER = ERROR.border
 
         private fun glowOf(palette: Palette) = when (palette) {
-            ON -> DuskTile.WARM
+            ON -> DuskTile.SWITCH_ON
             ERROR -> DuskTile.ALARM
             else -> null
         }
 
         /** Заливка миниатюры группы: лёгкий отсвет цвета состояния, у выключенной — светлая дымка. */
         private fun thumbFill(palette: Palette) = when (palette) {
-            ON -> 0x2EF0B35E
+            ON -> 0x473DDC97
             ERROR -> 0x2EFF7878
             UNAVAILABLE -> 0x08FFFFFF
             else -> 0x0FFFFFFF

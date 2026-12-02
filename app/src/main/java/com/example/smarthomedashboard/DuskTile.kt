@@ -2,6 +2,7 @@ package com.example.smarthomedashboard
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Matrix
@@ -60,6 +61,18 @@ internal object DuskTile {
     const val NEUTRAL = 0xFF5E676F.toInt()
     /** Насколько приглушается содержимое без данных. */
     const val DIM_ALPHA = 0.5f
+
+    // Кнопки-«клавиши» (решение владельца 02.12.2026: сразу видно, где кнопка и включена ли она; включено — зелёный).
+    /** Выключенная клавиша: графит заметно светлее фона, почти непрозрачный — кнопку видно издалека. */
+    const val KEY_OFF = 0xF21D2226.toInt()
+    /** Включённая клавиша: глубокий зелёный. */
+    const val KEY_ON = 0xF2123A2B.toInt()
+    /** Зелёный «включено»: свечение, рамка и индикатор. */
+    const val SWITCH_ON = 0xFF3DDC97.toInt()
+    /** Значок включённой клавиши — светлая мята, читается и на зелёном. */
+    const val SWITCH_ON_ICON = 0xFF8AF5C9.toInt()
+    /** Значок выключенной клавиши — светлый, не сливается с графитом. */
+    const val KEY_OFF_ICON = 0xFFD2D8DD.toInt()
     const val RADIUS_DP = 20f
 
     /** Сила свечения по смыслу: «всё в порядке» тише, авария ярче. */
@@ -121,6 +134,18 @@ internal object DuskTile {
         var bodyColor = BODY
         /** Нет данных: тело прозрачнее, рамка тоньше по цвету. */
         var dim = false
+        /** Клавиша: светлая кромка сверху и лёгкий блик — плитку читают как кнопку, которую можно нажать. */
+        var key = false
+        /** Индикатор в правом верхнем углу: цвет горящего; null — нет. [ledRing] — погашенный (пустое колечко). */
+        var led: Int? = null
+        var ledRing = false
+        private val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val ledPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ledHalo = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ledRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x59FFFFFF }
+        private var keyShaderKey = 0L
+        private var haloKey = 0L
 
         fun setGlow(color: Int?, strength: Float = 0.8f) {
             glow = color?.takeIf { strength > 0f }
@@ -160,7 +185,52 @@ internal object DuskTile {
             border.strokeWidth = bw
             inset.set(rect)
             inset.inset(bw / 2, bw / 2)
-            canvas.drawRoundRect(inset, radius, radius, border)
+            if (key) drawKey(canvas, rect, radius, bw, c == null) else canvas.drawRoundRect(inset, radius, radius, border)
+            drawLed(canvas, rect, radius)
+        }
+
+        /** Блик сверху и кромка: у спокойной клавиши — светлая сверху и тающая книзу, у светящейся — цветная. */
+        private fun drawKey(canvas: Canvas, rect: RectF, radius: Float, bw: Float, calm: Boolean) {
+            val k = (rect.height().toLong() shl 32) xor rect.top.toLong()
+            if (k != keyShaderKey || sheen.shader == null) {
+                keyShaderKey = k
+                sheen.shader = LinearGradient(0f, rect.top, 0f, rect.top + rect.height() * 0.45f,
+                    0x14FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+                rim.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, 0x47FFFFFF, 0x0FFFFFFF, Shader.TileMode.CLAMP)
+            }
+            if (!dim) canvas.drawRoundRect(rect, radius, radius, sheen)
+            if (calm) {
+                rim.strokeWidth = bw
+                canvas.drawRoundRect(inset, radius, radius, rim)
+            } else {
+                border.strokeWidth = bw * 1.5f
+                canvas.drawRoundRect(inset, radius, radius, border)
+            }
+        }
+
+        /** Индикатор: горящий — точка с маленьким ореолом, погашенный — колечко. */
+        private fun drawLed(canvas: Canvas, rect: RectF, radius: Float) {
+            val lit = led
+            if (lit == null && !ledRing) return
+            val d = (min(rect.width(), rect.height()) * 0.075f).coerceIn(5f * density, 9f * density)
+            val margin = max(radius * 0.55f, d * 1.6f)
+            val cx = rect.right - margin
+            val cy = rect.top + margin
+            if (lit != null) {
+                val hk = (lit.toLong() shl 32) xor (cx.toLong() shl 16) xor cy.toLong()
+                if (hk != haloKey || ledHalo.shader == null) {
+                    haloKey = hk
+                    ledHalo.shader = RadialGradient(cx, cy, d * 2.2f, intArrayOf(withAlpha(lit, 0.55f), withAlpha(lit, 0f)),
+                        null, Shader.TileMode.CLAMP)
+                }
+                ledHalo.alpha = (255 * level.coerceIn(0.35f, 1f)).toInt()
+                canvas.drawCircle(cx, cy, d * 2.2f, ledHalo)
+                ledPaint.color = lit
+                canvas.drawCircle(cx, cy, d / 2f, ledPaint)
+            } else {
+                ledRingPaint.strokeWidth = max(1f, density * 1.2f)
+                canvas.drawCircle(cx, cy, d / 2f, ledRingPaint)
+            }
         }
     }
 
