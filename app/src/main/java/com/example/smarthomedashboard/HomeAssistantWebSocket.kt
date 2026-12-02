@@ -143,7 +143,8 @@ class HomeAssistantWebSocket(
     private class ForecastRetry(var failures: Int = 0, var task: Runnable? = null)
     private val forecastRetries = mutableMapOf<Pair<String, String>, ForecastRetry>()
     /** Разовые запросы чтения ([read]): ответ или null при ошибке/разрыве/тайм-ауте. */
-    private data class ReadRequest(val result: (Any?) -> Unit, val timeout: Runnable)
+    /** [raw] — весь ответ HA (и при ошибке); без него в [result] только `result` успешного ответа. */
+    private data class ReadRequest(val result: (Any?) -> Unit, val timeout: Runnable, val raw: ((JSONObject) -> Unit)? = null)
     private val readRequests = mutableMapOf<Int, ReadRequest>()
     private val registryRequests = linkedSetOf<Int>()
     private var registryTimeout: Runnable? = null
@@ -430,7 +431,8 @@ class HomeAssistantWebSocket(
                 if (json.optInt("id") in retiredServiceIds) return
                 readRequests.remove(json.optInt("id"))?.let { request ->
                     handler.removeCallbacks(request.timeout)
-                    request.result(if (json.optBoolean("success", false)) json.opt("result") else null)
+                    if (request.raw != null) request.raw.invoke(json)
+                    else request.result(if (json.optBoolean("success", false)) json.opt("result") else null)
                     return
                 }
                 forecastSubscriptions[json.optInt("id")]?.let {
@@ -648,17 +650,22 @@ class HomeAssistantWebSocket(
     /**
      * Удалить картинку, которую панель сама загрузила в HA (фото звонка для уведомления, docs/ring-away-tz.md).
      * Единственная команда изменения вне `call_service`; принимает только идентификатор картинки HA.
-     * [result] — на главном потоке: true, если HA подтвердил удаление.
+     * [result] — на главном потоке: null — HA подтвердил удаление; иначе код ошибки HA (`not_found`, `unauthorized`…)
+     * или свой: [RingPhotoPush.DELETE_NO_CONNECTION] — нет подключения или оно оборвалось,
+     * [RingPhotoPush.DELETE_TIMEOUT] — нет ответа.
      */
-    fun deleteUploadedImage(imageId: String, result: (Boolean) -> Unit) = onMain {
+    fun deleteUploadedImage(imageId: String, result: (String?) -> Unit) = onMain {
         require(RingPhotoPush.IMAGE_ID.matches(imageId)) { "Не идентификатор картинки HA" }
-        if (!authenticated) { result(false); return@onMain }
+        if (!authenticated) { result(RingPhotoPush.DELETE_NO_CONNECTION); return@onMain }
         val message = command("image/delete").put("image_id", imageId)
         val id = message.getInt("id")
-        val timeout = Runnable { readRequests.remove(id)?.result?.invoke(null) }
-        readRequests[id] = ReadRequest({ result(it != null) }, timeout)
+        val timeout = Runnable { readRequests.remove(id)?.let { result(RingPhotoPush.DELETE_TIMEOUT) } }
+        readRequests[id] = ReadRequest({ result(RingPhotoPush.DELETE_NO_CONNECTION) }, timeout) { json ->
+            if (json.optBoolean("success", false)) result(null)
+            else result(json.optJSONObject("error")?.optString("code")?.takeIf { it.isNotBlank() } ?: "unknown_error")
+        }
         if (sendMessage(message)) handler.postDelayed(timeout, 15_000L)
-        else readRequests.remove(id)?.result?.invoke(null)
+        else readRequests.remove(id)?.let { result(RingPhotoPush.DELETE_NO_CONNECTION) }
     }
 
     private fun finishReadRequests() {

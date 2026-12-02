@@ -31,7 +31,7 @@ class RingPhotoPushTest {
     private var nextId = 0
     private lateinit var photo: File
     private val saved = listOf(RingPhotoPush.clock, RingPhotoPush.baseProvider, RingPhotoPush.token, RingPhotoPush.uploader,
-        RingPhotoPush.deleter, RingPhotoPush.runner, RingPhotoPush.post)
+        RingPhotoPush.deleter, RingPhotoPush.runner, RingPhotoPush.post, RingPhotoPush.later)
 
     @Before fun setUp() {
         DoorbellAway.reset(); RingPhotoPush.reset()
@@ -42,9 +42,10 @@ class RingPhotoPushTest {
         RingPhotoPush.baseProvider = { "https://ha.example" }
         RingPhotoPush.token = { "секрет" }
         RingPhotoPush.uploader = { _, _, jpeg -> uploads += jpeg; "%032x".format(++nextId) }
-        RingPhotoPush.deleter = { id, done -> deleted += id; done(true) }
+        RingPhotoPush.deleter = { id, done -> deleted += id; done(null) }
         RingPhotoPush.runner = { it.run() }
         RingPhotoPush.post = { it.run() }
+        RingPhotoPush.later = { _, task -> task.run() }
         photo = File(context.cacheDir, "ring.jpg").apply { writeBytes(ByteArray(2_000) { 7 }) }
     }
 
@@ -57,9 +58,10 @@ class RingPhotoPushTest {
             RingPhotoPush.baseProvider = saved[1] as () -> String?
             RingPhotoPush.token = saved[2] as (android.content.Context) -> String?
             RingPhotoPush.uploader = saved[3] as (String, String, ByteArray) -> String?
-            RingPhotoPush.deleter = saved[4] as (String, (Boolean) -> Unit) -> Unit
+            RingPhotoPush.deleter = saved[4] as (String, (String?) -> Unit) -> Unit
             RingPhotoPush.runner = saved[5] as (Runnable) -> Unit
             RingPhotoPush.post = saved[6] as (Runnable) -> Unit
+            RingPhotoPush.later = saved[7] as (Long, Runnable) -> Unit
         }
     }
 
@@ -125,27 +127,98 @@ class RingPhotoPushTest {
         assertEquals("%032x".format(12), RingPhotoPush.ids(context).last())
     }
 
-    @Test fun undeletedPhotosAreNotForgottenAndDeletionIsBounded() {
-        val tries = mutableListOf<String>()
-        RingPhotoPush.deleter = { id, done -> tries += id; done(false) }
-        repeat(60) {
-            now += 1_000
-            DoorbellAway.onRing(context, tile, "Калитка", noHaCamera, now)
-            RingPhotoPush.photoSaved(context, tile, now, photo)
-            assertTrue("за звонок — не больше ${RingPhotoPush.DELETE_PER_RING} удалений", tries.size <= RingPhotoPush.DELETE_PER_RING)
-            if (it < 59) tries.clear()
-        }
-        assertEquals("неудалённые фото не забыты", 60, RingPhotoPush.ids(context).size)
-        assertEquals("самое старое пробуют удалить первым", "%032x".format(1), tries.first())
+    private fun ring() {
+        now += 1_000
+        DoorbellAway.onRing(context, tile, "Калитка", noHaCamera, now)
+        RingPhotoPush.photoSaved(context, tile, now, photo)
+    }
 
-        RingPhotoPush.deleter = { id, done -> deleted += id; done(true) }
-        repeat(6) {
-            now += 1_000
-            DoorbellAway.onRing(context, tile, "Калитка", noHaCamera, now)
-            RingPhotoPush.photoSaved(context, tile, now, photo)
+    /** Список прежней версии: 60 неудалённых фото — удаляются не больше [RingPhotoPush.DELETE_PER_RING] за звонок. */
+    @Test fun deletionPerRingIsBoundedAndOldestGoesFirst() {
+        context.getSharedPreferences("doorbell_ring_photo", 0).edit()
+            .putString("ids", (1..60).joinToString(",") { "%032x".format(1000 + it) }).commit()
+        nextId = 2000
+        val tries = mutableListOf<String>()
+        RingPhotoPush.deleter = { id, done -> tries += id; done(null) }
+        ring()
+        assertEquals(RingPhotoPush.DELETE_PER_RING, tries.size)
+        assertEquals("самое старое пробуют удалить первым", "%032x".format(1001), tries.first())
+        repeat(6) { ring() }
+        assertEquals("остаются последние ${RingPhotoPush.KEEP}", RingPhotoPush.KEEP, RingPhotoPush.ids(context).size)
+    }
+
+    /**
+     * Аудит 02.12.2026: `image/delete` в HA — только администратору, а загрузка — любому токену. Раньше фото копились в HA
+     * без предела (список помнил 200, остальные забывались). Теперь после отказа новые фото не загружаются.
+     */
+    @Test fun nonAdminTokenStopsUploadsInsteadOfPilingUpPhotos() {
+        RingPhotoPush.deleter = { id, done -> deleted += id; done("unauthorized") }
+        repeat(30) { ring() }
+        assertTrue(RingPhotoPush.deleteRefused(context))
+        assertEquals("загружено только до первого отказа", RingPhotoPush.KEEP + 1, uploads.size)
+        assertEquals("неудалённые фото не забыты", RingPhotoPush.KEEP + 1, RingPhotoPush.ids(context).size)
+        assertEquals("после отказа — только текст", 30 + RingPhotoPush.KEEP + 1, sent.size)
+        assertTrue("удаление не повторяется на каждом звонке", deleted.size <= 2)
+
+        // Через сутки панель проверяет права; дали — фото снова отправляются, старые убираются.
+        RingPhotoPush.deleter = { id, done -> deleted += id; done(null) }
+        now += RingPhotoPush.PROBE_MS
+        ring()
+        assertFalse(RingPhotoPush.deleteRefused(context))
+        assertEquals(RingPhotoPush.KEEP, RingPhotoPush.ids(context).size)
+        val before = uploads.size
+        ring()
+        assertEquals(before + 1, uploads.size)
+    }
+
+    /** Аудит 02.12.2026: неудалённое фото помнилось вечно, а 10 таких останавливали всю уборку. */
+    @Test fun deleteGivesUpAfterTriesAndNotFoundCountsAsDeleted() {
+        RingPhotoPush.deleter = { id, done -> deleted += id; done(RingPhotoPush.DELETE_TIMEOUT) }
+        repeat(30) {
+            ring()
+            assertTrue("список не растёт", RingPhotoPush.ids(context).size < RingPhotoPush.KEEP + RingPhotoPush.DELETE_TRIES)
         }
-        assertEquals("после возврата связи остаются последние ${RingPhotoPush.KEEP}", RingPhotoPush.KEEP, RingPhotoPush.ids(context).size)
+        assertEquals("каждое — не больше ${RingPhotoPush.DELETE_TRIES} попыток", RingPhotoPush.DELETE_TRIES,
+            deleted.groupingBy { it }.eachCount().values.max())
         assertEquals("%032x".format(1), deleted.first())
+        assertFalse(RingPhotoPush.deleteRefused(context))
+
+        RingPhotoPush.deleter = { id, done -> deleted += id; done("not_found") }
+        ring()
+        assertEquals("уже нет в HA — значит удалено", RingPhotoPush.KEEP, RingPhotoPush.ids(context).size)
+        assertTrue(RingPhotoPush.tries(context).isEmpty())
+    }
+
+    /** Аудит 02.12.2026: звонок считался сделанным до загрузки — неудачная не повторялась. */
+    @Test fun failedUploadIsRetried() {
+        var calls = 0
+        RingPhotoPush.uploader = { _, _, jpeg -> uploads += jpeg; if (++calls == 1) null else "%032x".format(++nextId) }
+        ring()
+        assertEquals(2, uploads.size)
+        assertEquals("текст и фото", 2, sent.size)
+        assertTrue(data(1).has("image"))
+    }
+
+    /** Аудит 02.12.2026: кадр окна звонка (HD), сохранённый во время загрузки кадра плитки, пропадал. */
+    @Test fun betterFrameDuringUploadReplacesItWithOneNotification() {
+        RingPhotoPush.uploader = { _, _, jpeg ->
+            uploads += jpeg
+            if (uploads.size == 1) { // пока грузится кадр плитки, сохранён кадр окна звонка — больше
+                photo.writeBytes(ByteArray(9_000) { 3 })
+                RingPhotoPush.photoSaved(context, tile, now, photo)
+            }
+            "%032x".format(++nextId)
+        }
+        ring()
+        assertEquals(listOf(2_000, 9_000), uploads.map { it.size })
+        assertEquals("одно уведомление с фото", 2, sent.size)
+        assertEquals("/api/image/serve/${"%032x".format(2)}/original", data(1).getString("image"))
+        assertEquals("заменённое фото убрано из HA", listOf("%032x".format(1)), deleted)
+        assertEquals(listOf("%032x".format(2)), RingPhotoPush.ids(context))
+
+        RingPhotoPush.photoSaved(context, tile, now, photo)
+        assertEquals("после отправки больше не шлётся", 2, sent.size)
+        assertEquals(2, uploads.size)
     }
 
     @Test fun uploadSendsTokenOnlyToConnectionAndReadsId() {
