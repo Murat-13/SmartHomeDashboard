@@ -81,8 +81,7 @@ class GateEditorActivity : PinProtectedActivity() {
 
     private fun build(): View {
         val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
-        column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
-        column.addView(ModernUi.header(this, if (original == null) "Новый проход" else "Проход"))
+        column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, 0, pad, pad) }
         column.addView(ModernUi.secondary(this, "Калитка, ворота или дверь, которую можно открыть с панели. Кнопки появятся у тех " +
             "плиток домофона и камеры, где проход отмечен (в редакторе плитки — «Калитки и ворота»)."))
 
@@ -127,12 +126,11 @@ class GateEditorActivity : PinProtectedActivity() {
 
         renderKind()
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@GateEditorActivity, R.color.modern_background))
             addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ContextCompat.getColor(this@GateEditorActivity, R.color.modern_background))
+            addView(ModernUi.topBar(this@GateEditorActivity, if (original == null) "Новый проход" else "Проход") { leave() })
             addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(footer())
         }
@@ -167,9 +165,7 @@ class GateEditorActivity : PinProtectedActivity() {
     private fun renderKind() {
         kindCards.forEach { (kind, card) ->
             val on = kind == draft.kind
-            card.background = BatteryModernCard.rounded(if (on) Color.argb(90, 95, 168, 211) else Color.argb(40, 30, 44, 56),
-                kit.dp(12).toFloat(), Color.argb(if (on) 220 else 70, 95, 168, 211))
-            card.isSelected = on
+            ModernUi.selectable(card, on)
         }
         devices.removeAllViews()
         if (draft.directOnly) devices.addView(ModernUi.secondary(this, "Связь — напрямую: устройства Home Assistant необязательны " +
@@ -285,8 +281,7 @@ class GateEditorActivity : PinProtectedActivity() {
         setOnClickListener { onClick() }
         addView(kit.label(title, 15f, bold = true))
         if (hint.isNotBlank()) addView(kit.label(hint, 13f))
-        background = BatteryModernCard.rounded(if (on) Color.argb(90, 95, 168, 211) else Color.argb(40, 30, 44, 56),
-            kit.dp(12).toFloat(), Color.argb(if (on) 220 else 70, 95, 168, 211))
+        ModernUi.selectable(this, on)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(6) }
     }
 
@@ -402,7 +397,7 @@ class GateEditorActivity : PinProtectedActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = kit.dp(56)
-            background = BatteryModernCard.rounded(Color.argb(50, 30, 44, 56), kit.dp(12).toFloat(), Color.argb(80, 95, 168, 211))
+            ModernUi.selectable(this, false)
             setPadding(kit.dp(12), kit.dp(6), kit.dp(4), kit.dp(6))
             tag = "gate_row_$role"
             isClickable = true
@@ -416,8 +411,9 @@ class GateEditorActivity : PinProtectedActivity() {
         row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(kit.button("✕", "gate_clear_$role") { set(role, ""); current.text = describe("", hint) }.apply {
             contentDescription = "Очистить: $label"
-            setBackgroundColor(Color.TRANSPARENT)
-            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.TRANSPARENT)
+            strokeWidth = 0
+            setPadding(0, 0, 0, 0)
         }, LinearLayout.LayoutParams(kit.dp(48), kit.dp(48)))
         row.setOnClickListener {
             kit.pickEntityWhere(value(), { GateLogic.fits(draft.kind, role, it) }) { picked ->
@@ -484,11 +480,13 @@ class GateEditorActivity : PinProtectedActivity() {
     private fun footer(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(kit.dp(16), kit.dp(8), kit.dp(16), kit.dp(8))
-        setBackgroundColor(ModernUi.color(this@GateEditorActivity, R.color.modern_surface))
+        // Как общий низ редакторов (ModernEditorKit.footer): своя кнопка удаления прохода, а не плитки.
+        setPadding(kit.dp(16), kit.dp(12), kit.dp(16), kit.dp(12))
+        background = ContextCompat.getDrawable(this@GateEditorActivity, R.drawable.modern_bg_bar)
         if (original != null) addView(ModernUi.dangerButton(this@GateEditorActivity, "Удалить") { confirmDelete() }.apply { tag = "gate_delete" })
         addView(View(this@GateEditorActivity), LinearLayout.LayoutParams(0, 1, 1f))
-        addView(ModernUi.secondaryButton(this@GateEditorActivity, "Отмена") { leave() }.apply { tag = "gate_cancel" })
+        addView(ModernUi.secondaryButton(this@GateEditorActivity, "Отмена") { leave() }.apply { tag = "gate_cancel" },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = kit.dp(12) })
         addView(ModernUi.primaryButton(this@GateEditorActivity, "Сохранить") { save() }.apply { tag = "gate_save" },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = kit.dp(12) })
     }

@@ -57,9 +57,10 @@ class ScreenGalleryTest {
     private var screenH = 800
     private var suffix = ""
 
-    private fun <T : Activity> shot(name: String, cls: Class<T>, tile: String? = null, after: (T) -> Unit = {}) {
+    private fun <T : Activity> shot(name: String, cls: Class<T>, tile: String? = null, extras: Intent.() -> Unit = {},
+                                    after: (T) -> Unit = {}) {
         try {
-            val intent = Intent(context, cls).apply { tile?.let { putExtra("tile_id", it) } }
+            val intent = Intent(context, cls).apply { tile?.let { putExtra("tile_id", it) }; extras() }
             val controller = Robolectric.buildActivity(cls, intent)
             controller.get().setTheme(themeOf(cls))
             val activity = controller.create().start().resume().get()
@@ -115,8 +116,12 @@ class ScreenGalleryTest {
 
     private fun all() {
         shot("01-setup", SetupActivity::class.java)
-        shot("02-ha-login", HaLoginActivity::class.java)
-        shot("03-camera-setup", CameraSetupActivity::class.java)
+        shot("02-ha-login", HaLoginActivity::class.java, extras = {
+            putExtra(HaLoginActivity.EXTRA_LOCAL, "http://homeassistant.local:8123"); putExtra(HaLoginActivity.EXTRA_NAME, "Дом")
+        })
+        shot("03-camera-setup", CameraSetupActivity::class.java, extras = {
+            putExtra(CameraSetupActivity.EXTRA_HOST, "camera.local"); putExtra(CameraSetupActivity.EXTRA_NAME, "Камера у ворот")
+        })
         shot("04-copy-out", CopyOutActivity::class.java)
         shot("05-copy-in", CopyInActivity::class.java)
         shot("06-settings", SettingsActivity::class.java)

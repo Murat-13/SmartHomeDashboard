@@ -235,12 +235,9 @@ class TabletActivity : PinProtectedActivity() {
         val d = resources.displayMetrics.density
         val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; this.tag = tag; setPadding(0, (8 * d).toInt(), 0, 0) }
         items.forEachIndexed { i, item ->
-            val button = android.widget.Button(this).apply {
-                text = item; isAllCaps = false; this.tag = "${tag}_$i"; minHeight = (48 * d).toInt()
-                background = BatteryModernCard.rounded(if (i == selected) android.graphics.Color.argb(90, 95, 168, 211)
-                    else android.graphics.Color.argb(40, 30, 44, 56), 10 * d, android.graphics.Color.argb(if (i == selected) 220 else 70, 95, 168, 211))
-                setTextColor(android.graphics.Color.WHITE)
-                setOnClickListener { onPick(i) }
+            val button = ModernUi.choice(this, item) { onPick(i) }.apply {
+                this.tag = "${tag}_$i"
+                isSelected = i == selected
             }
             line.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (6 * d).toInt() })
         }

@@ -1,7 +1,6 @@
 package com.example.smarthomedashboard
 
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -10,7 +9,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.core.content.ContextCompat
 import com.example.smarthomedashboard.data.TileManager
 
 /**
@@ -59,8 +57,7 @@ class GateTileEditorActivity : PinProtectedActivity() {
 
     private fun build(title: String): View {
         val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
-        column.addView(ModernUi.header(this, "Калитка или ворота"))
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, 0, pad, pad) }
         column.addView(ModernUi.secondary(this, "Кнопка со статусом: удержание 1 секунду — открыть, касание — все кнопки и положение."))
         titleField = ModernUi.input(this, title, "Например: Ворота").apply { tag = "gate_tile_title_field" }
         column.addView(gap()); column.addView(ModernUi.section(this, "Название плитки", titleField))
@@ -70,12 +67,11 @@ class GateTileEditorActivity : PinProtectedActivity() {
                 .apply { tag = "gate_tile_manage" }))
         render()
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@GateTileEditorActivity, R.color.modern_background))
             addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ContextCompat.getColor(this@GateTileEditorActivity, R.color.modern_background))
+            addView(ModernUi.topBar(this@GateTileEditorActivity, "Калитка или ворота") { leave() })
             addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(kit.footer("gate_tile", { leave() }, { save() }))
         }
@@ -100,8 +96,7 @@ class GateTileEditorActivity : PinProtectedActivity() {
                 setOnClickListener { gateId = gate.id; render() }
                 addView(kit.label(gate.name, 16f, bold = true))
                 addView(kit.label(gate.kind.title + if (gate.ready) "" else " · не настроен", 13f))
-                background = BatteryModernCard.rounded(if (on) Color.argb(90, 95, 168, 211) else Color.argb(40, 30, 44, 56),
-                    kit.dp(12).toFloat(), Color.argb(if (on) 220 else 70, 95, 168, 211))
+                ModernUi.selectable(this, on)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     .apply { topMargin = kit.dp(6); gravity = Gravity.CENTER_VERTICAL }
             })

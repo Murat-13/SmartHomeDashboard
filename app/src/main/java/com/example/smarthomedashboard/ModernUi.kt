@@ -282,6 +282,18 @@ internal object ModernUi {
         setOnClickListener { onClick() }
     }
 
+    /**
+     * Карточка-вариант (тип прохода, найденный сервер, проход плитки): фон варианта выбора Modern,
+     * выбранная — по [selected]. Вместо своих полупрозрачных подложек у каждого экрана.
+     */
+    fun selectable(view: View, selected: Boolean) {
+        if (view.getTag(R.id.modern_selectable) == null) {
+            view.background = ContextCompat.getDrawable(view.context, R.drawable.modern_bg_choice)
+            view.setTag(R.id.modern_selectable, true)
+        }
+        view.isSelected = selected
+    }
+
     /** Ряд вариантов одинаковой ширины; [selected] — индекс выбранного, [onPick] — выбор нового. */
     fun choiceRow(context: Context, labels: List<CharSequence>, selected: Int, onPick: (Int) -> Unit): LinearLayout =
         LinearLayout(context).apply {

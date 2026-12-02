@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Служебные ключи тегов общих элементов Modern (ModernUi). -->
+<resources>
+    <!-- Фон варианта выбора уже поставлен (ModernUi.selectable). -->
+    <item name="modern_selectable" type="id" />
+</resources>

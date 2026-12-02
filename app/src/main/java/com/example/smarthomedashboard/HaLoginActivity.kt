@@ -26,7 +26,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,17 +99,14 @@ class HaLoginActivity : PinProtectedActivity(), PanelIdle.Busy {
         val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            setBackgroundColor(ContextCompat.getColor(this@HaLoginActivity, R.color.modern_background))
+            setPadding(pad, 0, pad, pad)
         }
-        column.addView(ModernUi.header(this, "Вход в Home Assistant"))
+        column.addView(ModernUi.topBar(this, "Вход в Home Assistant") { finish() }.apply { tag = "login_cancel" })
         column.addView(ModernUi.secondary(this, (if (serverName.isBlank()) "" else "$serverName · ") + origin))
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, dp(12)) }
         Mode.entries.forEach { m ->
-            val button = android.widget.Button(this).apply {
-                text = m.label; isAllCaps = false; tag = "login_mode_${m.name.lowercase(Locale.ROOT)}"; minHeight = dp(48)
-                setTextColor(Color.WHITE)
-                setOnClickListener { if (!working) show(m) }
+            val button = ModernUi.choice(this, m.label) { if (!working) show(m) }.apply {
+                tag = "login_mode_${m.name.lowercase(Locale.ROOT)}"
             }
             choices[m] = button
             row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
@@ -120,7 +116,6 @@ class HaLoginActivity : PinProtectedActivity(), PanelIdle.Busy {
         column.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         status = ModernUi.statusRow(this, ModernUi.Status.UNKNOWN, "")
         column.addView(status)
-        column.addView(ModernUi.secondaryButton(this, "Отмена") { finish() }.apply { tag = "login_cancel" })
         return column
     }
 
@@ -136,8 +131,7 @@ class HaLoginActivity : PinProtectedActivity(), PanelIdle.Busy {
     }
 
     private fun paint() = choices.forEach { (m, view) ->
-        view.background = BatteryModernCard.rounded(if (m == mode) Color.argb(90, 95, 168, 211) else Color.argb(40, 30, 44, 56),
-            10 * resources.displayMetrics.density, Color.argb(if (m == mode) 220 else 70, 95, 168, 211))
+        view.isSelected = m == mode
         view.isEnabled = !working
     }
 
