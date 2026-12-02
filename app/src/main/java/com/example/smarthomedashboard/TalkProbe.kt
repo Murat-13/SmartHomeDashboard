@@ -74,12 +74,11 @@ internal object TalkProbe {
         TalkDebug.begin(context)
         val rate = DuplexEcho.RATE
         val duplex = DuplexEcho().apply { active = true; near.log = { note(it) } }
-        val mic = MicCapture({ _, _ -> }, { }).apply { echo = duplex }
-        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
-        val mode = audio?.mode
+        val mic = MicCapture({ _, _, _ -> }, { }).apply { echo = duplex }
+        val hold = Any() // режим «разговор» — общий с разговором и самопроверкой ([TalkAudioMode])
         var track: android.media.AudioTrack? = null
         try {
-            runCatching { audio?.mode = android.media.AudioManager.MODE_IN_COMMUNICATION }
+            TalkAudioMode.hold(context, hold)
             val t = StreetAudio().newTrack(rate)
             track = t
             t.play()
@@ -106,7 +105,7 @@ internal object TalkProbe {
             mic.stop()
             runCatching { track?.stop() }
             runCatching { track?.release() }
-            runCatching { if (mode != null) audio?.mode = mode }
+            TalkAudioMode.release(context, hold)
             Thread.sleep(300)
             TalkDebug.end()
             runCatching { File(dir, "probe.done").writeText("ok") }
@@ -123,7 +122,7 @@ internal object TalkProbe {
         File(dir, "probe.done").delete()
         TalkDebug.begin(context)
         val street = StreetAudio().apply { silent = true }
-        val mic = MicCapture({ _, _ -> }, { })
+        val mic = MicCapture({ _, _, _ -> }, { })
         // Дальний контур эхоподавления — как в разговоре (только у канала Reolink, 16 кГц): чистит принятый звук.
         val duplex = if (onvif) null else DuplexEcho().apply { far.log = { note(it) } }
         street.duplex(duplex)

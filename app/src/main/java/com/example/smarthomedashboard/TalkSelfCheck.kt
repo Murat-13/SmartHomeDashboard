@@ -310,7 +310,7 @@ internal object TalkSelfCheck {
             val duplex = DuplexEcho(webrtc = false).apply { active = true }
             val pre = ShortArray(signal.size + 2 * RATE); val post = ShortArray(pre.size); val refAt = LongArray(pre.size / FRAME)
             var preAt = 0; var postAt = 0; var peak = 0
-            val mic = MicCapture({ _, _ -> }, {})
+            val mic = MicCapture({ _, _, _ -> }, {})
             mic.echo = duplex
             mic.monitor = { after, pcm, n ->
                 if (after) { if (postAt + n <= post.size) { System.arraycopy(pcm, 0, post, postAt, n); postAt += n } }
@@ -321,10 +321,12 @@ internal object TalkSelfCheck {
                     preAt += n
                 }
             }
-            val mode = audio?.mode
+            // Режим «разговор» — общий с разговором ([TalkAudioMode]): начатый посреди проверки разговор не потеряет прежний
+            // режим, а конец проверки не вернёт обычный, пока разговор идёт.
+            val hold = Any()
             var track: android.media.AudioTrack? = null
             try {
-                runCatching { audio?.mode = AudioManager.MODE_IN_COMMUNICATION }
+                TalkAudioMode.hold(context, hold)
                 if (!mic.start(context, duplex = system, wideband = true)) return null
                 if (mic.rate != RATE) return Take(mic.rate, pre, post, refAt, 0, false, 0, 0.0, 0)
                 val until = System.currentTimeMillis() + MIC_WAIT_MS
@@ -348,7 +350,7 @@ internal object TalkSelfCheck {
                 mic.stop()
                 runCatching { track?.stop() }
                 runCatching { track?.release() }
-                runCatching { if (mode != null) audio?.mode = mode }
+                TalkAudioMode.release(context, hold)
                 Thread.sleep(200)
             }
             val near = duplex.near

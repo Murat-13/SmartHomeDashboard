@@ -790,7 +790,7 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         val buffer = ShortArray(8_000 * DoorbellPhrases.MAX_SECONDS)
         recorded = buffer
         recordedCount = 0
-        val mic = MicCapture({ pcm, n ->
+        val mic = MicCapture({ pcm, n, _ ->
             synchronized(buffer) {
                 val take = minOf(n, buffer.size - recordedCount)
                 if (take > 0) { System.arraycopy(pcm, 0, buffer, recordedCount, take); recordedCount += take }

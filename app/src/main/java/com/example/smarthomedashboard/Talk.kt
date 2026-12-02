@@ -522,17 +522,26 @@ internal class VoiceGain(rate: Int = 16_000) {
 }
 
 /** Микрофон 8 кГц моно (источник для разговора); если 8 кГц не поддержан — 16 кГц с прореживанием. */
-internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, private val onLevel: (Float) -> Unit) {
+internal class MicCapture(private val onFrame: (ShortArray, Int, Int) -> Unit, private val onLevel: (Float) -> Unit) {
     /**
      * Один запуск микрофона. У остановленного запуска поток завершается сам, даже если следом сразу начат новый:
      * с общим признаком «работает» поток прежнего разговора при «Завершить» и сразу «Ответить» не успевал заметить
      * остановку и работал дальше вторым — оба писали голос в один канал.
      */
-    private class Run { @Volatile var on = true }
-    @Volatile private var current: Run? = null
-    /** Частота отсчётов, которые получает [onFrame]: 8 кГц, или 16 кГц при [start] с `wideband`. */
+    private class Run(val rate: Int) { @Volatile var on = true }
+    private val current = java.util.concurrent.atomic.AtomicReference<Run?>(null)
+    /**
+     * Частота отсчётов нынешнего запуска: 8 кГц, или 16 кГц при [start] с `wideband`. Сами кадры [onFrame] получает вместе с
+     * частотой своего запуска: запоздалый кадр прежнего запуска не помечается частотой нового (аудит 02.12.2026).
+     */
     @Volatile var rate = 8_000
         private set
+    /**
+     * Микрофон перестал отдавать звук: Android вернул «мёртвый объект» или «недопустимая операция» (служба звука
+     * перезапустилась, микрофон забрало другое приложение) либо чтение отказывает дольше [FAIL_MS]. Поток микрофона
+     * завершился; вызывается из него. Раньше такой отказ считался «звука пока нет» — разговор молча слал тишину.
+     */
+    @Volatile var onFailed: (() -> Unit)? = null
     /** Громкость того, что сейчас звучит из динамика планшета (звук с улицы); 0 — ничего. */
     @Volatile var speaker: () -> Double = { 0.0 }
     /** В последнем кадре — речь (заметно громче шума комнаты), а не фон: она вернётся из домофона эхом. */
@@ -555,10 +564,11 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
      */
     fun start(context: Context, duplex: Boolean = true, wideband: Boolean = false): Boolean {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
-        if (current != null) return true
+        if (current.get() != null) return true
         val source = if (duplex) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.MIC
         val record = (if (wideband) open(16_000, source) else null) ?: open(8_000, source) ?: open(16_000, source) ?: return false
-        rate = if (wideband && record.sampleRate == 16_000) 16_000 else 8_000
+        val rate = if (wideband && record.sampleRate == 16_000) 16_000 else 8_000
+        this.rate = rate
         Log.i(TAG, "Микрофон: ${record.sampleRate} Гц" + if (duplex) "" else ", без обработки Android")
         val effects = if (!duplex) emptyList() else listOfNotNull(
             runCatching { android.media.audiofx.AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull(),
@@ -566,9 +576,10 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
         )
         echoCancel = effects.any { it is android.media.audiofx.AcousticEchoCanceler }
         if (duplex) Log.i(TAG, "Подавление эха: " + if (echoCancel) "есть" else "нет на этом планшете")
-        val run = Run()
-        current = run
+        val run = Run(rate)
+        current.set(run)
         thread = Thread({
+            var dead = false
             val decimate = record.sampleRate / rate
             val frame = rate / 50
             val raw = ShortArray(frame * decimate)
@@ -584,10 +595,20 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
             // Только при 16 кГц (кадры шумоподавления и защиты от завязки рассчитаны на неё); файл `no_ns` — сравнение без них.
             chain.denoise = rate == DuplexEcho.RATE && !TalkDebug.flag(context, "no_ns")
             val pace = MicPace(frame * 1_000_000_000L / rate)
+            var errorsSince = 0L
             try {
                 record.startRecording()
                 while (run.on) {
                     val n = record.read(raw, 0, raw.size)
+                    if (n < 0) {
+                        val now = System.nanoTime()
+                        if (errorsSince == 0L) errorsSince = now
+                        if (n == AudioRecord.ERROR_DEAD_OBJECT || n == AudioRecord.ERROR_INVALID_OPERATION || now - errorsSince > FAIL_MS * 1_000_000) {
+                            Log.w(TAG, "Микрофон перестал отдавать звук (код $n)")
+                            dead = true
+                            break
+                        }
+                    } else errorsSince = 0L
                     // Микрофон не может отдать звука больше, чем прошло времени (плюс его буфер). Если отдаёт (источник
                     // без ожидания — так ведёт себя поддельный микрофон в тестах) или не отдаёт ничего, не крутиться
                     // вхолостую: иначе поток завалил бы главный сообщениями об уровне.
@@ -609,13 +630,14 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                     speaking = chain.process(out, count, echo, monitor) { speaker() }
                     val rms = chain.rms
                     busyNs += System.nanoTime() - began; frames += count
-                    onFrame(out, count)
+                    onFrame(out, count, rate)
                     // Уровень — до усиления: по нему определяется тишина (автозавершение разговора); речь — всегда «голос».
                     val level = (rms / 8_000.0).toFloat().coerceIn(0f, 1f)
                     onLevel(if (speaking) maxOf(level, SPEECH_LEVEL) else minOf(level, SPEECH_LEVEL / 2))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Микрофон: ${e.javaClass.simpleName}")
+                dead = true
             } finally {
                 Log.i(TAG, "Микрофон: усиление голоса в среднем ×%.1f; обработка занимала %.1f %% одного ядра%s".format(voiceGain.average,
                     if (frames == 0L) 0.0 else busyNs / 1e7 / (frames.toDouble() / rate),
@@ -623,14 +645,17 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
                 try { record.stop() } catch (_: Exception) {}
                 effects.forEach { runCatching { it.release() } }
                 record.release()
+                // Поток кончился сам (отказ микрофона): запуск снимается, иначе следующий start() отвечал бы «работает»
+                // без микрофона (аудит 02.12.2026). Новый запуск, начатый после остановки этого, не трогается.
+                current.compareAndSet(run, null)
             }
+            if (dead && run.on) onFailed?.invoke()
         }, "talk-mic").apply { isDaemon = true; start() }
         return true
     }
 
     fun stop() {
-        current?.on = false
-        current = null
+        current.getAndSet(null)?.on = false
         thread = null
     }
 
@@ -654,6 +679,8 @@ internal class MicCapture(private val onFrame: (ShortArray, Int) -> Unit, privat
         const val TAG = "Talk"
         /** Уровень «голос» для кадра речи — выше порога тишины разговора (VOICE_LEVEL = 0,04). */
         const val SPEECH_LEVEL = 0.06f
+        /** Чтение микрофона отказывает дольше — микрофон считается потерянным. */
+        const val FAIL_MS = 1_000L
     }
 }
 
@@ -782,8 +809,12 @@ internal class DoorbellTalk(
             set(State.ERROR, "Разрешите микрофон и нажмите «Ответить» ещё раз")
             return false
         }
+        // Разговор на планшете один: окно звонка «Ответить», пока раскрытая карточка уже в разговоре (или наоборот), —
+        // прежний разговор завершается целиком (микрофон, звук улицы, режим звука), иначе их было два (аудит 02.12.2026).
+        current?.takeIf { it !== this }?.let { Log.i(TAG, "Разговор начат в другой карточке — прежний завершается"); it.endCall() }
         inCall = true
-        active = true
+        current = this
+        micRestarts = 0
         TalkSelfCheck.cancel()
         tablet = TalkTablet.profile(context)
         (street as? StreetAudio)?.gain = tablet?.gain ?: 1f
@@ -806,7 +837,7 @@ internal class DoorbellTalk(
     fun endCall() {
         if (!inCall) return
         inCall = false
-        active = false
+        if (current === this) current = null
         channelLostAt = 0
         main.removeCallbacks(callWatch)
         main.removeCallbacks(testBreak)
@@ -814,7 +845,7 @@ internal class DoorbellTalk(
         mic.stop()
         stopStreet()
         stopDuplex()
-        TalkDebug.end()
+        debugEnd()
         communication(false)
         onLevel?.invoke(0f)
         onCall?.invoke(false)
@@ -825,15 +856,9 @@ internal class DoorbellTalk(
         if (state == State.TALKING) set(State.READY, READY_TEXT)
     }
 
-    private var savedMode: Int? = null
-
-    /** Режим «разговор» звука Android на время разговора (подавление эха работает в нём лучше); потом — как было. */
+    /** Режим «разговор» звука Android на время разговора (подавление эха работает в нём лучше); потом — как было ([TalkAudioMode]). */
     private fun communication(on: Boolean) {
-        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
-        try {
-            if (on) { if (savedMode == null) savedMode = audio.mode; audio.mode = android.media.AudioManager.MODE_IN_COMMUNICATION }
-            else savedMode?.let { audio.mode = it; savedMode = null }
-        } catch (_: Exception) {}
+        if (on) TalkAudioMode.hold(context, this) else TalkAudioMode.release(context, this)
     }
 
     /** Звук с улицы на время разговора — отдельно от видео ([StreetAudio]); в тестах — подмена. */
@@ -969,7 +994,7 @@ internal class DoorbellTalk(
         s.beginTalkspurt()
         if (!resumed) {
             gatedFrames = 0
-            TalkDebug.begin(context)
+            debugBegin()
             if (TalkDebug.flag(context, "drop_talk")) main.postDelayed(testBreak, STREET_TEST_BREAK_MS)
             if (TalkDebug.flag(context, "stall_talk")) main.postDelayed(testStall, 30_000L)
         }
@@ -978,7 +1003,9 @@ internal class DoorbellTalk(
         // и сам голос (у калитки «слышно отвратительно», 20.11.2026; то же у разработчиков на форуме Samsung). Эхо
         // убирает своё эхоподавление ([DuplexEcho]); где оно не работает (канал ONVIF, другая частота звука) — прежние
         // защиты: пока говорит улица — микрофон молчит, пока говорим мы — улица приглушена ([EchoGate]).
-        if (!mic.start(context, duplex = duplex != null && tablet?.mode == TalkTablet.Mode.SYSTEM, wideband = s.wideband)) { endCall(); set(State.ERROR, "Микрофон недоступен"); return }
+        micDuplex = duplex != null && tablet?.mode == TalkTablet.Mode.SYSTEM
+        micWide = s.wideband
+        if (!mic.start(context, duplex = micDuplex, wideband = micWide)) { endCall(); set(State.ERROR, "Микрофон недоступен"); return }
         (street as? StreetAudio)?.breakAfterMs = if (TalkDebug.flag(context, "drop_street")) STREET_TEST_BREAK_MS else 0
         startStreet()
         set(State.TALKING, "Идёт разговор — говорите")
@@ -1003,8 +1030,7 @@ internal class DoorbellTalk(
     @Volatile private var disposed = false
     private var pressed = false
     @Volatile private var gatedFrames = 0
-    private val micRate get() = mic.rate
-    private val mic: MicCapture = MicCapture({ pcm, n ->
+    private val mic: MicCapture = MicCapture({ pcm, n, micRate ->
         val s = session ?: return@MicCapture
         // Защита от эха (дуплекс): пока из динамика планшета звучит улица, микрофон молчит — её голос не уходит обратно
         // в домофон (системное подавление эха этого планшета не справлялось, проверка 20.11.2026).
@@ -1024,9 +1050,38 @@ internal class DoorbellTalk(
     /** Для тестов: какие частоты микрофон может открыть ([MicCapture.rates]). */
     internal fun micRates(allow: (Int) -> Boolean) { mic.rates = allow }
 
+    /**
+     * Проверочную запись ([TalkDebug], одна на планшет) начала эта карточка: кончает её тоже только она — закрытие или ошибка
+     * другой карточки не обрывают чужую запись.
+     */
+    private var debugging = false
+    private fun debugBegin() { TalkDebug.begin(context); debugging = true }
+    private fun debugEnd() { if (debugging) { debugging = false; TalkDebug.end() } }
+
+    /** С какими параметрами открыт микрофон (для перезапуска после отказа) и сколько раз за разговор его перезапускали. */
+    private var micDuplex = false
+    private var micWide = false
+    private var micRestarts = 0
+
+    /**
+     * Микрофон перестал отдавать звук ([MicCapture.onFailed]): в разговоре или при «Говорить» — открыть заново (до
+     * [MIC_RESTARTS] раз), не вышло — ошибка на экране, а не тишина в домофон под надписью «говорите».
+     */
+    private fun micLost() {
+        if (disposed || (!inCall && !pressed)) return
+        if (micRestarts < MIC_RESTARTS) {
+            micRestarts++
+            Log.w(TAG, "Микрофон отказал — открываю заново ($micRestarts)")
+            if (mic.start(context, duplex = micDuplex, wideband = micWide)) return
+        }
+        Log.w(TAG, "Микрофон отказал — разговор завершается")
+        failed(MIC_LOST_TEXT)
+    }
+
     init {
         // Что сейчас звучит из динамика (звук с улицы в разговоре): речь в микрофоне должна быть заметно громче.
         mic.speaker = { if (inCall && streetOn && !cancelling) street.playingRms else 0.0 }
+        mic.onFailed = { main.post { micLost() } }
         DoorChime.listen(chimeListener)
     }
 
@@ -1120,7 +1175,7 @@ internal class DoorbellTalk(
         // Домофон доигрывает очередь (≈ 0,5 с) и его микрофон возвращает её в звук с улицы (плеер HD ещё ≈ 1,4 с):
         // улица молчит, пока хвост фразы не вернётся, иначе её конец слышен эхом (проверка владельца 20.11.2026).
         main.postDelayed({ if (!pressed && !playing) onDuck?.invoke(false) }, tailMs())
-        main.postDelayed({ TalkDebug.end() }, tailMs())
+        main.postDelayed({ debugEnd() }, tailMs())
         if (state == State.TALKING) set(State.READY, READY_TEXT)
     }
 
@@ -1129,9 +1184,12 @@ internal class DoorbellTalk(
         DoorChime.unlisten(chimeListener)
         // Карточку закрыли посреди разговора: «идёт разговор» снимается и здесь — иначе самопроверка звука отказывала до перезапуска
         // приложения (аудит 25.11.2026, REC-06).
-        if (inCall) { inCall = false; active = false; communication(false); onCall?.invoke(false) }
+        if (inCall) { inCall = false; if (current === this) current = null; communication(false); onCall?.invoke(false) }
         stopStreet()
         stopDuplex()
+        // Проверочная запись разговора кончается вместе с ним: иначе файлы оставались открытыми, и следующая самопроверка
+        // дописывала в них звук комнаты (аудит 02.12.2026).
+        debugEnd()
         disposed = true
         // Канал открылся в этот самый миг, а сообщение о нём сейчас будет снято с очереди — закрыть его некому, кроме нас.
         justOpened?.let { justOpened = null; closeLater(it) }
@@ -1146,7 +1204,10 @@ internal class DoorbellTalk(
 
     private fun startTalking(s: TalkChannel) {
         s.beginTalkspurt()
-        TalkDebug.begin(context)
+        debugBegin()
+        micDuplex = false
+        micWide = s.wideband
+        micRestarts = 0
         if (!mic.start(context, duplex = false, wideband = s.wideband)) { pressed = false; Log.w(TAG, "Микрофон не открылся"); set(State.ERROR, "Микрофон недоступен"); return }
         Log.i(TAG, "Говорим")
         onDuck?.invoke(true)
@@ -1225,12 +1286,13 @@ internal class DoorbellTalk(
         main.removeCallbacks(afterChime)
         pendingClip = null
         playing = false
-        if (inCall) { inCall = false; active = false; main.removeCallbacks(callWatch); communication(false); onCall?.invoke(false) }
+        if (inCall) { inCall = false; if (current === this) current = null; main.removeCallbacks(callWatch); communication(false); onCall?.invoke(false) }
         main.removeCallbacks(testBreak)
         main.removeCallbacks(testStall)
         stopStreet()
         stopDuplex()
         mic.stop()
+        debugEnd()
         if (pressed) onDuck?.invoke(false)
         pressed = false
         closeSession()
@@ -1268,9 +1330,16 @@ internal class DoorbellTalk(
     }
 
     companion object {
-        /** Идёт разговор (на этом планшете он один): самопроверка звука ([TalkSelfCheck]) ждёт. */
-        @Volatile var active = false
-            private set
+        /** Карточка, в которой идёт разговор: на этом планшете он один ([startCall] завершает прежний). */
+        // Слабая ссылка: карточка держит экран (context); сам разговор снимает её в endCall/dispose/failed.
+        @Volatile private var currentRef: java.lang.ref.WeakReference<DoorbellTalk>? = null
+        private var current: DoorbellTalk?
+            get() = currentRef?.get()
+            set(value) { currentRef = value?.let { java.lang.ref.WeakReference(it) } }
+        /** Идёт разговор: самопроверка звука ([TalkSelfCheck]) ждёт. */
+        val active get() = current != null
+        private const val MIC_RESTARTS = 3
+        private const val MIC_LOST_TEXT = "Микрофон перестал работать — нажмите ещё раз"
         const val REQUEST_MIC = 4711
         const val CALL_SILENCE_MS = 120_000L
         /** Через сколько повторять запуск отдельного звука улицы, если он не пошёл или оборвался посреди разговора. */
@@ -1287,6 +1356,37 @@ internal class DoorbellTalk(
         private const val RECONNECT_TEXT = "Связь с домофоном прервалась — восстанавливаю…"
         private const val CHIME_TEXT = "Домофон играет звонок — подключусь, как доиграет"
     }
+}
+
+/**
+ * Режим «разговор» звука Android — общий для разговоров и самопроверки звука ([TalkSelfCheck]). Каждый держит его своим
+ * владельцем; прежний режим запоминает первый и возвращает последний. Раньше каждый запоминал «как было» сам: разговор,
+ * начатый во время самопроверки, запоминал её «разговорный» режим, проверка в конце ставила обычный посреди разговора, а
+ * конец разговора навсегда оставлял планшет в «разговорном» (аудит 02.12.2026).
+ */
+internal object TalkAudioMode {
+    private val holders = HashSet<Any>()
+    private var saved: Int? = null
+
+    @Synchronized fun hold(context: Context, holder: Any) {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+        try {
+            if (holders.isEmpty()) saved = audio.mode
+            holders += holder
+            audio.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+        } catch (_: Exception) {}
+    }
+
+    /** Владелец отпустил режим; прежний возвращается, только когда не держит никто. */
+    @Synchronized fun release(context: Context, holder: Any) {
+        if (!holders.remove(holder) || holders.isNotEmpty()) return
+        val mode = saved ?: return
+        saved = null
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+        try { audio.mode = mode } catch (_: Exception) {}
+    }
+
+    @Synchronized internal fun resetForTests() { holders.clear(); saved = null }
 }
 
 /** «Проверить звук в домофоне» (редактор): короткий «динь-дон» в обратный канал. Результат — на главном потоке. */

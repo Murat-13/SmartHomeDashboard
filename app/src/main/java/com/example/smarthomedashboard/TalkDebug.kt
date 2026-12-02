@@ -20,6 +20,8 @@ import java.io.FileOutputStream
 internal object TalkDebug {
     private const val MAX_SECONDS = 90
     @Volatile private var dir: File? = null
+    /** Для проверки «Проверочного режима» при каждой записи: он гаснет сам (через сутки или кнопкой), посреди разговора тоже. */
+    @Volatile private var allowed: (() -> Boolean)? = null
     private val files = HashMap<String, FileOutputStream>()
     private val written = HashMap<String, Long>()
 
@@ -28,10 +30,19 @@ internal object TalkDebug {
         end()
         val d = context.getExternalFilesDir(null)?.takeIf { DebugSwitches.allowed(context) }?.let { File(it, "talk_debug") } ?: return
         dir = if (File(d, "on").exists()) d else null
+        val app = context.applicationContext
+        allowed = { DebugSwitches.allowed(app) }
+    }
+
+    /** Пишем, только пока запись начата и «Проверочный режим» не погас: иначе запись кончается (аудит 02.12.2026). */
+    private fun open(): File? {
+        val d = dir ?: return null
+        if (allowed?.invoke() != true) { end(); return null }
+        return d
     }
 
     @Synchronized fun write(track: String, pcm: ShortArray, count: Int, rate: Int) {
-        val d = dir ?: return
+        val d = open() ?: return
         val done = written[track] ?: 0L
         if (count <= 0 || done > MAX_SECONDS.toLong() * rate * 2) return
         val out = files.getOrPut(track) {
@@ -52,7 +63,7 @@ internal object TalkDebug {
      * без этого разбор записи после сжатия очереди домофона расходился с тем, что было на планшете (27.11.2026).
      */
     @Synchronized fun mark(track: String) {
-        val d = dir ?: return
+        val d = open() ?: return
         val done = written[track] ?: return
         if (done > MAX_SECONDS.toLong() * 16_000 * 2) return
         val out = files.getOrPut("$track.marks") { FileOutputStream(File(d, "$track.marks")) }
@@ -95,5 +106,6 @@ internal object TalkDebug {
         files.clear()
         written.clear()
         dir = null
+        allowed = null
     }
 }
