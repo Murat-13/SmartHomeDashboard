@@ -28,7 +28,14 @@ internal class EnergyDraft(val original: TileEntity, initial: EnergyConfig? = nu
         if (b.reservePct !in 0.0..100.0 || b.targetPct !in 0.0..100.0) return "Резерв и цель заряда — от 0 до 100%"
         if (b.reservePct > b.targetPct) return "Резерв не может быть больше цели заряда"
         if (b.etaCharge <= 0 || b.etaCharge > 1 || b.etaDischarge <= 0 || b.etaDischarge > 1) return "КПД заряда и разряда — больше 0 и не больше 100%"
+        // Пределы те же, что при чтении настроек: значение за ними при следующей загрузке молча стало бы значением по умолчанию.
+        if (config.ratedPowerW !in 0.0..10_000_000.0) return "Номинальная мощность инвертора — от 0 до 10 000 000 Вт"
+        if (b.idleW !in 0.0..10_000.0) return "Порог «ожидания» АКБ — от 0 до 10 000 Вт"
+        if (b.maxChargeW !in 0.0..10_000_000.0 || b.maxDischargeW !in 0.0..10_000_000.0) return "Пределы мощности АКБ — от 0 до 10 000 000 Вт"
+        if (b.etaInverter <= 0 || b.etaInverter > 1) return "КПД инвертора — больше 0 и не больше 100%"
         val g = config.grid
+        if (g.nominalV !in 1.0..100_000.0) return "Номинальное напряжение сети — от 1 до 100 000 В"
+        if (g.absentBelowV > 100_000.0) return "Порог «сети нет» — не больше 100 000 В"
         if (!(g.absentBelowV < g.lowCritV && g.lowCritV < g.lowWarnV && g.lowWarnV < g.highWarnV && g.highWarnV < g.highCritV))
             return "Пороги напряжения сети должны идти по возрастанию: «нет сети» < авария < предупреждение < предупреждение < авария"
         if (g.warnHz >= g.critHz) return "Порог предупреждения по частоте должен быть меньше порога аварии"
@@ -76,6 +83,9 @@ internal class EnergyDraft(val original: TileEntity, initial: EnergyConfig? = nu
         .put("original", JSONObject().put("id", original.id).put("config", original.config).put("title", original.title))
         .put("title", title)
         .put("config", config.toJson())
+        // Без правок черновик после поворота — снова исходная плитка: перевод в JSON и обратно нормализует значения и
+        // теряет пометку «настроена более новой версией», и выход спросил бы о несуществующих изменениях.
+        .put("changed", config != originalConfig)
         .toString()
 
     companion object {
@@ -85,7 +95,12 @@ internal class EnergyDraft(val original: TileEntity, initial: EnergyConfig? = nu
             val saved = json.getJSONObject("original")
             if (saved.optString("id") != original.id || saved.optString("config") != original.config ||
                 saved.optString("title") != original.title) return null
-            return EnergyDraft(original, EnergyConfig.fromJson(json.getJSONObject("config")), json.optString("title"))
+            val title = json.optString("title")
+            val draft = EnergyDraft(original, title = title)
+            // Плитка более новой версии только читается: черновик не подменяется версией этой сборки (иначе после поворота
+            // запрет сохранения пропал бы и «Сохранить» переписало бы новый формат старым).
+            if (draft.originalConfig.readOnly || !json.optBoolean("changed", true)) return draft
+            return EnergyDraft(original, EnergyConfig.fromJson(json.getJSONObject("config")), title)
         }
     }
 }

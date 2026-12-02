@@ -54,7 +54,7 @@ internal class EnergyCenterCard(context: Context) : FrameLayout(context), Modern
     private fun showDemo(config: EnergyConfig) {
         val scenario = EnergyDemo.scenario(config.demo.scenario)
         val now = SystemClock.elapsedRealtime()
-        if (demoScenario != scenario.id) { demoScenario = scenario.id; demoStartedAt = now; demoMemory.sources.clear() }
+        if (demoScenario != scenario.id) { demoScenario = scenario.id; demoStartedAt = now; demoMemory.reset() }
         val step = EnergyDemo.stepAt(scenario, (now - demoStartedAt) / 1_000L)
         flow.bind(EnergyDemo.state(config, scenario, step, demoMemory, now, System.currentTimeMillis()))
     }

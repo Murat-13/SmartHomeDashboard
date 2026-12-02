@@ -44,6 +44,8 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
     internal fun unitOf(id: String): String? = model.entityAttributes[id]?.optString("unit_of_measurement")?.takeIf { it.isNotBlank() }
     private val memory = EnergyMemory()
     private val demoMemory = EnergyMemory()
+    /** Числовые поля, где сейчас не число (подписи полей). */
+    private val badNumbers = LinkedHashSet<String>()
     private lateinit var rolesBox: LinearLayout
     private lateinit var batteriesBox: LinearLayout
     private lateinit var previewNote: TextView
@@ -144,7 +146,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
             isChecked = draft.config.demo.enabled
             setOnCheckedChangeListener { _, checked ->
                 draft.update { it.copy(demo = it.demo.copy(enabled = checked)) }
-                demoStartedAt = SystemClock.elapsedRealtime()
+                demoStartedAt = SystemClock.elapsedRealtime(); demoMemory.reset()
                 render()
             }
         })
@@ -158,7 +160,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
                     val picked = items[position].id
                     if (picked == draft.config.demo.scenario) return
                     draft.update { it.copy(demo = it.demo.copy(scenario = picked)) }
-                    demoStartedAt = SystemClock.elapsedRealtime()
+                    demoStartedAt = SystemClock.elapsedRealtime(); demoMemory.reset()
                     render()
                 }
                 override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -180,7 +182,12 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
             side.addView(kit.input(plain(value), hint).apply {
                 this.tag = tag
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-                addTextChangedListener(kit.watcher { text -> BatteryFormat.number(text)?.let { onChange(it); render() } })
+                // Пустое или нечисловое поле не меняет черновик, но и сохранить не даёт: иначе ушло бы прежнее значение, а поле
+                // выглядело бы пустым.
+                addTextChangedListener(kit.watcher { text ->
+                    val value = BatteryFormat.number(text)?.takeIf { it.isFinite() }
+                    if (value == null) badNumbers.add(label) else { badNumbers.remove(label); onChange(value); render() }
+                })
             })
         }
         fun choice(label: String, tag: String, titles: List<String>, selected: Int, onPick: (Int) -> Unit) {
@@ -543,6 +550,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
 
     internal fun save(): Boolean {
         if (!requireAdmin()) return false
+        badNumbers.firstOrNull()?.let { Toast.makeText(this, "Введите число: «$it»", Toast.LENGTH_LONG).show(); return false }
         draft.validationError()?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show(); return false }
         val latest = tileManager.loadTiles().find { it.id == draft.original.id }
         if (latest == null || latest != draft.original) {

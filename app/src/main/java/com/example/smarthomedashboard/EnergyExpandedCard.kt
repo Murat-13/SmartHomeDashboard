@@ -152,10 +152,32 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         }
     }
 
+    private var overviewBox: LinearLayout? = null
+    private var overviewWide = true
+
+    /**
+     * Обзор: схема слева и список справа (широкая карточка) или схема 16:9 сверху и список под ней (узкая). Страница
+     * строится до первой разметки, когда размер ещё неизвестен, — поэтому раскладка меняется по настоящему размеру.
+     */
+    private fun arrangeOverview(wide: Boolean) {
+        val box = overviewBox ?: return
+        overviewWide = wide
+        box.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        box.getChildAt(0).layoutParams = if (wide) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.75f)
+            else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        box.getChildAt(1).layoutParams = if (wide) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(14) }
+            else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val wide = w >= h
+        if (w > 0 && overviewBox != null && wide != overviewWide) post { arrangeOverview(wide) }
+    }
+
     private fun build(tab: Tab): View = when (tab) {
         Tab.OVERVIEW -> {
-            val wide = width == 0 || width >= height
-            val box = LinearLayout(context).apply { orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
+            val box = LinearLayout(context)
             // Касание узла схемы ведёт к его подробностям (а не отправляет команду).
             flow.setOnTouchListener { view, event ->
                 if (event.actionMasked == MotionEvent.ACTION_UP) { view.performClick(); flow.zoneAt(event.x, event.y)?.let { openZone(it) } }
@@ -163,14 +185,15 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
             }
             val frame = object : FrameLayout(context) {
                 override fun onMeasure(w: Int, h: Int) {
-                    if (wide) super.onMeasure(w, h)
+                    if (overviewWide) super.onMeasure(w, h)
                     else super.onMeasure(w, MeasureSpec.makeMeasureSpec((MeasureSpec.getSize(w) * 9f / 16f).toInt(), MeasureSpec.EXACTLY))
                 }
             }
             frame.addView(flow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            box.addView(frame, if (wide) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.75f) else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            box.addView(scroll(Tab.OVERVIEW), if (wide) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(14) }
-                else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
+            box.addView(frame)
+            box.addView(scroll(Tab.OVERVIEW))
+            overviewBox = box
+            arrangeOverview(width == 0 || width >= height)
             box
         }
         Tab.STATS -> {

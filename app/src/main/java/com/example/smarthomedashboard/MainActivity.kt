@@ -481,6 +481,7 @@ class MainActivity : AppCompatActivity() {
         pillHandler.removeCallbacksAndMessages(null)
         panelController.rememberForRecreation(isChangingConfigurations)
         panelController.clearPanelInteractions()
+        panelController.detachEnergy()
         idleHandler.removeCallbacks(idleRunnable)
         clockHandler.removeCallbacks(clockRunnable)
         haTokenRequest++

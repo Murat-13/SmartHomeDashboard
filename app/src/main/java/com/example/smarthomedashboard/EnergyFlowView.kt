@@ -1147,7 +1147,11 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     }
 
     private fun updateAnimation() {
+        frameHandler.removeCallbacks(heatRecheck)
         val run = mayAnimate() && wantsFrames()
+        // Перегрев снимается без события для плитки: пока он есть, плитка изредка проверяет сама, иначе осталась бы
+        // неподвижной до следующей смены данных.
+        if (!run && LightMode.hot && fps != EnergyConfig.Fps.OFF && isAttachedToWindow) frameHandler.postDelayed(heatRecheck, HEAT_RECHECK_MS)
         if (!mayAnimate() && state != null) settleQuietly()
         if (run == running) return
         running = run
@@ -1162,6 +1166,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         socShown = socTarget; lightShown = lightTarget
         wires.forEach { w -> w.level = if (w.targetActive) 1f else 0f; w.wave = if (w.wantWave) 1f else 0f }
     }
+
+    private val heatRecheck = Runnable { updateAnimation() }
 
     /** Свой кадр: если окно давно не рисовалось (или частота выбрана вручную). */
     private val ownFrame = object : Runnable {
@@ -1255,6 +1261,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         PanelMotion.remove(this)
         viewTreeObserver.removeOnPreDrawListener(windowFrame)
         stopAnimation()
+        frameHandler.removeCallbacks(heatRecheck)
         super.onDetachedFromWindow()
     }
 
@@ -1279,6 +1286,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         const val MIN_TEXT_DP = 11f
         /** «Авто»: свой кадр, если окно не рисовалось столько мс (10 кадров/с); при разговоре и в облегчённом режиме — реже. */
         const val AUTO_OWN_MS = 100L
+        /** Пока планшет перегрет, плитка раз в столько проверяет, не пора ли снова двигать точки. */
+        const val HEAT_RECHECK_MS = 5_000L
         const val AUTO_BUSY_MS = 150L
         val BG_TOP = Color.rgb(13, 26, 44)
         val BG_MID = Color.rgb(9, 18, 32)

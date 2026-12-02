@@ -1925,6 +1925,11 @@ internal class DashboardPanelController(
         sensorExpansion.clear()
     }
 
+    /** Экран уничтожен: хаб «Энергоцентра» (живёт во ViewModel) больше не зовёт эту панель. */
+    fun detachEnergy() {
+        if (viewModel.energy.onChanged == ::energyChanged) viewModel.energy.onChanged = null
+    }
+
     fun clearPanelInteractions() = clearPanel(keepModernGroup = false)
 
     private fun clearPanel(keepModernGroup: Boolean) {
