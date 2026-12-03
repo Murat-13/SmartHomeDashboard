@@ -14,7 +14,6 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
@@ -79,6 +78,7 @@ class SettingsActivity : PinProtectedActivity() {
     private var probe: HomeAssistantWebSocket? = null
     private var probeAttempt = 0
     private val probeHandler = Handler(Looper.getMainLooper())
+    private var settingsRail: SettingsHub.RailList? = null
     private var section = 0
     private val sectionIds = intArrayOf(R.id.sectionConnections, R.id.sectionScreen, R.id.sectionSecurity,
         R.id.sectionDevice, R.id.sectionAbout)
@@ -211,8 +211,10 @@ class SettingsActivity : PinProtectedActivity() {
         val compact = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         if (compact) scroll.layoutParams.width = resources.getDimensionPixelSize(R.dimen.modern_nav_width_compact)
         scroll.removeAllViews()
-        scroll.addView(SettingsHub.railList(this, SettingsHub.pageForSection(initial)?.key ?: "connections") { showSection(it) }
-            .apply { id = R.id.settingsNav })
+        val rail = SettingsHub.railList(this, SettingsHub.pageForSection(initial)?.key ?: "connections", ::showSection)
+        rail.id = R.id.settingsNav
+        settingsRail = rail
+        scroll.addView(rail)
         SettingsHub.keepRailScroll(this, scroll)
         // Открыты с отдельного экрана меню: свечение начинается с его цвета и перетекает в цвет раздела.
         fromPage(intent)?.let { ModernBackdrop.of(this)?.setHue(ModernUi.color(this, it.hue), animate = false); sectionShownOnce = true }
@@ -228,7 +230,7 @@ class SettingsActivity : PinProtectedActivity() {
         // свечение перетекает с его цвета.
         if (intent.hasExtra(EXTRA_SECTION)) {
             fromPage(intent)?.let { from ->
-                (findViewById<View?>(R.id.settingsNav) as? SettingsHub.RailList)?.moveTo(SettingsHub.pages.indexOf(from), animate = false)
+                settingsRail?.moveTo(SettingsHub.pages.indexOf(from), animate = false)
                 ModernBackdrop.of(this)?.setHue(ModernUi.color(this, from.hue), animate = false)
             }
             showSection(intent.getIntExtra(EXTRA_SECTION, section).coerceIn(sectionIds.indices))
@@ -245,7 +247,7 @@ class SettingsActivity : PinProtectedActivity() {
             if (animate) scroll.getChildAt(0)?.let { SettingsHub.reveal(it) }
         }
         val page = SettingsHub.pageForSection(index) ?: return
-        findViewById<LinearLayout?>(R.id.settingsNav)?.let { SettingsHub.select(this, it, page.key, animate) }
+        settingsRail?.let { SettingsHub.select(this, it, page.key, animate) }
         // Заголовок раздела и цвет свечения: у каждого раздела свой, чтобы сразу было видно, где вы.
         val hue = ModernUi.color(this, page.hue)
         findViewById<TextView?>(R.id.settingsHeading)?.text = page.title

@@ -162,7 +162,7 @@ internal object SettingsHub {
     }
 
     /** Список разделов без прокрутки — для экранов, где прокрутка уже есть в разметке («Настройки»). */
-    fun railList(activity: Activity, current: String, onSection: ((Int) -> Unit)?): LinearLayout {
+    fun railList(activity: Activity, current: String, onSection: ((Int) -> Unit)?): RailList {
         val compact = compact(activity)
         val res = activity.resources
         val list = RailList(activity).apply {
