@@ -25,7 +25,14 @@ class TabletActivity : PinProtectedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(build())
+        setContentView(SettingsHub.screen(this, "tablet", build()))
+    }
+
+    // Экран не пересоздаётся при повороте (configChanges): меню и колонку собираем заново под новую ориентацию.
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        setContentView(SettingsHub.screen(this, "tablet", build()))
+        render()
     }
 
     override fun onResume() {
@@ -34,9 +41,7 @@ class TabletActivity : PinProtectedActivity() {
     }
 
     private fun build(): View {
-        val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
-        column.addView(ModernUi.header(this, "Планшет"))
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(ModernUi.secondary(this, "Что мешает панели работать круглосуточно, что этот планшет умеет с видео и что приложение решило для каждой камеры. Опыт " +
             "показа запоминается и переживает перезапуск; после обновления Android или приложения он собирается заново."))
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "tablet_content" }
@@ -47,12 +52,7 @@ class TabletActivity : PinProtectedActivity() {
             render()
         }.apply { tag = "tablet_refresh" })
         column.addView(ModernUi.secondaryButton(this, "Забыть опыт") { forget() }.apply { tag = "tablet_forget" })
-        column.addView(gap())
-        column.addView(ModernUi.secondaryButton(this, "Готово") { finish() }.apply { tag = "tablet_done" })
-        return ScrollView(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@TabletActivity, R.color.modern_background))
-            addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
+        return column
     }
 
     private fun render() {
@@ -242,12 +242,9 @@ class TabletActivity : PinProtectedActivity() {
         val d = resources.displayMetrics.density
         val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; this.tag = tag; setPadding(0, (8 * d).toInt(), 0, 0) }
         items.forEachIndexed { i, item ->
-            val button = android.widget.Button(this).apply {
-                text = item; isAllCaps = false; this.tag = "${tag}_$i"; minHeight = (48 * d).toInt()
-                background = BatteryModernCard.rounded(if (i == selected) android.graphics.Color.argb(90, 95, 168, 211)
-                    else android.graphics.Color.argb(40, 30, 44, 56), 10 * d, android.graphics.Color.argb(if (i == selected) 220 else 70, 95, 168, 211))
-                setTextColor(android.graphics.Color.WHITE)
-                setOnClickListener { onPick(i) }
+            val button = ModernUi.choice(this, item) { onPick(i) }.apply {
+                this.tag = "${tag}_$i"
+                isSelected = i == selected
             }
             line.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (6 * d).toInt() })
         }

@@ -3,7 +3,6 @@ package com.example.smarthomedashboard
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
@@ -16,11 +15,9 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.widget.SwitchCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.smarthomedashboard.data.TileManager
 import kotlinx.coroutines.Job
@@ -84,10 +81,9 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(9, 14, 20))
             setPadding(kit.dp(16), kit.dp(12), kit.dp(16), 0)
         }
-        root.addView(kit.label("Энергоцентр — настройка", 22f, bold = true))
+        root.addView(ModernUi.topBar(this, "Энергоцентр") { leave() })
         if (draft.config.readOnly) root.addView(kit.label("Эта плитка настроена более новой версией приложения: менять её здесь нельзя, чтобы ничего не потерять.", 15f)
             .apply { setTextColor(EnergyFlowView.AMBER); tag = "ec_readonly" })
         root.addView(kit.hintBar(UserHints.Hint.ENERGY_CENTER_EDITOR,
@@ -125,12 +121,12 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
 
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(if (landscape) kit.dp(16) else 0, 0, 0, kit.dp(12))
+            setPadding(kit.dp(8), 0, kit.dp(8), kit.dp(12))
         }
         buildSide(side)
-        body.addView(ScrollView(this).apply { tag = "ec_side_scroll"; addView(side) },
-            if (landscape) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-            else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        body.addView(ModernUi.sideCard(this, ScrollView(this).apply { tag = "ec_side_scroll"; addView(side) }),
+            if (landscape) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = kit.dp(16) }
+            else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = kit.dp(12) })
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(kit.footer("ec", { leave() }, { save() }))
         setContentView(root)
@@ -139,10 +135,9 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
 
     private fun demoControls(): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(SwitchCompat(this).apply {
+        box.addView(ModernUi.plainSwitch(this).apply {
             tag = "ec_demo"
             text = "Демонстрация вместо данных дома"
-            setTextColor(Color.WHITE)
             isChecked = draft.config.demo.enabled
             setOnCheckedChangeListener { _, checked ->
                 draft.update { it.copy(demo = it.demo.copy(enabled = checked)) }
@@ -151,7 +146,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
             }
         })
         val items = EnergyDemo.scenarios
-        box.addView(Spinner(this).apply {
+        box.addView(ModernUi.spinner(this).apply {
             tag = "ec_demo_scenario"
             adapter = kit.whiteAdapter(items.map { "${it.id} · ${it.title}" })
             setSelection(items.indexOfFirst { it.id == draft.config.demo.scenario }.coerceAtLeast(0))
@@ -192,7 +187,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
         }
         fun choice(label: String, tag: String, titles: List<String>, selected: Int, onPick: (Int) -> Unit) {
             side.addView(kit.label(label, 14f))
-            side.addView(Spinner(this).apply {
+            side.addView(ModernUi.spinner(this).apply {
                 this.tag = tag
                 adapter = kit.whiteAdapter(titles)
                 setSelection(selected.coerceIn(0, titles.lastIndex))
@@ -206,10 +201,9 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
                 }
             })
         }
-        fun toggle(label: String, tag: String, value: Boolean, onChange: (Boolean) -> Unit) = side.addView(SwitchCompat(this).apply {
+        fun toggle(label: String, tag: String, value: Boolean, onChange: (Boolean) -> Unit) = side.addView(ModernUi.plainSwitch(this).apply {
             this.tag = tag
             text = label
-            setTextColor(Color.WHITE)
             isChecked = value
             setOnCheckedChangeListener { _, checked -> onChange(checked); render() }
         })
@@ -407,10 +401,9 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
                 })
                 row.addView(buttons)
                 if (def.kind != EnergyRoles.Kind.TEXT) {
-                    row.addView(SwitchCompat(this).apply {
+                    row.addView(ModernUi.plainSwitch(this).apply {
                         tag = "ec_source_invert_$index"
                         text = if (def.kind == EnergyRoles.Kind.BINARY) "Наоборот: «выкл» у датчика — это «да»" else "Обратный знак"
-                        setTextColor(Color.WHITE)
                         isChecked = source.invert
                         setOnCheckedChangeListener { _, checked -> role = role.copy(sources = role.sources.toMutableList().also { it[index] = it[index].copy(invert = checked) }) }
                     })
@@ -581,11 +574,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
 
     internal fun leave() {
         if (!::draft.isInitialized || !draft.isDirty) { finish(); return }
-        kit.show(AlertDialog.Builder(this).setTitle("Сохранить изменения?")
-            .setMessage("Настройки «${draft.title}» пока не записаны.")
-            .setPositiveButton("Сохранить") { _, _ -> save() }
-            .setNegativeButton("Не сохранять") { _, _ -> finish() }
-            .setNeutralButton("Продолжить редактирование", null).create())
+        kit.show(ModernUi.leaveDialog(this, "Настройки «${draft.title}» пока не записаны.", { save() }, { finish() }))
     }
 
     private fun openTileSettings() {

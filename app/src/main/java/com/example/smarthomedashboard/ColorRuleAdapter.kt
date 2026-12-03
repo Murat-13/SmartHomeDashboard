@@ -103,7 +103,7 @@ class ColorRuleAdapter(
             val drawable = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 setColor(color)
-                setStroke((2 * res.displayMetrics.density).toInt(), Color.WHITE)
+                setStroke((res.displayMetrics.density).toInt().coerceAtLeast(1), ModernUi.color(view.context, R.color.modern_text_hint))
                 cornerRadius = res.getDimension(R.dimen.modern_radius_control)
             }
             view.background = drawable
@@ -120,9 +120,11 @@ class ColorRuleAdapter(
             "#FF4CAF50", "#FFF44336", "#FF2196F3", "#FFFFEB3B", "#FF9C27B0", "#FFFF9800", "#FF00BCD4", "#FFFFFFFF"
         )
 
+        val density = context.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
         val gridLayout = GridLayout(context).apply {
             columnCount = 8
-            setPadding(20, 20, 20, 20)
+            setPadding(dp(20), dp(12), dp(20), dp(4))
         }
 
         val dialog = AlertDialog.Builder(context)
@@ -133,19 +135,22 @@ class ColorRuleAdapter(
 
         for (color in colors) {
             val colorView = View(context).apply {
-                val size = 90
+                val size = dp(40)
                 val params = GridLayout.LayoutParams().apply {
                     width = size
                     height = size
-                    setMargins(8, 8, 8, 8)
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
                 }
                 layoutParams = params
                 
                 val drawable = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     setColor(color.toColorInt())
-                    setStroke(if (color.equals(currentColor, ignoreCase = true)) 4 else 1, Color.WHITE)
-                    cornerRadius = 6f
+                    // Выбранный цвет — бирюзовой рамкой, как выбранное в остальных экранах.
+                    val chosen = color.equals(currentColor, ignoreCase = true)
+                    setStroke(if (chosen) dp(2) else dp(1).coerceAtLeast(1),
+                        ModernUi.color(context, if (chosen) R.color.modern_accent else R.color.modern_hairline))
+                    cornerRadius = dp(8).toFloat()
                 }
                 background = drawable
 

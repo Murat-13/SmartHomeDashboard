@@ -62,6 +62,9 @@ class TileButtonResources : ShadowResources() {
 @Config(manifest = Config.NONE, sdk = [28], shadows = [TileButtonResources::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class TileButtonFactoryTest {
+    /** Проверяет путь кнопок Classic (в приложении все кнопки — Modern, см. [ClassicPathRule]). */
+    @get:org.junit.Rule val classicPath = ClassicPathRule()
+
     private val activity by lazy {
         Robolectric.buildActivity(MainActivity::class.java).get().apply {
             pinGestureFixture(this)
@@ -196,7 +199,7 @@ class TileButtonFactoryTest {
         assertEquals("Моя кнопка", button.text.toString())
         assertEquals("broken-id", button.tag)
         assertEquals(160, button.layoutParams.width)
-        assertEquals(0xFF424242.toInt(), tint(button))
+        assertEquals(ButtonCommandAppearance.OFF, tint(button))
         assertNull(org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
         button.performClick()
         assertTrue(socket.messages.isEmpty())
@@ -211,14 +214,15 @@ class TileButtonFactoryTest {
         assertTrue(button.background is GradientDrawable)
         assertEquals(16f * activity.resources.displayMetrics.density,
             (button.background as GradientDrawable).cornerRadius, 0f)
-        assertEquals(0.8f, button.alpha, 0f)
+        assertEquals("«Сумерки»: без общей прозрачности кнопки", 1f, button.alpha, 0f)
         assertEquals(8f, button.elevation, 0f)
-        assertEquals(0xFF424242.toInt(), tint(button))
+        assertEquals(ButtonCommandAppearance.OFF, tint(button))
     }
 
     @Test fun textAppearanceIsPreserved() {
         val button = create()
-        assertEquals(0xFFFFFFFF.toInt(), button.currentTextColor)
+        // «Сумерки»: состояние неизвестно — текст приглушённый (в покое — DuskTile.TEXT).
+        assertEquals(DuskTile.TEXT_SECONDARY, button.currentTextColor)
         assertEquals(14f * activity.resources.displayMetrics.scaledDensity, button.textSize, 0.001f)
         assertEquals(2, button.maxLines)
         assertEquals(TextUtils.TruncateAt.END, button.ellipsize)
@@ -228,29 +232,29 @@ class TileButtonFactoryTest {
 
     @Test fun normalButtonOnIsActive() {
         states["switch.test"] = "on"
-        assertEquals(0x8033CC33.toInt(), tint(create()))
+        assertEquals(ButtonCommandAppearance.ON, tint(create()))
     }
 
     @Test fun normalButtonOffAndAbsentStateAreInactive() {
         states["switch.test"] = "off"
-        assertEquals(0xFF424242.toInt(), tint(create()))
+        assertEquals(ButtonCommandAppearance.OFF, tint(create()))
         states.clear()
         assertEquals(ButtonCommandAppearance.UNAVAILABLE, tint(create()))
     }
 
     @Test fun groupIsActiveIfAnyMemberIsOn() {
         groups["tile"] = linkedMapOf("switch.first" to "off", "switch.second" to "on")
-        assertEquals(0x8033CC33.toInt(), tint(create(tile(type = "group",
+        assertEquals(ButtonCommandAppearance.ON, tint(create(tile(type = "group",
             config = """{"entity_ids":["switch.first","switch.second"]}"""))))
     }
 
     @Test fun groupOffEmptyAndAbsentAreInactive() {
         groups["tile"] = linkedMapOf("switch.first" to "off")
-        assertEquals(0xFF424242.toInt(), tint(create(tile(type = "group"))))
+        assertEquals(ButtonCommandAppearance.OFF, tint(create(tile(type = "group"))))
         groups["tile"] = linkedMapOf()
-        assertEquals(0xFF424242.toInt(), tint(create(tile(type = "group"))))
+        assertEquals(ButtonCommandAppearance.OFF, tint(create(tile(type = "group"))))
         groups.clear()
-        assertEquals(0xFF424242.toInt(), tint(create(tile(type = "group"))))
+        assertEquals(ButtonCommandAppearance.OFF, tint(create(tile(type = "group"))))
     }
 
     @Test fun backgroundsRemainIndependentDuringTintUpdates() {
@@ -259,12 +263,12 @@ class TileButtonFactoryTest {
         states["switch.test"] = "off"
         val second = create(tile(id = "second"))
         assertNotSame(first.background, second.background)
-        assertEquals(0x8033CC33.toInt(), tint(first))
-        assertEquals(0xFF424242.toInt(), tint(second))
+        assertEquals(ButtonCommandAppearance.ON, tint(first))
+        assertEquals(ButtonCommandAppearance.OFF, tint(second))
         second.background.setTint(0xFF2196F3.toInt())
-        assertEquals(0x8033CC33.toInt(), tint(first))
+        assertEquals(ButtonCommandAppearance.ON, tint(first))
         first.isPressed = true
-        assertEquals(0x8033CC33.toInt(), tint(first))
+        assertEquals(ButtonCommandAppearance.ON, tint(first))
     }
 
     @Test fun ordinaryClickUsesExistingHandlerAndPendingColorsUntilFact() {
@@ -372,7 +376,7 @@ class TileButtonFactoryTest {
     @Test fun malformedGroupTapAndLongPressDoNotCrashOrSendCommands() {
         val socket = recordingSocket()
         val button = create(tile(type = "group", config = "broken"))
-        assertEquals(0xFF424242.toInt(), tint(button))
+        assertEquals(ButtonCommandAppearance.OFF, tint(button))
         assertNull(org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
         tap(button)
         assertTrue(socket.messages.isEmpty())
@@ -487,7 +491,7 @@ class TileButtonFactoryTest {
             invoke("updateTilesForEntity", "switch.test", if (it % 2 == 0) "on" else "off", null)
         }
         assertNull(org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
-        assertEquals(0x8033CC33.toInt(), tint(panel.getChildAt(1) as Button))
+        assertEquals(ButtonCommandAppearance.ON, tint(panel.getChildAt(1) as Button))
         val manager = com.example.smarthomedashboard.data.TileManager(activity)
         assertEquals(listOf(bad, good, brokenGroup), manager.loadTiles())
     }

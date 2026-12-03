@@ -13,7 +13,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import androidx.core.content.ContextCompat
 import java.io.IOException
 import java.net.InetAddress
 
@@ -47,17 +46,14 @@ class CopyOutActivity : PinProtectedActivity(), PanelIdle.Busy {
 
     private fun build(): View {
         val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
-        val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(820); setPadding(pad, pad, pad, pad) }
-        column.addView(ModernUi.header(this, "Скопировать на другой планшет"))
+        val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(820); setPadding(pad, 0, pad, pad) }
+        column.addView(ModernUi.topBar(this, "Скопировать на другой планшет") { finish() }.apply { findViewWithTag<android.view.View>("modern_back").tag = "copy_done" })
         column.addView(ModernUi.secondary(this, "Копируются плитки, страницы, адреса Home Assistant и настройки панели — как в файле копии. Вход в Home Assistant, " +
             "пароли камер, ключ Яндекса и PIN не копируются."))
         column.addView(gap())
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "copy_out" }
         column.addView(content)
-        column.addView(gap(20))
-        column.addView(ModernUi.secondaryButton(this, "Готово") { finish() }.apply { tag = "copy_done" })
         return FrameLayout(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@CopyOutActivity, R.color.modern_background))
             addView(ScrollView(this@CopyOutActivity).apply { addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL)) })
         }

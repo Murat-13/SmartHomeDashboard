@@ -35,9 +35,9 @@ internal object SensorBackgroundRenderer {
             }
 
             // Без сработавшего правила фон одинаковый для всех плиток, независимо от названия.
-            child.setBackgroundColor((finalColor ?: "#80333333").toColorInt())
+            child.setBackgroundColor(finalColor?.toColorInt() ?: DuskTile.BODY)
         } catch (_: Exception) {
-            child.setBackgroundColor("#80333333".toColorInt())
+            child.setBackgroundColor(DuskTile.BODY)
         }
     }
 }

@@ -84,11 +84,8 @@ class TileSettingsActivity : PinProtectedActivity() {
         btnEditChildren = findViewById(R.id.btnEditChildren)
         etButtonSize = findViewById(R.id.etButtonSize)
 
-        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, resources.getStringArray(R.array.tile_types)) {
-            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
-                super.getView(position, convertView, parent).also { (it as TextView).setTextColor(android.graphics.Color.WHITE) }
-        }
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        val adapter = ArrayAdapter(this, R.layout.modern_spinner_item, resources.getStringArray(R.array.tile_types))
+        adapter.setDropDownViewResource(R.layout.modern_spinner_dropdown_item)
         spinnerType.adapter = adapter
 
         val typeHint = findViewById<View>(R.id.tileTypeHint)
@@ -156,7 +153,6 @@ class TileSettingsActivity : PinProtectedActivity() {
         initializeSensorEditor(savedInstanceState)
         initializeStyleEditor(savedInstanceState)
         updateTypeHint()
-        findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar).navigationIcon?.setTint(android.graphics.Color.WHITE)
 
         btnSelectSensors.setOnClickListener {
             val intent = Intent(this, SensorPickerActivity::class.java)
@@ -390,7 +386,7 @@ class TileSettingsActivity : PinProtectedActivity() {
                 // Иконка — только если её меняли на этом экране; иначе config остаётся как был.
                 ModernIcon.writeIfChanged(existingConfig, it.icon, it.iconChanged)
                 if (type == "button") {
-                    if (it.style == TileButtonStyle.MODERN && !it.powerEditor.validate()) return null
+                    if ((TileButtonStyle.allModern || it.style == TileButtonStyle.MODERN) && !it.powerEditor.validate()) return null
                     if (it.powerEditor.changed || powerDraftChanged) it.powerEditor.config.writeTo(existingConfig)
                 }
             }

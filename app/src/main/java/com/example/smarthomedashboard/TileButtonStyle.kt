@@ -28,7 +28,17 @@ internal enum class TileButtonStyle(val key: String) {
         /** Только для кнопок и групп; сенсоры не получают переключателя стиля. */
         fun supports(type: String) = type == "button" || type == "group"
 
-        fun isModern(type: String, config: String) = supports(type) && of(config) == MODERN
+        /**
+         * Рисуется ли плитка как Modern. С «Сумерками» (решение владельца 02.12.2026) — все кнопки и группы:
+         * записанный стиль ([of]) хранится как был, но вид и окно группы у всех одни.
+         */
+        fun isModern(type: String, config: String) = supports(type) && (allModern || of(config) == MODERN)
+
+        /**
+         * Все кнопки как Modern (в приложении всегда true). Путь Classic остаётся в коде, его прежние тесты
+         * выключают переключатель и проверяют его как раньше.
+         */
+        @Volatile internal var allModern = true
 
         /** Меняет только ключ стиля, остальные (в том числе неизвестные) поля config не трогает. */
         fun write(config: JSONObject, style: TileButtonStyle) {

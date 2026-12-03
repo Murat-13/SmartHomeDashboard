@@ -134,6 +134,8 @@ class SmartHomeApp : Application() {
         }
         registerActivityLifecycleCallbacks(SystemBarInsets.callbacks)
         registerActivityLifecycleCallbacks(PanelIdle.callbacks)
+        // Фон меню «Сумерки»: свечение раздела (только экраны с темой Modern).
+        registerActivityLifecycleCallbacks(ModernBackdrop.callbacks)
         // Профиль планшета (docs/diagnostics-tz.md, часть 2): опыт показа видео прошлых запусков.
         TabletProfile.load(this)
         // Облегчённый режим (решение 4) и нагрев.

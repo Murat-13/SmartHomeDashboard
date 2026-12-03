@@ -10,22 +10,17 @@
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="@color/modern_background"
-        app:navigationContentDescription="Назад"
-        app:navigationIcon="?attr/homeAsUpIndicator"
-        app:title="@string/tile_settings_title"
-        app:titleTextColor="@color/modern_text_primary" />
+        android:layout_height="@dimen/modern_bar_height"
+        app:title="@string/tile_settings_title" />
 
     <com.google.android.material.tabs.TabLayout
         android:id="@+id/editorTabs"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/modern_background"
-        app:tabIndicatorColor="@color/modern_accent"
-        app:tabMode="fixed"
-        app:tabSelectedTextColor="@color/modern_accent"
-        app:tabTextColor="@color/modern_text_secondary" />
+        android:paddingStart="@dimen/modern_space_m"
+        app:tabGravity="start"
+        app:tabMode="scrollable"
+        app:tabIndicatorFullWidth="false" />
 
     <ScrollView
         android:id="@+id/editorScroll"
@@ -76,7 +71,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/modern_space_s"
-                    android:background="@drawable/bg_hint"
+                    android:background="@drawable/modern_bg_hint"
                     android:orientation="horizontal"
                     android:paddingStart="12dp"
                     android:paddingEnd="4dp">
@@ -89,8 +84,7 @@
                         android:layout_weight="1"
                         android:paddingTop="12dp"
                         android:paddingBottom="12dp"
-                        android:textColor="@color/modern_text_secondary"
-                        android:textSize="14sp" />
+                        android:textAppearance="@style/TextAppearance.Modern.Secondary" />
 
                     <ImageButton
                         android:id="@+id/btnTileTypeHintClose"
@@ -100,7 +94,7 @@
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="Закрыть подсказку"
                         android:src="@drawable/ic_close"
-                        app:tint="#99FFFFFF" />
+                        app:tint="@color/modern_text_secondary" />
                 </LinearLayout>
 
                 <TextView
@@ -141,40 +135,41 @@
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
                         android:text="Стиль"
-                        android:textAppearance="@style/TextAppearance.Modern.Title" />
+                        android:textAppearance="@style/TextAppearance.Modern.Title"
+                        android:visibility="gone" />
 
+                    <!-- «Сумерки», этап 3: Classic и Modern рисуются одинаково, выбор скрыт. Поле стиля в настройках
+                         плитки читается и пишется как раньше (старые настройки сохраняются без изменений). -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal">
+                        android:orientation="horizontal"
+                        android:visibility="gone">
 
-                        <Button
+                        <android.widget.Button
                             android:id="@+id/btnStyleClassic"
+                            style="@style/Widget.Modern.Choice"
                             android:layout_width="0dp"
-                            android:layout_height="48dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
-                            android:text="Classic"
-                            android:textAllCaps="false"
-                            android:textColor="#FFFFFF" />
+                            android:text="Classic" />
 
-                        <Button
+                        <android.widget.Button
                             android:id="@+id/btnStyleModern"
+                            style="@style/Widget.Modern.Choice"
                             android:layout_width="0dp"
-                            android:layout_height="48dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginStart="4dp"
                             android:layout_weight="1"
-                            android:text="Modern"
-                            android:textAllCaps="false"
-                            android:textColor="#FFFFFF" />
+                            android:text="Modern" />
                     </LinearLayout>
 
                     <FrameLayout
                         android:id="@+id/buttonStylePreview"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:background="#0E1A26"
+                        android:background="@drawable/modern_bg_input"
                         android:minHeight="140dp"
                         android:padding="16dp" />
 
@@ -271,15 +266,9 @@
     <!-- Единые действия: удаление отдельно слева, отмена и сохранение справа. -->
     <LinearLayout
         android:id="@+id/sensorEditorFooter"
+        style="@style/Widget.Modern.ActionBar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/modern_surface"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="@dimen/modern_space_l"
-        android:paddingTop="@dimen/modern_space_s"
-        android:paddingEnd="@dimen/modern_space_l"
-        android:paddingBottom="@dimen/modern_space_s">
+        android:layout_height="wrap_content">
 
         <Button
             android:id="@+id/btnDelete"

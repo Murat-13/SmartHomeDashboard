@@ -12,7 +12,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 
 /**
  * Панель не запускается даже безопасно ([SafeStart.Mode.RESCUE], docs/reliability.md): экран без плиток и видео — с него можно проверить
@@ -63,7 +62,6 @@ class SafeStartActivity : AppCompatActivity() {
         }
         column.addView(ModernUi.caption(this, "Если никто не подойдёт, через ${RETRY_MS / 60_000} минут панель попробует открыться сама."))
         return FrameLayout(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@SafeStartActivity, R.color.modern_background))
             addView(ScrollView(this@SafeStartActivity).apply { addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL)) })
         }

@@ -203,8 +203,9 @@ internal object InverterModel {
     }
 
     private val RU = java.util.Locale("ru")
-    val SKY = 0xFF38BDF8.toInt()
-    val AMBER = 0xFFFFB547.toInt()
+    // «Сумерки»: от сети — спокойный серо-голубой (обычное дело), предупреждение — янтарь палитры.
+    val SKY = 0xFF8AA4C0.toInt()
+    val AMBER = DuskTile.WARNING
 }
 
 /**

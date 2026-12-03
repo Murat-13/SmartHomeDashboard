@@ -46,6 +46,9 @@ class SelectionResources : ShadowResources() {
 @Config(manifest = Config.NONE, sdk = [28], shadows = [SelectionResources::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class TileSettingsActivityTest {
+    /** Проверяет путь кнопок Classic (в приложении все кнопки — Modern, см. [ClassicPathRule]). */
+    @get:org.junit.Rule val classicPath = ClassicPathRule()
+
     private val context = RuntimeEnvironment.getApplication()
     private val manager = TileManager(context)
 

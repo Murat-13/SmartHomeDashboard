@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Стили Modern для настроек и редакторов. Главная панель их не использует и не меняется. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Тёмная тема экранов настроек/редакторов; подключается к экрану на его этапе. -->
     <style name="Theme.SmartHomeDashboard.Modern" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/modern_accent</item>
@@ -17,27 +17,165 @@
         <item name="android:textColorHint">@color/modern_text_hint</item>
         <item name="android:statusBarColor">@color/modern_background</item>
         <item name="android:navigationBarColor">@color/modern_background</item>
+        <!-- Шрифт меню — Onest. Задаётся базовыми textAppearance, а не android:fontFamily темы:
+             тот перебивал бы толщину (600) из стилей текста. Material-компоненты — через свои. -->
+        <item name="android:textAppearance">@style/TextAppearance.Modern.Base</item>
+        <item name="android:textAppearanceSmall">@style/TextAppearance.Modern.Base.Small</item>
+        <item name="android:textAppearanceMedium">@style/TextAppearance.Modern.Base.Medium</item>
+        <item name="android:textAppearanceLarge">@style/TextAppearance.Modern.Base.Large</item>
+        <item name="android:textAppearanceSmallInverse">@style/TextAppearance.Modern.Base.Small</item>
+        <item name="android:textAppearanceMediumInverse">@style/TextAppearance.Modern.Base.Medium</item>
+        <item name="android:textAppearanceLargeInverse">@style/TextAppearance.Modern.Base.Large</item>
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.Modern.M3.HeadlineSmall</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.Modern.M3.TitleLarge</item>
+        <item name="textAppearanceTitleMedium">@style/TextAppearance.Modern.M3.TitleMedium</item>
+        <item name="textAppearanceTitleSmall">@style/TextAppearance.Modern.M3.TitleSmall</item>
+        <item name="textAppearanceBodyLarge">@style/TextAppearance.Modern.M3.BodyLarge</item>
+        <item name="textAppearanceBodyMedium">@style/TextAppearance.Modern.M3.BodyMedium</item>
+        <item name="textAppearanceBodySmall">@style/TextAppearance.Modern.M3.BodySmall</item>
+        <item name="textAppearanceLabelLarge">@style/TextAppearance.Modern.M3.LabelLarge</item>
+        <item name="textAppearanceLabelMedium">@style/TextAppearance.Modern.M3.LabelMedium</item>
+        <item name="textAppearanceLabelSmall">@style/TextAppearance.Modern.M3.LabelSmall</item>
+        <item name="toolbarStyle">@style/Widget.Modern.Toolbar</item>
+        <item name="tabStyle">@style/Widget.Modern.Tabs</item>
+        <item name="materialButtonStyle">@style/Widget.Modern.Button.Secondary</item>
+        <item name="materialSwitchStyle">@style/Widget.Modern.Switch</item>
+        <item name="android:alertDialogTheme">@style/ThemeOverlay.Modern.Dialog</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.Modern.Dialog</item>
+    </style>
+
+    <!-- Диалоги: тёмная карточка, Onest, бирюзовые кнопки. Подключается и к android.app.AlertDialog. -->
+    <style name="ThemeOverlay.Modern.Dialog" parent="ThemeOverlay.Material3.Dialog.Alert">
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="fontFamily">@font/onest</item>
+        <item name="colorPrimary">@color/modern_accent</item>
+        <item name="colorAccent">@color/modern_accent</item>
+        <item name="colorSurface">@color/modern_surface</item>
+        <item name="colorOnSurface">@color/modern_text_primary</item>
+        <item name="android:colorBackground">@color/modern_surface</item>
+        <item name="android:textColorPrimary">@color/modern_text_primary</item>
+        <item name="android:textColorSecondary">@color/modern_text_secondary</item>
+        <item name="android:windowBackground">@drawable/modern_bg_dialog</item>
+        <item name="android:buttonBarButtonStyle">@style/Widget.Modern.DialogButton</item>
+        <item name="buttonBarButtonStyle">@style/Widget.Modern.DialogButton</item>
+        <item name="android:windowTitleStyle">@style/TextAppearance.Modern.DialogTitle</item>
+    </style>
+    <!-- Окно PIN (PinDialog): та же карточка диалога, ширина как у обычного диалога. Тема — с Material,
+         поэтому кнопки-«таблетки» работают и поверх главной панели со старой темой. -->
+    <style name="ThemeOverlay.Modern.Pin" parent="ThemeOverlay.Modern.Dialog">
+        <item name="android:windowMinWidthMajor">45%</item>
+        <item name="android:windowMinWidthMinor">80%</item>
+    </style>
+    <style name="Widget.Modern.DialogButton" parent="Widget.Material3.Button.TextButton.Dialog">
+        <item name="android:background">@drawable/modern_bg_text_button</item>
+        <item name="android:minHeight">@dimen/modern_touch_target</item>
+        <item name="android:paddingStart">@dimen/modern_space_l</item>
+        <item name="android:paddingEnd">@dimen/modern_space_l</item>
+        <item name="strokeWidth">0dp</item>
+        <item name="backgroundTint">@android:color/transparent</item>
+        <item name="android:textColor">@color/modern_accent</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">@dimen/modern_text_body</item>
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
+    </style>
+    <style name="TextAppearance.Modern.DialogTitle" parent="TextAppearance.AppCompat">
+        <item name="android:textSize">@dimen/modern_text_header</item>
+        <item name="android:textColor">@color/modern_text_primary</item>
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
+    </style>
+
+    <!-- Шапка экрана: стрелка «Назад», заголовок 22sp полужирным. -->
+    <style name="Widget.Modern.Toolbar" parent="Widget.Material3.Toolbar">
+        <item name="android:background">@android:color/transparent</item>
+        <item name="android:minHeight">@dimen/modern_bar_height</item>
+        <item name="navigationIcon">@drawable/ic_modern_back</item>
+        <item name="navigationContentDescription">Назад</item>
+        <item name="titleTextAppearance">@style/TextAppearance.Modern.Header</item>
+        <item name="subtitleTextAppearance">@style/TextAppearance.Modern.Secondary</item>
+        <item name="titleTextColor">@color/modern_text_primary</item>
+        <item name="contentInsetStartWithNavigation">@dimen/modern_space_s</item>
+    </style>
+    <style name="Widget.Modern.Tabs" parent="Widget.Material3.TabLayout">
+        <item name="android:background">@android:color/transparent</item>
+        <item name="tabIndicatorColor">@color/modern_accent</item>
+        <item name="tabSelectedTextColor">@color/modern_accent</item>
+        <item name="tabTextColor">@color/modern_text_secondary</item>
+        <item name="tabTextAppearance">@style/TextAppearance.Modern.Tab</item>
+        <item name="tabRippleColor">@color/modern_accent_soft</item>
+    </style>
+    <style name="TextAppearance.Modern.Tab" parent="TextAppearance.Material3.TitleSmall">
+        <item name="android:textSize">@dimen/modern_text_body</item>
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="fontFamily">@font/onest</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
+    </style>
+
+    <style name="TextAppearance.Modern.M3.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
+    <style name="TextAppearance.Modern.M3.TitleLarge" parent="TextAppearance.Material3.TitleLarge"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
+    <style name="TextAppearance.Modern.M3.TitleMedium" parent="TextAppearance.Material3.TitleMedium"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
+    <style name="TextAppearance.Modern.M3.TitleSmall" parent="TextAppearance.Material3.TitleSmall"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
+    <style name="TextAppearance.Modern.M3.BodyLarge" parent="TextAppearance.Material3.BodyLarge"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
+    <style name="TextAppearance.Modern.M3.BodyMedium" parent="TextAppearance.Material3.BodyMedium"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
+    <style name="TextAppearance.Modern.M3.BodySmall" parent="TextAppearance.Material3.BodySmall"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
+    <style name="TextAppearance.Modern.M3.LabelLarge" parent="TextAppearance.Material3.LabelLarge"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item><item name="android:textFontWeight" tools:targetApi="28">600</item></style>
+    <style name="TextAppearance.Modern.M3.LabelMedium" parent="TextAppearance.Material3.LabelMedium"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
+    <style name="TextAppearance.Modern.M3.LabelSmall" parent="TextAppearance.Material3.LabelSmall"><item name="android:fontFamily">@font/onest</item><item name="fontFamily">@font/onest</item></style>
+
+    <!-- Базовый текст экранов без своего стиля: Onest, основной цвет. -->
+    <style name="TextAppearance.Modern.Base" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="fontFamily">@font/onest</item>
+        <item name="android:textColor">?android:attr/textColorPrimary</item>
+        <item name="android:textColorHint">?android:attr/textColorHint</item>
+    </style>
+    <style name="TextAppearance.Modern.Base.Small"><item name="android:textSize">14sp</item><item name="android:textColor">?android:attr/textColorSecondary</item></style>
+    <style name="TextAppearance.Modern.Base.Medium"><item name="android:textSize">@dimen/modern_text_body</item></style>
+    <style name="TextAppearance.Modern.Base.Large"><item name="android:textSize">@dimen/modern_text_title</item></style>
+
+    <!-- Крупный заголовок раздела: светлое начертание, спокойный и хорошо читаемый издалека. -->
+    <style name="TextAppearance.Modern.Display" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">@font/onest_light</item>
+        <item name="fontFamily">@font/onest_light</item>
+        <item name="android:textSize">@dimen/modern_text_display</item>
+        <item name="android:textColor">@color/modern_text_primary</item>
+        <item name="android:letterSpacing">-0.01</item>
     </style>
 
     <style name="TextAppearance.Modern.Header" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="fontFamily">@font/onest</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
         <item name="android:textSize">@dimen/modern_text_header</item>
         <item name="android:textColor">@color/modern_text_primary</item>
         <item name="android:textStyle">bold</item>
     </style>
     <style name="TextAppearance.Modern.Title" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="fontFamily">@font/onest</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
         <item name="android:textSize">@dimen/modern_text_title</item>
         <item name="android:textColor">@color/modern_text_primary</item>
         <item name="android:textStyle">bold</item>
     </style>
     <style name="TextAppearance.Modern.Body" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="fontFamily">@font/onest</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
         <item name="android:textColor">@color/modern_text_primary</item>
     </style>
     <style name="TextAppearance.Modern.Secondary" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="fontFamily">@font/onest</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
         <item name="android:textColor">@color/modern_text_secondary</item>
     </style>
     <style name="TextAppearance.Modern.Caption" parent="TextAppearance.AppCompat">
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="fontFamily">@font/onest</item>
         <item name="android:textSize">@dimen/modern_text_caption</item>
         <item name="android:textColor">@color/modern_text_hint</item>
     </style>
@@ -60,30 +198,42 @@
     <!-- Кнопки — MaterialButton: в теме Material3 так их создаёт и XML-инфлейтер. -->
     <style name="Widget.Modern.Button.Primary" parent="Widget.Material3.Button">
         <item name="backgroundTint">@color/modern_button_primary_bg</item>
-        <item name="android:textColor">@color/modern_on_accent</item>
-        <item name="cornerRadius">@dimen/modern_radius_control</item>
+        <item name="android:textColor">@color/modern_button_primary_text</item>
+        <item name="cornerRadius">@dimen/modern_radius_pill</item>
         <item name="android:minHeight">@dimen/modern_touch_target</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
+        <item name="android:letterSpacing">0</item>
     </style>
+    <!-- Нейтральная «таблетка»: графит, тонкая граница, светлый текст. Цвет — только у главного действия. -->
     <style name="Widget.Modern.Button.Secondary" parent="Widget.Material3.Button.OutlinedButton">
-        <item name="strokeColor">@color/modern_accent</item>
-        <item name="android:textColor">@color/modern_accent</item>
-        <item name="rippleColor">@color/modern_accent_soft</item>
-        <item name="cornerRadius">@dimen/modern_radius_control</item>
+        <item name="backgroundTint">@color/modern_button_neutral_bg</item>
+        <item name="strokeColor">@color/modern_hairline</item>
+        <item name="android:textColor">@color/modern_button_text</item>
+        <item name="rippleColor">@color/modern_pressed_overlay</item>
+        <item name="cornerRadius">@dimen/modern_radius_pill</item>
         <item name="android:minHeight">@dimen/modern_touch_target</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
+        <item name="android:letterSpacing">0</item>
     </style>
     <!-- Только для удаления и рискованных действий. -->
     <style name="Widget.Modern.Button.Danger" parent="Widget.Material3.Button.OutlinedButton">
-        <item name="strokeColor">@color/modern_danger</item>
-        <item name="android:textColor">@color/modern_danger</item>
+        <item name="backgroundTint">@color/modern_button_neutral_bg</item>
+        <item name="strokeColor">@color/modern_hairline</item>
+        <item name="android:textColor">@color/modern_button_danger_text</item>
         <item name="rippleColor">@color/modern_danger_soft</item>
-        <item name="cornerRadius">@dimen/modern_radius_control</item>
+        <item name="cornerRadius">@dimen/modern_radius_pill</item>
         <item name="android:minHeight">@dimen/modern_touch_target</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">@dimen/modern_text_body</item>
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="android:textFontWeight" tools:targetApi="28">600</item>
+        <item name="android:letterSpacing">0</item>
     </style>
 
     <style name="Widget.Modern.Switch" parent="Widget.Material3.CompoundButton.MaterialSwitch">
@@ -91,6 +241,31 @@
         <item name="trackTint">@color/modern_switch_track</item>
         <item name="android:minHeight">@dimen/modern_touch_target</item>
         <item name="android:textAppearance">@style/TextAppearance.Modern.Body</item>
+    </style>
+
+    <!-- Вариант выбора: сегменты и карточки типа. Выбранный — isSelected. -->
+    <style name="Widget.Modern.Choice" parent="">
+        <item name="android:background">@drawable/modern_bg_choice</item>
+        <item name="android:minHeight">@dimen/modern_touch_target</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">@dimen/modern_space_m</item>
+        <item name="android:paddingEnd">@dimen/modern_space_m</item>
+        <item name="android:textColor">@color/modern_choice_text</item>
+        <item name="android:textSize">@dimen/modern_text_body</item>
+        <item name="android:fontFamily">@font/onest</item>
+        <item name="android:textFontWeight" tools:targetApi="28">500</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <!-- Нижняя панель действий: «Удалить» слева, «Отмена» и «Сохранить» справа. -->
+    <style name="Widget.Modern.ActionBar" parent="">
+        <item name="android:background">@drawable/modern_bg_bar</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">@dimen/modern_space_l</item>
+        <item name="android:paddingEnd">@dimen/modern_space_l</item>
+        <item name="android:paddingTop">@dimen/modern_space_m</item>
+        <item name="android:paddingBottom">@dimen/modern_space_m</item>
     </style>
 
     <!-- Подпись поля и пояснение в настройках. -->

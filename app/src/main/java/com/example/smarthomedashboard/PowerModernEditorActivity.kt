@@ -3,21 +3,18 @@ package com.example.smarthomedashboard
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.widget.SwitchCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.smarthomedashboard.data.TileManager
 import kotlinx.coroutines.Job
@@ -72,23 +69,20 @@ class PowerModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Edit
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(9, 14, 20))
             setPadding(kit.dp(16), kit.dp(12), kit.dp(16), kit.dp(12))
         }
-        root.addView(kit.label("Электропитание Modern — настройка", 22f, bold = true))
+        root.addView(ModernUi.topBar(this, "Электропитание Modern") { leave() })
         root.addView(kit.hintBar(UserHints.Hint.POWER_MODERN_EDITOR,
             "Нажмите на напряжение, мощность, частоту или строку справа, чтобы выбрать сущность Home Assistant. " +
                 "Цвета и подписи задаются правилами напряжения. Изменения применяются только кнопкой «Сохранить»."))
 
-        val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         preview = PowerModernCard(this, expanded = true, editor = this)
         val previewFrame = FrameLayout(this).apply { tag = "pm_editor_preview" }
         previewFrame.addView(preview, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        body.addView(previewFrame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 2f))
 
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(kit.dp(16), 0, 0, 0)
+            setPadding(kit.dp(8), 0, kit.dp(8), 0)
         }
         side.addView(kit.label("Проверка цвета (без Home Assistant)", 16f, bold = true))
         testInput = kit.input("228", "Тестовое напряжение, В").apply {
@@ -105,7 +99,7 @@ class PowerModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Edit
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             rowValues.forEach { v ->
                 row.addView(kit.button("$v", "pm_test_$v") { testInput.setText(v.toString()) },
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(6) })
             }
             chips.addView(row)
         }
@@ -148,7 +142,7 @@ class PowerModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Edit
             editRowDialog(draft.newRow(), isNew = true)
         })
         side.addView(kit.button("Тип, размер, удаление плитки…", "pm_tile_settings") { openTileSettings() })
-        body.addView(ScrollView(this).apply { addView(side) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f))
+        val body = ModernUi.editorBody(this, previewFrame, ScrollView(this).apply { addView(side) }, 2f, 1.1f)
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         root.addView(kit.footer("pm", { leave() }, { save() }))
@@ -232,7 +226,7 @@ class PowerModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Edit
         val check = draft.config.validate()
         (check.errors + check.gaps).forEach { message ->
             rulesList.addView(kit.label("⚠ $message", 13f).apply {
-                setTextColor(if (message in check.errors) Color.rgb(255, 120, 120) else Color.rgb(255, 205, 120))
+                setTextColor(if (message in check.errors) ModernUi.color(this@PowerModernEditorActivity, R.color.modern_error) else ModernUi.color(this@PowerModernEditorActivity, R.color.modern_warning))
             })
         }
     }
@@ -247,14 +241,14 @@ class PowerModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Edit
             tag = "pm_rule_from"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         }
-        val fromInclusive = CheckBox(this).apply { text = "включая нижнюю границу"; setTextColor(Color.WHITE); isChecked = rule.fromInclusive; tag = "pm_rule_from_incl" }
+        val fromInclusive = ModernUi.checkBox(this).apply { text = "включая нижнюю границу"; isChecked = rule.fromInclusive; tag = "pm_rule_from_incl" }
         val to = kit.input(rule.to?.let(::number).orEmpty(), "До, В (пусто — без верхней границы)").apply {
             tag = "pm_rule_to"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         }
-        val toInclusive = CheckBox(this).apply { text = "включая верхнюю границу"; setTextColor(Color.WHITE); isChecked = rule.toInclusive; tag = "pm_rule_to_incl" }
+        val toInclusive = ModernUi.checkBox(this).apply { text = "включая верхнюю границу"; isChecked = rule.toInclusive; tag = "pm_rule_to_incl" }
         val label = kit.input(rule.label, "Текст статуса").apply { tag = "pm_rule_label" }
-        val pulse = SwitchCompat(this).apply { text = "Мягкая пульсация"; setTextColor(Color.WHITE); isChecked = rule.pulse; tag = "pm_rule_pulse" }
+        val pulse = ModernUi.plainSwitch(this).apply { text = "Мягкая пульсация"; isChecked = rule.pulse; tag = "pm_rule_pulse" }
         var color = rule.color
         val swatch = View(this)
         val hex = kit.input(String.format("#%06X", rule.color and 0xFFFFFF), "#RRGGBB").apply { tag = "pm_rule_color" }
@@ -274,7 +268,7 @@ class PowerModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Edit
         val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         colorRow.addView(swatch, LinearLayout.LayoutParams(kit.dp(36), kit.dp(36)).apply { rightMargin = kit.dp(12) })
         colorRow.addView(hex, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val error = kit.label("", 13f).apply { setTextColor(Color.rgb(255, 120, 120)); tag = "pm_rule_error" }
+        val error = kit.label("", 13f).apply { setTextColor(ModernUi.color(this@PowerModernEditorActivity, R.color.modern_error)); tag = "pm_rule_error" }
         val content = kit.column(kit.label("Нижняя граница", 14f), from, fromInclusive, kit.label("Верхняя граница", 14f), to, toInclusive,
             kit.label("Цвет", 14f), colorRow, palette, kit.label("Статус", 14f), label, pulse, error)
         if (index != null) {
@@ -407,11 +401,7 @@ class PowerModernEditorActivity : PinProtectedActivity(), BatteryModernCard.Edit
 
     internal fun leave() {
         if (!::draft.isInitialized || !draft.isDirty) { finish(); return }
-        kit.show(AlertDialog.Builder(this).setTitle("Сохранить изменения?")
-            .setMessage("Настройки «${draft.title}» пока не записаны.")
-            .setPositiveButton("Сохранить") { _, _ -> save() }
-            .setNegativeButton("Не сохранять") { _, _ -> finish() }
-            .setNeutralButton("Продолжить редактирование", null).create())
+        kit.show(ModernUi.leaveDialog(this, "Настройки «${draft.title}» пока не записаны.", { save() }, { finish() }))
     }
 
     private fun openTileSettings() {

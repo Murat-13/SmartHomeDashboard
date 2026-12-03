@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Заставка: графит «Сумерки» и название светлым Onest. -->
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B132B">
+    android:background="@color/modern_background">
 
     <ImageView
         android:id="@+id/splash_logo"
@@ -19,8 +20,7 @@
         android:layout_centerHorizontal="true"
         android:layout_marginTop="20dp"
         android:text="SmartHomeDashboard"
-        android:textColor="#FFFFFF"
-        android:textSize="24sp"
-        android:textStyle="bold"
-        android:fontFamily="sans-serif-light"/>
+        android:textColor="@color/modern_text_primary"
+        android:textSize="@dimen/modern_text_display"
+        android:fontFamily="@font/onest_light"/>
 </RelativeLayout>

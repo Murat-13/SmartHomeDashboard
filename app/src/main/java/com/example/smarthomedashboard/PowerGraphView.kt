@@ -2,7 +2,6 @@ package com.example.smarthomedashboard
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -54,14 +53,15 @@ internal class PowerGraphView(context: Context, private val state: PowerGraphSta
     private val positiveFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = POSITIVE; alpha = 70; style = Paint.Style.FILL }
     private val negativeFill = Paint(positiveFill).apply { color = NEGATIVE; alpha = 70 }
     private val band = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val grid = Paint().apply { color = Color.argb(45, 255, 255, 255); strokeWidth = dp(1f) }
-    private val zero = Paint().apply { color = Color.argb(150, 255, 255, 255); strokeWidth = dp(1.5f) }
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 255, 255, 255); textSize = dp(11f) }
-    private val messagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 255, 255, 255); textSize = dp(14f); textAlign = Paint.Align.CENTER }
-    private val cursorLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = dp(2f) }
-    private val bubble = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(10, 34, 52) }
+    // «Сумерки»: сетка и подписи — палитра меню, линия данных — спокойные цвета смысла.
+    private val grid = Paint().apply { color = DuskTile.DIVIDER; strokeWidth = dp(1f) }
+    private val zero = Paint().apply { color = 0x8CE8ECEF.toInt(); strokeWidth = dp(1.5f) }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DuskTile.TEXT_SECONDARY; textSize = dp(11f); typeface = DuskTile.font(context, 400) }
+    private val messagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DuskTile.TEXT_SECONDARY; textSize = dp(14f); textAlign = Paint.Align.CENTER; typeface = DuskTile.font(context, 400) }
+    private val cursorLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DuskTile.TEXT; strokeWidth = dp(2f) }
+    private val bubble = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF15181B.toInt() }
     private val bubbleBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = POSITIVE; style = Paint.Style.STROKE; strokeWidth = dp(1.5f) }
-    private val bubbleText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = dp(13f) }
+    private val bubbleText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DuskTile.TEXT; textSize = dp(13f); typeface = DuskTile.font(context, 500) }
     /** Подписи времени: форматтеры и метка создаются один раз, а не на каждый кадр прокрутки. */
     private val timeFormats = HashMap<String, SimpleDateFormat>()
     private val stamp = Date()
@@ -342,8 +342,8 @@ internal class PowerGraphView(context: Context, private val state: PowerGraphSta
 
     companion object {
         private val RU = Locale("ru")
-        val POSITIVE = Color.rgb(79, 209, 245)
-        val NEGATIVE = Color.rgb(74, 222, 128)
+        val POSITIVE = 0xFF8FB8DA.toInt()
+        val NEGATIVE = DuskTile.OK
         /** Зона захвата линии курсора по обе стороны (палец, а не стилус). */
         const val CURSOR_GRAB_DP = 24f
 

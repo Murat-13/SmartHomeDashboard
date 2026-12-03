@@ -102,9 +102,14 @@ internal object UserHints {
     // В JVM-тестах нет ресурсов Material для Snackbar: тест подменяет показ и сам нажимает «Отменить».
     internal var undoNotice: (anchor: View, message: String, above: View?, undo: () -> Unit) -> Unit =
         { anchor, message, above, undo ->
+            val context = anchor.context
+            // Вид «Сумерки»: тёмная поверхность, светлый текст, действие — бирюзой.
             Snackbar.make(anchor, message, Snackbar.LENGTH_LONG)
                 .setAnchorView(above)
                 .setAction("Отменить") { undo() }
+                .setBackgroundTint(ModernUi.color(context, R.color.modern_surface))
+                .setTextColor(ModernUi.color(context, R.color.modern_text_primary))
+                .setActionTextColor(ModernUi.color(context, R.color.modern_accent))
                 .show()
         }
 
@@ -153,7 +158,8 @@ internal object UserHints {
     }
 
     fun showWelcome(context: Context) {
-        AlertDialog.Builder(context)
+        // Главная панель — со своей темой: окно приветствия явно в стиле диалогов «Сумерки».
+        AlertDialog.Builder(context, R.style.ThemeOverlay_Modern_Dialog)
             .setTitle(WELCOME_TITLE)
             .setMessage(WELCOME)
             .setPositiveButton("Понятно", null)

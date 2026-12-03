@@ -143,9 +143,9 @@ class WeatherCardIntegrationTest {
         assertEquals(height * 0.35f, iconView.textSize, 0.001f)
         assertEquals(height * 0.25f, tempView.textSize, 0.001f)
         assertEquals(height * 0.12f, descView.textSize, 0.001f)
-        assertEquals(Typeface.BOLD, tempView.typeface.style)
+        assertSame(DuskTile.font(org.robolectric.RuntimeEnvironment.getApplication(), 600), tempView.typeface)
         listOf(iconView, tempView, descView).forEach {
-            assertEquals(Color.WHITE, it.currentTextColor)
+            assertEquals(DuskTile.TEXT, it.currentTextColor)
             assertEquals(Gravity.CENTER, it.gravity)
             assertEquals(LinearLayout.LayoutParams::class.java, it.layoutParams.javaClass)
             assertEquals(-1, it.layoutParams.width)
@@ -222,7 +222,7 @@ class WeatherCardIntegrationTest {
         assertEquals(180, card.layoutParams.height)
         assertEquals(20f, card.x, 0f)
         assertEquals(30f, card.y, 0f)
-        assertEquals(0.85f, card.alpha, 0f)
+        assertEquals(1f, card.alpha, 0f)
         ha("rainy", 14)
         assertCompact(card, "14°C", "Моя погода", "🌧️")
     }

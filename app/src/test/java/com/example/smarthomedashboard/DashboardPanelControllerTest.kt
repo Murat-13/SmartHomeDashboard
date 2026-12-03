@@ -16,6 +16,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class DashboardPanelControllerTest {
+    /** Проверяет путь кнопок Classic (в приложении все кнопки — Modern, см. [ClassicPathRule]). */
+    @get:org.junit.Rule val classicPath = ClassicPathRule()
+
     private val activity = Robolectric.buildActivity(Activity::class.java).get().apply {
         setTheme(android.R.style.Theme_Material_Light_NoActionBar)
     }

@@ -75,7 +75,7 @@ class SupportActivity : PinProtectedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(build())
+        setContentView(SettingsHub.screen(this, "support", build()))
         render()
     }
 
@@ -83,9 +83,7 @@ class SupportActivity : PinProtectedActivity() {
     private fun gap() = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(12)) }
 
     private fun build(): View {
-        val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
-        val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(900); setPadding(pad, pad, pad, pad) }
-        column.addView(ModernUi.header(this, "Сбои и отчёт"))
+        val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(900) }
         column.addView(ModernUi.secondary(this, "Сбои хранятся только на этом планшете: последние ${CrashLog.KEEP}, без адресов, названий и паролей. Сами никуда не отправляются."))
         column.addView(gap())
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "support_list" }
@@ -99,13 +97,7 @@ class SupportActivity : PinProtectedActivity() {
         column.addView(ModernUi.secondary(this, "Проверочный режим — для замеров и разбора звука по просьбе разработчика: файлы-выключатели в папке приложения " +
             "действуют, только пока он включён. Через ${DebugSwitches.HOURS} ч выключается сам."))
         renderDebug()
-        column.addView(gap())
-        column.addView(ModernUi.secondaryButton(this, "Готово") { finish() }.apply { tag = "support_done" })
-        return FrameLayout(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@SupportActivity, R.color.modern_background))
-            addView(ScrollView(this@SupportActivity).apply { addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL)) })
-        }
+        return column
     }
 
     private fun render() {

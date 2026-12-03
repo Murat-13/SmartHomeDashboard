@@ -31,6 +31,9 @@ import java.time.Duration
 @Config(manifest = Config.NONE, sdk = [28], shadows = [ButtonStateResources::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class ModernButtonsTest {
+    /** Проверяет путь кнопок Classic (в приложении все кнопки — Modern, см. [ClassicPathRule]). */
+    @get:org.junit.Rule val classicPath = ClassicPathRule()
+
     private val activity by lazy {
         Robolectric.buildActivity(MainActivity::class.java).get().apply {
             setTheme(android.R.style.Theme_Material_Light_NoActionBar)

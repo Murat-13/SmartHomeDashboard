@@ -202,48 +202,60 @@ class SettingsActivity : PinProtectedActivity() {
         outState.putInt(STATE_SECTION, section)
     }
 
-    /** Левое меню пяти разделов; в книжной ориентации — узкое, иконка над подписью. */
+    /**
+     * Левое меню — общее меню настроек «Сумерки» ([SettingsHub]): разделы этого экрана и отдельные экраны
+     * («Голос», «Калитки и ворота», «Планшет», «Сбои») одним списком. В книжной ориентации — узкая полоса.
+     */
     private fun setupNavigation(initial: Int) {
-        val nav = findViewById<LinearLayout?>(R.id.settingsNav) ?: return
+        val scroll = findViewById<android.widget.ScrollView?>(R.id.settingsNavScroll) ?: return
         val compact = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        if (compact) findViewById<View>(R.id.settingsNavScroll).layoutParams.width =
-            resources.getDimensionPixelSize(R.dimen.modern_nav_width_compact)
-        val items = listOf(
-            "Соединения" to R.drawable.ic_settings_connections,
-            "Экран" to R.drawable.ic_settings_screen,
-            "Безопасность" to R.drawable.ic_settings_security,
-            "Устройство" to R.drawable.ic_settings_device,
-            "О приложении" to R.drawable.ic_settings_about,
-        )
-        items.forEachIndexed { index, (label, icon) ->
-            val item = ModernUi.navItem(this, label, icon).apply {
-                if (compact) {
-                    val drawable = compoundDrawables[0]
-                    setCompoundDrawablesWithIntrinsicBounds(null, drawable, null, null)
-                    gravity = Gravity.CENTER
-                    textAlignment = View.TEXT_ALIGNMENT_CENTER
-                    textSize = 11f
-                    val pad = resources.getDimensionPixelSize(R.dimen.modern_space_s)
-                    setPadding(0, pad, 0, pad)
-                }
-                setOnClickListener { showSection(index) }
-            }
-            nav.addView(item, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = resources.getDimensionPixelSize(R.dimen.modern_space_xs)
-            })
-        }
+        if (compact) scroll.layoutParams.width = resources.getDimensionPixelSize(R.dimen.modern_nav_width_compact)
+        scroll.removeAllViews()
+        scroll.addView(SettingsHub.railList(this, SettingsHub.pageForSection(initial)?.key ?: "connections") { showSection(it) }
+            .apply { id = R.id.settingsNav })
+        SettingsHub.keepRailScroll(this, scroll)
+        // Открыты с отдельного экрана меню: свечение начинается с его цвета и перетекает в цвет раздела.
+        fromPage(intent)?.let { ModernBackdrop.of(this)?.setHue(ModernUi.color(this, it.hue), animate = false); sectionShownOnce = true }
         showSection(initial.coerceIn(sectionIds.indices))
     }
 
+    private fun fromPage(intent: Intent?) =
+        intent?.getStringExtra(SettingsHub.EXTRA_FROM_KEY)?.let { k -> SettingsHub.pages.firstOrNull { it.key == k } }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Возврат из отдельного экрана меню (SettingsHub) в нужный раздел: бегунок скользит с пункта того экрана,
+        // свечение перетекает с его цвета.
+        if (intent.hasExtra(EXTRA_SECTION)) {
+            fromPage(intent)?.let { from ->
+                (findViewById<View?>(R.id.settingsNav) as? SettingsHub.RailList)?.moveTo(SettingsHub.pages.indexOf(from), animate = false)
+                ModernBackdrop.of(this)?.setHue(ModernUi.color(this, from.hue), animate = false)
+            }
+            showSection(intent.getIntExtra(EXTRA_SECTION, section).coerceIn(sectionIds.indices))
+        }
+    }
+
     private fun showSection(index: Int) {
+        val animate = sectionShownOnce
         section = index
         sectionIds.forEachIndexed { i, id -> findViewById<View?>(id)?.visibility = if (i == index) View.VISIBLE else View.GONE }
-        findViewById<LinearLayout?>(R.id.settingsNav)?.let { nav ->
-            for (i in 0 until nav.childCount) nav.getChildAt(i).isSelected = i == index
+        findViewById<android.widget.ScrollView?>(R.id.settingsScroll)?.let { scroll ->
+            scroll.scrollTo(0, 0)
+            // «Мягкая смена»: новый раздел проявляется с лёгким подъёмом, а не появляется скачком.
+            if (animate) scroll.getChildAt(0)?.let { SettingsHub.reveal(it) }
         }
-        findViewById<View?>(R.id.settingsScroll)?.scrollTo(0, 0)
+        val page = SettingsHub.pageForSection(index) ?: return
+        findViewById<LinearLayout?>(R.id.settingsNav)?.let { SettingsHub.select(this, it, page.key, animate) }
+        // Заголовок раздела и цвет свечения: у каждого раздела свой, чтобы сразу было видно, где вы.
+        val hue = ModernUi.color(this, page.hue)
+        findViewById<TextView?>(R.id.settingsHeading)?.text = page.title
+        findViewById<TextView?>(R.id.settingsSubheading)?.text = page.subtitle
+        findViewById<android.widget.ImageView?>(R.id.settingsHeadingIcon)?.setImageDrawable(ModernUi.iconTile(this, page.icon, hue, 52))
+        ModernBackdrop.of(this)?.setHue(hue, animate = sectionShownOnce, context = this)
+        sectionShownOnce = true
     }
+
+    private var sectionShownOnce = false
 
     private fun setupBackups() {
         updateBackupStatus()
@@ -513,21 +525,9 @@ class SettingsActivity : PinProtectedActivity() {
         findViewById<CompoundButton?>(R.id.cbMotionEnabled)?.setOnCheckedChangeListener { _, checked ->
             apply { putBoolean(MainActivity.PREF_MOTION_ENABLED, checked) }
         }
-        // Голосовые уведомления (docs/voice-alerts.md) — отдельный экран, вход из раздела «Экран».
-        findViewById<android.widget.LinearLayout?>(R.id.sectionScreen)?.let { section ->
-            if (section.findViewWithTag<View>("btnVoiceAlerts") == null) {
-                section.addView(ModernUi.secondaryButton(this, "Голосовые уведомления…") {
-                    startActivity(android.content.Intent(this, VoiceAlertsActivity::class.java))
-                }.apply { tag = "btnVoiceAlerts" }, 2)
-            }
-        }
-        // Калитки и ворота (docs/gate-tz.md) — общий список проходов панели, вход из раздела «Устройство».
-        findViewById<android.widget.LinearLayout?>(R.id.sectionDevice)?.let { section ->
-            if (section.findViewWithTag<View>("btnGates") == null) {
-                section.addView(ModernUi.secondaryButton(this, "Калитки и ворота…") {
-                    startActivity(android.content.Intent(this, GatesActivity::class.java))
-                }.apply { tag = "btnGates" }, minOf(1, section.childCount))
-            }
+        // «Голос», «Калитки и ворота» и «Планшет» — разделы общего меню слева (SettingsHub), отдельных кнопок нет.
+        // Советы по камерам и планшету — первыми строками «Соединений»: их видно сразу при входе в настройки.
+        findViewById<android.widget.LinearLayout?>(R.id.sectionConnections)?.let { section ->
             // «Камеры: есть советы» (docs/diagnostics-tz.md, решение 1) — первой строкой раздела, только когда советы есть.
             section.findViewWithTag<View>("rowCameraAdvice")?.let { section.removeView(it) }
             CameraWatch.text()?.let { text ->
@@ -539,7 +539,7 @@ class SettingsActivity : PinProtectedActivity() {
                         startActivity(android.content.Intent(this@SettingsActivity, DoorbellEditorActivity::class.java)
                             .putExtra("tile_id", tileId).putExtra(DoorbellEditorActivity.EXTRA_DIAGNOSTICS, true))
                     }
-                }, minOf(1, section.childCount))
+                }, 0)
             }
             // «Планшет: есть советы» (docs/setup-tz.md, часть 4) — так же, первой строкой.
             section.findViewWithTag<View>("rowTabletAdvice")?.let { section.removeView(it) }
@@ -548,14 +548,7 @@ class SettingsActivity : PinProtectedActivity() {
                     tag = "rowTabletAdvice"
                     isClickable = true
                     setOnClickListener { startActivity(android.content.Intent(this@SettingsActivity, TabletActivity::class.java)) }
-                }, minOf(1, section.childCount))
-            }
-            // Планшет (docs/diagnostics-tz.md, часть 2): декодеры и опыт показа видео — сразу после «Калиток и ворот».
-            if (section.findViewWithTag<View>("btnTablet") == null) {
-                val after = section.findViewWithTag<View>("btnGates")?.let { section.indexOfChild(it) + 1 } ?: minOf(1, section.childCount)
-                section.addView(ModernUi.secondaryButton(this, "Планшет…") {
-                    startActivity(android.content.Intent(this, TabletActivity::class.java))
-                }.apply { tag = "btnTablet" }, after)
+                }, 0)
             }
         }
         findViewById<CompoundButton?>(R.id.cbModernHaptics)?.setOnCheckedChangeListener { _, checked ->

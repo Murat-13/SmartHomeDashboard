@@ -84,12 +84,11 @@ class PowerModernFitTest {
         val y = card.height / 2
         fun alpha(x: Int) = android.graphics.Color.alpha(bitmap.getPixel(x, y))
         val inner = bitmap.getPixel((halo * 0.8f).toInt(), y)
-        // Снаружи тела — полупрозрачный ореол цвета состояния (изумрудный: зелёный канал ведущий).
-        assertTrue("ореол виден: ${Integer.toHexString(inner)}", android.graphics.Color.alpha(inner) in 1..254)
-        assertTrue(android.graphics.Color.green(inner) > android.graphics.Color.red(inner))
-        assertTrue("яркость убывает наружу", alpha(0) < alpha((halo * 0.8f).toInt()))
-        // Тёмное тело начинается сразу за кольцом и непрозрачно.
-        assertEquals(255, alpha(halo.toInt() + 6))
+        // «Сумерки» (этап 3): постоянного ореола нет — отступ прежней ширины пуст, свет состояния — внутри тела.
+        assertEquals("отступ без ореола: ${Integer.toHexString(inner)}", 0, android.graphics.Color.alpha(inner))
+        assertEquals(0, alpha(0))
+        // Полупрозрачное графитовое тело начинается сразу за отступом.
+        assertTrue("тело видно: ${alpha(halo.toInt() + 6)}", alpha(halo.toInt() + 6) >= 0xC0)
         // Контур (тень) — по телу; содержимое не заходит на кольцо; сохранённый размер прежний.
         val outline = android.graphics.Outline()
         card.outlineProvider.getOutline(card, outline)

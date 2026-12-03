@@ -69,10 +69,11 @@ internal class BatteryReadings(
 
 /** Направление по знаку мощности. Подпись и стрелка не зависят только от цвета. */
 internal enum class PowerFlow(val label: String, val arrow: String, val color: Int) {
-    CHARGE("Заряд", "↑", 0xFF34E89E.toInt()),
-    DISCHARGE("Разряд", "↓", 0xFFFFB74D.toInt()),
-    IDLE("Ожидание", "■", 0xFF90A4AE.toInt()),
-    NO_DATA("Нет данных", "—", 0xFF78909C.toInt());
+    // «Сумерки»: заряд — зелёный, разряд — тёплый свет, покой и нет данных — без цвета.
+    CHARGE("Заряд", "↑", DuskTile.OK),
+    DISCHARGE("Разряд", "↓", DuskTile.WARM),
+    IDLE("Ожидание", "■", DuskTile.TEXT_SECONDARY),
+    NO_DATA("Нет данных", "—", DuskTile.TEXT_HINT);
 
     companion object {
         /** По умолчанию (BMS владельца): минус — разряд, плюс — заряд, около нуля — ожидание. */

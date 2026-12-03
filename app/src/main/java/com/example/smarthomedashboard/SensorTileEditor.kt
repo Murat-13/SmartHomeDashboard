@@ -10,7 +10,6 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.*
-import androidx.appcompat.widget.SwitchCompat
 import com.example.smarthomedashboard.data.ColorRule
 import java.lang.ref.WeakReference
 import org.json.JSONObject
@@ -44,15 +43,21 @@ internal class SensorTileEditor(
     private val ruleRows = column()
     private val preview = FrameLayout(activity)
     private val previewContent = column()
-    private val previewTitle = text(18, true)
+    // Заголовок внутри предпросмотра повторяет плитку панели — белый, как на ней (вид плиток — этап 3).
+    private val previewTitle = TextView(activity).apply {
+        setTextColor(Color.WHITE)
+        textSize = 18f
+        setTypeface(typeface, Typeface.BOLD)
+        setPadding(0, dp(4), 0, dp(4))
+    }
     private val previewStatus = text(14)
     private val matchStatus = text(14)
     private val rulesHeading = text(20, true)
     private val rulesShortcut = button("Цвет по условиям", "jump-rules") { jumpTo(rulesHeading) }
-    private val errorText = text(14).apply { setTextColor(Color.rgb(255, 160, 160)) }
-    private val followSwitch = SwitchCompat(activity)
+    private val errorText = text(14).apply { setTextColor(ModernUi.color(activity, R.color.modern_error)) }
+    private val followSwitch = ModernUi.plainSwitch(activity)
     private val addDetailed = button("Добавить подробные показания", "add-detail") { requestPick(PickTarget("detail")) }
-    private val simulationSwitch = SwitchCompat(activity)
+    private val simulationSwitch = ModernUi.plainSwitch(activity)
     private val simulationBody = column()
     private val simulationSource = button("Выбрать источник проверки", "simulation-source") { chooseSimulationSource() }
     private val simulationValue = input()
@@ -62,14 +67,14 @@ internal class SensorTileEditor(
         root.orientation = LinearLayout.VERTICAL
         root.addView(errorText)
         val shortcuts = LinearLayout(activity)
-        shortcuts.addView(button("Показания", "jump-readings") { jumpTo(compactRows) }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        shortcuts.addView(rulesShortcut, LinearLayout.LayoutParams(0, dp(48), 1f))
+        shortcuts.addView(button("Показания", "jump-readings") { jumpTo(compactRows) }, LinearLayout.LayoutParams(0, -2, 1f))
+        shortcuts.addView(rulesShortcut, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
         root.addView(shortcuts)
         section("Предпросмотр")
         root.addView(previewStatus)
         val modes = LinearLayout(activity)
-        modes.addView(button("На плитке", "preview-main") { expandedPreview = false; updatePreview() }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        modes.addView(button("При раскрытии", "preview-detail") { expandedPreview = true; updatePreview() }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        modes.addView(button("На плитке", "preview-main") { expandedPreview = false; updatePreview() }, LinearLayout.LayoutParams(0, -2, 1f))
+        modes.addView(button("При раскрытии", "preview-detail") { expandedPreview = true; updatePreview() }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
         root.addView(modes)
         preview.tag = "sensor-preview"
         previewContent.addView(previewTitle)
@@ -83,7 +88,6 @@ internal class SensorTileEditor(
         root.addView(button("Добавить показания", "add-main") { requestPick(PickTarget("main")) })
         section("Подробный вид")
         followSwitch.text = "При раскрытии — тот же список"
-        followSwitch.setTextColor(Color.WHITE)
         followSwitch.minHeight = dp(48)
         followSwitch.tag = "follow-main"
         followSwitch.isChecked = draft.followsCompact
@@ -111,7 +115,6 @@ internal class SensorTileEditor(
             requestPick(PickTarget("new-rule", draft.rules.lastIndex))
         })
         simulationSwitch.text = "Проверить цвет на пробном значении"
-        simulationSwitch.setTextColor(Color.WHITE)
         simulationSwitch.minHeight = dp(48)
         simulationSwitch.tag = "simulate"
         root.addView(simulationSwitch)
@@ -146,29 +149,21 @@ internal class SensorTileEditor(
 
     private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
     private fun column() = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-    private fun input() = EditText(activity).apply {
-        setTextColor(Color.WHITE)
-        setHintTextColor(Color.rgb(189, 189, 189))
-        backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(144, 202, 249))
-        minHeight = dp(48)
-        setSingleLine(true)
-    }
+    private fun input(): EditText = ModernUi.input(activity, "", "").apply { setSingleLine(true) }
+
+    /** Текст редактора в стиле Modern: полужирный — заголовок, крупнее 14 — обычный, остальное — пояснение. */
     private fun text(size: Int, bold: Boolean = false) = TextView(activity).apply {
-        setTextColor(Color.WHITE)
-        textSize = size.toFloat()
-        if (bold) setTypeface(typeface, Typeface.BOLD)
+        setTextAppearance(when {
+            bold -> R.style.TextAppearance_Modern_Title
+            size >= 15 -> R.style.TextAppearance_Modern_Body
+            else -> R.style.TextAppearance_Modern_Secondary
+        })
         setPadding(0, dp(4), 0, dp(4))
     }
     private fun section(label: String) { root.addView(text(20, true).apply { text = label; setPadding(0, dp(24), 0, dp(8)) }) }
-    private fun button(label: String, key: String, action: () -> Unit) = Button(activity).apply {
-        text = label
+    private fun button(label: String, key: String, action: () -> Unit) = ModernUi.secondaryButton(activity, label, action).apply {
         tag = key
-        isAllCaps = false
-        setTextColor(Color.WHITE)
-        backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(55, 65, 81))
-        minHeight = dp(48)
         contentDescription = label
-        setOnClickListener { action() }
     }
     private fun EditText.watch(changed: (String) -> Unit) = addTextChangedListener(object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -344,7 +339,7 @@ internal class SensorTileEditor(
         draft.rules.forEachIndexed { index, item ->
             val box = column().apply {
                 setPadding(dp(12), dp(8), dp(12), dp(12))
-                background = GradientDrawable().apply { setColor(Color.rgb(42, 42, 42)); cornerRadius = dp(12).toFloat() }
+                background = androidx.core.content.ContextCompat.getDrawable(activity, R.drawable.modern_bg_choice)
             }
             val heading = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
             heading.addView(text(16, true).apply { text = "Правило ${index + 1}" }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -458,7 +453,13 @@ internal class SensorTileEditor(
         listOf("preview-main" to !expandedPreview, "preview-detail" to expandedPreview).forEach { (tag, selected) ->
             root.findViewWithTag<Button>(tag)?.apply {
                 isSelected = selected
-                backgroundTintList = android.content.res.ColorStateList.valueOf(if (selected) Color.rgb(21, 101, 192) else Color.rgb(55, 65, 81))
+                // Выбранный вид — как выбранный вариант Modern: мягкая бирюза и бирюзовая рамка.
+                (this as? com.google.android.material.button.MaterialButton)?.apply {
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(ModernUi.color(activity,
+                        if (selected) R.color.modern_accent_soft else R.color.modern_pill))
+                    strokeColor = android.content.res.ColorStateList.valueOf(ModernUi.color(activity,
+                        if (selected) R.color.modern_accent else R.color.modern_hairline))
+                }
             }
         }
         fun state(id: String): String? = if (simulationSwitch.isChecked && id == source) simulationValue.text.toString() else states.singleStates[id]

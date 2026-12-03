@@ -3,7 +3,6 @@ package com.example.smarthomedashboard
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -14,7 +13,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.widget.SwitchCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.smarthomedashboard.data.TileManager
 import kotlinx.coroutines.Job
@@ -79,24 +77,21 @@ class InverterModernEditorActivity : PinProtectedActivity(), BatteryModernCard.E
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(9, 14, 20))
             setPadding(kit.dp(16), kit.dp(12), kit.dp(16), kit.dp(12))
         }
-        root.addView(kit.label("Инвертор — настройка", 22f, bold = true))
+        root.addView(ModernUi.topBar(this, "Инвертор") { leave() })
         root.addView(kit.hintBar(UserHints.Hint.INVERTER_MODERN_EDITOR,
             "Нажмите на строку справа в карточке, чтобы выбрать сущность Home Assistant. Мощность солнца можно задать " +
                 "суммой или по входам PV1/PV2; мощность АКБ — датчиком или из напряжения и тока. Ненастроенные строки " +
                 "на панели не показываются. Изменения применяются только кнопкой «Сохранить»."))
 
-        val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         preview = InverterModernCard(this, expanded = true, editor = this)
         val previewFrame = FrameLayout(this).apply { tag = "inv_editor_preview" }
         previewFrame.addView(preview, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        body.addView(previewFrame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 2f))
 
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(kit.dp(16), 0, 0, 0)
+            setPadding(kit.dp(8), 0, kit.dp(8), 0)
         }
         side.addView(kit.label("Проверка вида (без Home Assistant)", 16f, bold = true))
         val chips = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -104,7 +99,7 @@ class InverterModernEditorActivity : PinProtectedActivity(), BatteryModernCard.E
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             pair.forEach { item ->
                 row.addView(kit.button(item.title, "inv_test_${item.name.lowercase()}") { scenario = item; renderTest() },
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(6) })
             }
             chips.addView(row)
         }
@@ -129,23 +124,21 @@ class InverterModernEditorActivity : PinProtectedActivity(), BatteryModernCard.E
             addTextChangedListener(kit.watcher { text -> BatteryFormat.number(text)?.let { draft.setOverloadPercent(it); render() } })
         })
         side.addView(kit.label("Если датчика «Нагрузка — загрузка» нет, процент считается от номинала.", 13f))
-        side.addView(SwitchCompat(this).apply {
+        side.addView(ModernUi.plainSwitch(this).apply {
             tag = "inv_invert_battery"
             text = "АКБ: плюс у датчика — разряд"
-            setTextColor(Color.WHITE)
             isChecked = draft.config.invertBatterySign
             setOnCheckedChangeListener { _, checked -> draft.setInvertBattery(checked); render() }
         })
-        side.addView(SwitchCompat(this).apply {
+        side.addView(ModernUi.plainSwitch(this).apply {
             tag = "inv_invert_grid"
             text = "Сеть: плюс у датчика — отдача в сеть"
-            setTextColor(Color.WHITE)
             isChecked = draft.config.invertGridSign
             setOnCheckedChangeListener { _, checked -> draft.setInvertGrid(checked); render() }
         })
         side.addView(kit.label("На плитке: «+» у АКБ — заряд, «−» — разряд. Включите, если у вашего датчика наоборот.", 13f))
         side.addView(kit.button("Тип, размер, удаление плитки…", "inv_tile_settings") { openTileSettings() })
-        body.addView(ScrollView(this).apply { addView(side) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f))
+        val body = ModernUi.editorBody(this, previewFrame, ScrollView(this).apply { addView(side) }, 2f, 1.1f)
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         root.addView(kit.footer("inv", { leave() }, { save() }))
@@ -264,11 +257,7 @@ class InverterModernEditorActivity : PinProtectedActivity(), BatteryModernCard.E
 
     internal fun leave() {
         if (!::draft.isInitialized || !draft.isDirty) { finish(); return }
-        kit.show(AlertDialog.Builder(this).setTitle("Сохранить изменения?")
-            .setMessage("Настройки «${draft.title}» пока не записаны.")
-            .setPositiveButton("Сохранить") { _, _ -> save() }
-            .setNegativeButton("Не сохранять") { _, _ -> finish() }
-            .setNeutralButton("Продолжить редактирование", null).create())
+        kit.show(ModernUi.leaveDialog(this, "Настройки «${draft.title}» пока не записаны.", { save() }, { finish() }))
     }
 
     private fun openTileSettings() {

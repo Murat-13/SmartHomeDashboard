@@ -75,10 +75,11 @@ internal enum class WeatherGlyph(private vararg val parts: Pair<Int, Array<Strin
     }
 }
 
-private const val SUN_COLOR = 0xFFFFC94D.toInt()
-private const val MOON_COLOR = 0xFFFFE6A8.toInt()
-private const val CLOUD_COLOR = 0xFFA9DBFF.toInt()
-private const val RAIN_COLOR = 0xFF5DB8FF.toInt()
+// «Сумерки»: погодные значки сохраняют смысл цвета, но приглушены под палитру.
+private const val SUN_COLOR = 0xFFF2C14E.toInt()
+private const val MOON_COLOR = 0xFFEBD9A8.toInt()
+private const val CLOUD_COLOR = 0xFFB9CCDB.toInt()
+private const val RAIN_COLOR = 0xFF7FB6E6.toInt()
 private const val SNOW_COLOR = 0xFFE8F6FF.toInt()
 private const val FOG_COLOR = 0xFF8FA3B8.toInt()
 private const val RAIN_CLOUD = "M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24"

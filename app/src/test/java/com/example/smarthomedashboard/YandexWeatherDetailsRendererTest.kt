@@ -90,8 +90,8 @@ class YandexWeatherDetailsRendererTest {
             assertEquals(LinearLayout.HORIZONTAL, top.orientation)
             assertEquals(Gravity.CENTER_VERTICAL or Gravity.START, top.gravity)
             val title = (top.getChildAt(1) as LinearLayout).getChildAt(0) as TextView
-            assertEquals(Color.WHITE, title.currentTextColor)
-            assertEquals(Typeface.BOLD, title.typeface.style)
+            assertEquals(DuskTile.TEXT, title.currentTextColor)
+            assertSame(DuskTile.font(context, 600), title.typeface)
             assertEquals(24f * context.resources.displayMetrics.scaledDensity, title.textSize, 0.01f)
             val spacer = top.getChildAt(2).layoutParams as LinearLayout.LayoutParams
             assertEquals(0, spacer.width)

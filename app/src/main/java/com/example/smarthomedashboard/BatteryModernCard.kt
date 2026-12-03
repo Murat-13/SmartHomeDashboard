@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
@@ -46,23 +45,21 @@ internal class BatteryModernCard(
         private set
     private lateinit var content: LinearLayout
     private val density = resources.displayMetrics.density
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** Тело «Сумерки» и свечение состояния (заряд — зелёный, мало заряда — янтарь/красный). */
+    private val body = DuskTile.Painter(density).apply { if (expanded) bodyColor = DuskTile.BODY_EXPANDED }
     private val bodyRect = RectF()
-    private var bodyShaderFor = 0L
     /** Компактное окно мощности: нижний отступ до шкалы масштабируется вместе с карточкой. */
     private var powerBottom: View? = null
 
     private val glyph = BatteryGlyphView(context)
-    private val title = text(if (expanded) 46f else 34f, Color.WHITE, bold = true)
+    private val title = text(if (expanded) 46f else 34f, DuskTile.TEXT, bold = true)
     private val subtitle = text(if (expanded) 24f else 20f, SECONDARY)
     private val socLabel = text(22f, SECONDARY).apply { text = "Заряд батареи" }
     private val soc = text(if (expanded) 110f else 96f, GREEN, bold = true).apply { tag = "bm_soc" }
     private val socUnit = text(if (expanded) 48f else 42f, GREEN, bold = true).apply { text = "%" }
     private val powerIcon = text(if (expanded) 64f else 52f, GREEN, bold = true).apply { text = "ϟ" }
     private val powerLabel = text(22f, SECONDARY).apply { text = if (expanded) "Текущая мощность" else "Мощность" }
-    private val power = text(if (expanded) 66f else COMPACT_POWER, Color.WHITE, bold = true).apply {
+    private val power = text(if (expanded) 66f else COMPACT_POWER, DuskTile.TEXT, bold = true).apply {
         tag = "bm_power"
         maxLines = 1
     }
@@ -70,19 +67,19 @@ internal class BatteryModernCard(
     private val flow = text(22f, SECONDARY, bold = true).apply { tag = "bm_flow" }
     private val bar = BatterySegmentBar(context).apply { tag = "bm_bar" }
     private val metrics = listOf(
-        Metric(BatteryModernConfig.ROLE_RUNTIME, "Время работы", "◷", ACCENT),
-        Metric(BatteryModernConfig.ROLE_VOLTAGE, "Напряжение", "Ⓥ", BLUE),
-        Metric(BatteryModernConfig.ROLE_TEMPERATURE, "Температура", "🌡︎", AMBER)
+        Metric(BatteryModernConfig.ROLE_RUNTIME, "Время работы", "◷", SECONDARY),
+        Metric(BatteryModernConfig.ROLE_VOLTAGE, "Напряжение", "Ⓥ", SECONDARY),
+        Metric(BatteryModernConfig.ROLE_TEMPERATURE, "Температура", "🌡︎", SECONDARY)
     )
-    private val status = text(20f, Color.rgb(255, 196, 120), bold = true).apply {
+    private val status = text(20f, DuskTile.WARNING, bold = true).apply {
         tag = "bm_status"
         visibility = GONE
     }
-    val closeButton: TextView? = if (expanded && editor == null) text(34f, Color.WHITE).apply {
+    val closeButton: TextView? = if (expanded && editor == null) text(34f, DuskTile.TEXT).apply {
         text = "✕"
         tag = "bm_close"
         gravity = Gravity.CENTER
-        background = rounded(Color.argb(40, 255, 255, 255), 999f, Color.argb(90, 255, 255, 255))
+        background = rounded(PILL, 999f, DuskTile.HAIRLINE)
         contentDescription = "Закрыть"
     } else null
     /** Прокрутка списка показателей; в компактном виде отсутствует. */
@@ -100,7 +97,7 @@ internal class BatteryModernCard(
     private inner class Metric(val role: String, label: String, icon: String, color: Int) {
         val icon = text(if (expanded) 44f else 38f, color, bold = true).apply { this.text = icon }
         val label = text(if (expanded) 24f else 19f, SECONDARY).apply { this.text = label }
-        val value = text(if (expanded) 38f else 30f, Color.WHITE, bold = true).apply { tag = "bm_metric_$role" }
+        val value = text(if (expanded) 38f else 30f, DuskTile.TEXT, bold = true).apply { tag = "bm_metric_$role" }
     }
 
     init {
@@ -112,7 +109,8 @@ internal class BatteryModernCard(
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 val inset = haloPx.toInt()
-                outline.setRoundRect(inset, inset, view.width - inset, view.height - inset, 36f * scale)
+                outline.setRoundRect(inset, inset, view.width - inset, view.height - inset,
+                    DuskTile.radius(density * scale.coerceAtLeast(0.6f) * 1.6f, view.width - 2f * inset, view.height - 2f * inset))
             }
         }
         content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -227,7 +225,7 @@ internal class BatteryModernCard(
                     background = rounded(PANEL, 24f, BORDER)
                 }
                 pad(panel, 16f)
-                panel.addView(text(30f, Color.WHITE, bold = true).apply {
+                panel.addView(text(30f, DuskTile.TEXT, bold = true).apply {
                     text = if (section == BatteryModernConfig.Section.SENSORS) "∿  ${section.title}" else "⚙︎  ${section.title}"
                 })
                 val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "bm_section_${section.key}" }
@@ -275,6 +273,21 @@ internal class BatteryModernCard(
         set(flow, "${direction.arrow} ${direction.label}")
         flow.setTextColor(direction.color)
         powerIcon.setTextColor(direction.color)
+        // Свечение — только когда состояние что-то говорит; нет заряда в данных — плитка приглушена.
+        val glow = when {
+            fraction == null -> DuskTile.Glow.NONE
+            fraction <= 0.1f -> DuskTile.Glow.ALARM
+            fraction <= 0.2f -> DuskTile.Glow.WARNING
+            direction == PowerFlow.CHARGE -> DuskTile.Glow.OK
+            else -> DuskTile.Glow.NONE
+        }
+        val dim = fraction == null && powerReading !is BatteryReading.Value
+        if (body.glow != glow.color || body.dim != dim) {
+            body.setGlow(glow)
+            body.dim = dim
+            content.alpha = if (dim) 1f - (1f - DuskTile.DIM_ALPHA) * 0.6f else 1f
+            invalidate()
+        }
 
         metrics.forEach { metric ->
             val row = config.row(metric.role)
@@ -325,13 +338,13 @@ internal class BatteryModernCard(
             alpha = if (row.hidden) 0.45f else 1f
         }
         pad(line, 8f)
-        line.addView(text(26f, ACCENT, bold = true).apply { text = BatteryIcons.glyph(row.icon); gravity = Gravity.CENTER }
+        line.addView(text(26f, SECONDARY, bold = true).apply { text = BatteryIcons.glyph(row.icon); gravity = Gravity.CENTER }
             .also { size(it, 44f, -2f) })
-        line.addView(text(22f, Color.WHITE).apply {
+        line.addView(text(22f, DuskTile.TEXT_SECONDARY).apply {
             text = if (row.hidden) "${row.label} (скрыто)" else row.label
             maxLines = 1
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val value = text(22f, Color.WHITE).apply {
+        val value = text(22f, DuskTile.TEXT, bold = true).apply {
             gravity = Gravity.END
             tag = "bm_value_${row.id}"
             maxLines = 1
@@ -344,46 +357,19 @@ internal class BatteryModernCard(
     }
 
     /**
-     * Тело и ореол — те же формулы, что у [PowerModernCard]: три кольца ореола в отступе, тело с градиентом прежних
-     * цветов, мягкое свечение у кромки и рамка. Цвет — прежний бирюзовый рамки АКБ. Без выделений памяти в кадре.
+     * Тело «Сумерки» ([DuskTile.Painter]) в прежнем отступе [haloPx]: постоянного ореола больше нет, свет снизу —
+     * только по состоянию. Отступ сохранён, чтобы раскладка и подгонка цифр не менялись. Без выделений памяти в кадре.
      */
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0 || h <= 0) return
-        val r = 36f * scale
         val halo = haloPx
-        val c = FRAME
-        if (halo >= 1f) {
-            val band = halo / 3f
-            glowPaint.strokeWidth = band
-            for (i in 1..3) {
-                val offset = band * (i - 0.5f)
-                glowPaint.color = Color.argb((70 * (4 - i) / 3f).toInt(), Color.red(c), Color.green(c), Color.blue(c))
-                bodyRect.set(halo - offset, halo - offset, w - halo + offset, h - halo + offset)
-                canvas.drawRoundRect(bodyRect, r + offset, r + offset, glowPaint)
-            }
-        }
-        val key = (width.toLong() shl 32) or height.toLong() xor (halo.toLong() shl 48)
-        if (bodyShaderFor != key) {
-            bodyShaderFor = key
-            bodyPaint.shader = android.graphics.LinearGradient(halo, halo, w - halo, h - halo,
-                Color.argb(240, 12, 34, 38), Color.argb(240, 8, 18, 26), android.graphics.Shader.TileMode.CLAMP)
-        }
         bodyRect.set(halo, halo, w - halo, h - halo)
-        canvas.drawRoundRect(bodyRect, r, r, bodyPaint)
-        for (i in 3 downTo 1) {
-            val stroke = 2.2f * i * scale * density
-            glowPaint.strokeWidth = stroke
-            glowPaint.color = Color.argb(26 * (4 - i), Color.red(c), Color.green(c), Color.blue(c))
-            bodyRect.set(halo + stroke / 2, halo + stroke / 2, w - halo - stroke / 2, h - halo - stroke / 2)
-            canvas.drawRoundRect(bodyRect, r, r, glowPaint)
-        }
-        val border = (1.4f * scale * density).coerceAtLeast(1.5f)
-        borderPaint.strokeWidth = border
-        borderPaint.color = Color.argb(235, Color.red(c), Color.green(c), Color.blue(c))
-        bodyRect.set(halo + border / 2, halo + border / 2, w - halo - border / 2, h - halo - border / 2)
-        canvas.drawRoundRect(bodyRect, r, r, borderPaint)
+        body.draw(canvas, bodyRect, cornerRadius())
     }
+
+    /** Радиус тела: 20dp «Сумерек» в масштабе карточки. */
+    private fun cornerRadius() = DuskTile.radius(density * scale.coerceAtLeast(0.6f) * 1.6f, bodyRect.width(), bodyRect.height())
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -454,7 +440,7 @@ internal class BatteryModernCard(
     private fun text(base: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
         setTextColor(color)
         includeFontPadding = false
-        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = DuskTile.font(context, if (bold) 600 else 400)
         scaled += this to base
     }
 
@@ -515,19 +501,22 @@ internal class BatteryModernCard(
         const val COMPACT_POWER = 74f
         /** Добавка к зазору 12 между окном мощности и шкалой: вместе 22, как отступ справа. */
         const val POWER_BOTTOM_GAP = 10f
-        val GREEN = Color.rgb(52, 232, 158)
-        val ACCENT = Color.rgb(38, 198, 218)
-        val BLUE = Color.rgb(41, 182, 246)
-        val AMBER = Color.rgb(255, 193, 7)
-        val SECONDARY = Color.rgb(159, 179, 191)
-        val PANEL = Color.argb(150, 14, 30, 38)
-        val BORDER = Color.argb(110, 52, 120, 128)
+        // «Сумерки»: цвет — только у того, что говорит о состоянии (заряд, направление); остальное спокойное.
+        val GREEN = DuskTile.OK
+        val ACCENT = DuskTile.ACCENT
+        val BLUE = DuskTile.TEXT_SECONDARY
+        val AMBER = DuskTile.WARNING
+        val SECONDARY = DuskTile.TEXT_SECONDARY
+        val PANEL = DuskTile.INNER
+        val BORDER = DuskTile.INNER_BORDER
+        /** Кнопка «✕» раскрытой карточки — графитовая «таблетка» меню. */
+        val PILL = 0xFF1C2024.toInt()
 
         fun socColor(fraction: Float?): Int = when {
-            fraction == null -> Color.rgb(120, 144, 156)
+            fraction == null -> DuskTile.NEUTRAL
             fraction > 0.2f -> GREEN
             fraction > 0.1f -> AMBER
-            else -> Color.rgb(255, 82, 82)
+            else -> DuskTile.ALARM
         }
 
         fun rounded(fill: Int, radius: Float, stroke: Int? = null) = GradientDrawable().apply {
@@ -536,8 +525,6 @@ internal class BatteryModernCard(
             stroke?.let { setStroke(2, it) }
         }
 
-        /** Цвет рамки и ореола АКБ (прежний бирюзовый рамки). */
-        val FRAME = Color.rgb(38, 198, 160)
 
         /** Масштаб компактной карточки по размеру плитки — как в onSizeChanged. */
         fun compactScale(width: Int, height: Int) = minOf(width / 540f, height / 390f).coerceIn(0.35f, 2.2f)
@@ -553,7 +540,8 @@ internal class BatteryModernCard(
                 outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(view: View, outline: Outline) {
                         val inset = PowerModernCard.haloFor(compactScale(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1))).toInt()
-                        outline.setRoundRect(inset, inset, view.width - inset, view.height - inset, 32f)
+                        outline.setRoundRect(inset, inset, view.width - inset, view.height - inset,
+                    DuskTile.radius(view.resources.displayMetrics.density * 1.6f, view.width - 2f * inset, view.height - 2f * inset))
                     }
                 }
             }
@@ -618,10 +606,10 @@ internal class BatterySegmentBar(context: Context) : View(context) {
         val body = w - nub - 2f
         val stroke = (h * 0.06f).coerceAtLeast(2f)
         val value = fraction
-        val glow = if (value == null) Color.rgb(84, 110, 122) else BatteryModernCard.socColor(value)
+        val glow = if (value == null) DuskTile.NEUTRAL else BatteryModernCard.socColor(value)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = stroke
-        paint.color = Color.argb(200, Color.red(glow), Color.green(glow), Color.blue(glow))
+        paint.color = Color.argb(150, Color.red(glow), Color.green(glow), Color.blue(glow))
         rect.set(stroke, stroke, body, h - stroke)
         canvas.drawRoundRect(rect, h * 0.3f, h * 0.3f, paint)
         paint.style = Paint.Style.FILL
@@ -636,13 +624,19 @@ internal class BatterySegmentBar(context: Context) : View(context) {
         for (i in 0 until count) {
             val left = inner + i * (segment + gapWidth)
             paint.color = when {
-                value == null -> Color.rgb(43, 58, 64)
-                i < filled -> blend(Color.rgb(0, 229, 168), Color.rgb(166, 245, 91), i / count.toFloat(), value)
-                else -> Color.rgb(28, 50, 56)
+                value == null -> 0x14FFFFFF
+                i < filled -> blend(FILL_FROM, FILL_TO, i / count.toFloat(), value)
+                else -> 0x12FFFFFF
             }
             rect.set(left, inner, left + segment, h - inner)
             canvas.drawRoundRect(rect, segment / 3, segment / 3, paint)
         }
+    }
+
+    private companion object {
+        // «Сумерки»: заполненные сегменты — зелёный заряда без кислотного салатового.
+        const val FILL_FROM = 0xFF2FC98E.toInt()
+        const val FILL_TO = 0xFF7EE8B0.toInt()
     }
 
     private fun blend(from: Int, to: Int, t: Float, value: Float): Int {

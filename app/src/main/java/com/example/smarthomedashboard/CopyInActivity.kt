@@ -12,7 +12,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import com.example.smarthomedashboard.data.TileManager
 import org.json.JSONArray
 import org.json.JSONException
@@ -75,17 +74,14 @@ class CopyInActivity : PinProtectedActivity(), PanelIdle.Busy {
 
     private fun build(): View {
         val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
-        val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(820); setPadding(pad, pad, pad, pad) }
-        column.addView(ModernUi.header(this, "Скопировать с другого планшета"))
+        val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(820); setPadding(pad, 0, pad, pad) }
+        column.addView(ModernUi.topBar(this, "Скопировать с другого планшета") { finish() }.apply { findViewWithTag<android.view.View>("modern_back").tag = "copy_cancel" })
         column.addView(gap(8))
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "copy_in" }
         column.addView(content)
         status = ModernUi.statusRow(this, ModernUi.Status.UNKNOWN, "").apply { id = R.id.copyStatus; visibility = View.GONE }
         column.addView(status)
-        column.addView(gap(20))
-        column.addView(ModernUi.secondaryButton(this, "Отмена") { finish() }.apply { tag = "copy_cancel" })
         return FrameLayout(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@CopyInActivity, R.color.modern_background))
             addView(ScrollView(this@CopyInActivity).apply { addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER_HORIZONTAL)) })
         }

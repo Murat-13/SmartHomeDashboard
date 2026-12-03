@@ -66,8 +66,8 @@ class SensorBackgroundRendererTest {
     }
 
     @Test fun absentRulesUseDefaultBackground() {
-        assertColor(0x80333333, tile())
-        assertColor(0x80333333, tile(""))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile())
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(""))
     }
 
     @Test fun matchingRuleAppliesItsColorIncludingAlpha() {
@@ -80,7 +80,7 @@ class SensorBackgroundRendererTest {
 
     @Test fun nonmatchingRuleUsesDefaultBackground() {
         states["sensor.value"] = "21"
-        assertColor(0x80333333, tile(rules(rule())))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(rules(rule())))
     }
 
     @Test fun lastMatchingRuleWinsAndLaterNonmatchDoesNotReplaceIt() {
@@ -111,9 +111,9 @@ class SensorBackgroundRendererTest {
 
     @Test fun absentAndEmptyStateDoNotMatchEvenOpenBounds() {
         val tile = tile(rules(rule(from = "", to = "")))
-        assertColor(0x80333333, tile)
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile)
         states["sensor.value"] = ""
-        assertColor(0x80333333, tile)
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile)
     }
 
     @Test fun emptyEntityOrColorDoesNotOverridePreviousMatch() {
@@ -131,37 +131,37 @@ class SensorBackgroundRendererTest {
 
     @Test fun omittedEntityAndColorAreIgnored() {
         states["sensor.value"] = "15"
-        assertColor(0x80333333, tile(rules(JSONObject())))
-        assertColor(0x80333333, tile(rules(rule().apply { remove("color_hex") })))
-        assertColor(0x80333333, tile(rules(rule().apply { remove("entity_id") })))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(rules(JSONObject())))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(rules(rule().apply { remove("color_hex") })))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(rules(rule().apply { remove("entity_id") })))
     }
 
     @Test fun malformedJsonAndNonArrayUseGrayEvenForNetwork() {
-        assertColor(0x80333333, tile("[", "Сеть"))
-        assertColor(0x80333333, tile("{}", "Сеть"))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile("[", "Сеть"))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile("{}", "Сеть"))
     }
 
     @Test fun malformedElementAbortsWholeRuleListIncludingPreviousMatch() {
         states["sensor.value"] = "15"
-        assertColor(0x80333333, tile(rules(rule(), "broken", rule(color = "#804CAF50")), "Сеть"))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(rules(rule(), "broken", rule(color = "#804CAF50")), "Сеть"))
     }
 
     @Test fun invalidWinningColorUsesGrayEvenForNetwork() {
         states["sensor.value"] = "15"
-        assertColor(0x80333333, tile(rules(rule(), rule(color = "invalid")), "Сеть"))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(rules(rule(), rule(color = "invalid")), "Сеть"))
     }
 
     @Test fun invalidNonwinningColorIsNotParsed() {
         states["sensor.value"] = "15"
         assertColor(0x802196F3, tile(rules(rule(color = "invalid"), rule())))
-        assertColor(0x80333333, tile(rules(rule(from = "30", color = "invalid"))))
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(rules(rule(from = "30", color = "invalid"))))
     }
 
     @Test fun titleDoesNotChangeBackground() {
         // Раньше плитка со словом «сеть» красилась по личному PZEM-датчику напряжения.
         states["sensor.pzem_energy_monitor_pzem_voltage"] = "230"
         for (title in listOf("Сеть", "ЭлектроСЕТЬ дома", "Электричество")) {
-            assertColor(0x80333333, tile(title = title))
+            assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(title = title))
         }
     }
 
@@ -176,8 +176,8 @@ class SensorBackgroundRendererTest {
         states["sensor.value"] = "15"
         assertColor(0x802196F3, tile, card)
         states["sensor.value"] = "30"
-        assertColor(0x80333333, tile, card)
-        assertColor(0x80333333, tile(), card)
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile, card)
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(), card)
     }
 
     @Test fun repeatedUpdateOnAnyTitleReturnsToDefault() {
@@ -186,7 +186,7 @@ class SensorBackgroundRendererTest {
         states["sensor.value"] = "15"
         assertColor(0x802196F3, tile, card)
         states.clear()
-        assertColor(0x80333333, tile, card)
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile, card)
     }
 
     @Test fun twoTilesKeepIndependentBackgrounds() {
@@ -194,7 +194,7 @@ class SensorBackgroundRendererTest {
         val first = card()
         val second = card()
         assertColor(0x802196F3, tile(rules(rule())), first)
-        assertColor(0x80333333, tile(), second)
+        assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile(), second)
         assertEquals(0x802196F3.toInt(), (first.background as ColorDrawable).color)
         assertColor(0x80F44336, tile(rules(rule(color = "#80F44336"))), second)
         assertEquals(0x802196F3.toInt(), (first.background as ColorDrawable).color)
@@ -212,7 +212,7 @@ class SensorBackgroundRendererTest {
         assertColor(0x802196F3, tile, card)
         for (value in listOf("unknown", "unavailable", "NaN", "Infinity", "bad")) {
             states["sensor.value"] = value
-            assertColor(0x80333333, tile, card)
+            assertColor(DuskTile.BODY.toLong() and 0xFFFFFFFFL, tile, card)
         }
     }
 

@@ -31,8 +31,8 @@ internal class EnergyGraphView(context: Context) : View(context) {
     private val bands = ArrayList<FloatArray>()
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
     private val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val gridPaint = Paint().apply { color = Color.argb(40, 255, 255, 255); strokeWidth = 1f }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = EnergyFlowView.SECONDARY }
+    private val gridPaint = Paint().apply { color = DuskTile.DIVIDER; strokeWidth = 1f }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = EnergyFlowView.SECONDARY; typeface = DuskTile.font(context, 400) }
     private val cursorPaint = Paint().apply { color = Color.argb(160, 255, 255, 255); strokeWidth = 2f }
     private val density = resources.displayMetrics.density
     private var cursor = -1f
@@ -141,7 +141,7 @@ internal class EnergyGraphView(context: Context) : View(context) {
             canvas.drawText(note.ifBlank { "За этот период данных ещё нет" }, width / 2f, height / 2f, textPaint)
         } else if (cursor >= 0f) {
             canvas.drawLine(cursor, top, cursor, bottom, cursorPaint)
-            textPaint.color = Color.WHITE
+            textPaint.color = DuskTile.TEXT
             textPaint.textSize = 13f * density
             textPaint.textAlign = Paint.Align.RIGHT
             canvas.drawText(cursorText, right, top - 12f * density, textPaint)

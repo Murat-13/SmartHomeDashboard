@@ -133,9 +133,12 @@ internal class PixelCopyBackdrop(private val main: Handler) : ExpansionBackdrop 
             var current: View? = view
             while (current != null) {
                 (current.background as? ColorDrawable)?.let { if (Color.alpha(it.color) == 255) return it.color }
+                // Корень панели «Сумерек»: дальше идти нельзя — у окна главного экрана фон темы DayNight (светлый днём).
+                (current.background as? ModernBackdrop)?.let { return it.base }
                 current = current.parent as? View
             }
-            return Color.BLACK
+            // «Сумерки»: под панелью — фон-свечение (не сплошной цвет); основа его — графит фона окна.
+            return 0xFF0D0F11.toInt()
         }
 
         private tailrec fun Context.findActivity(): Activity? = when (this) {

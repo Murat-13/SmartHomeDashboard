@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Светлое начертание Onest (wght 300) — только для крупных заголовков разделов. -->
+<font-family xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <font android:font="@font/onest_variable" android:fontStyle="normal" android:fontWeight="300"
+        android:fontVariationSettings="'wght' 300"
+        app:font="@font/onest_variable" app:fontStyle="normal" app:fontWeight="300"
+        app:fontVariationSettings="'wght' 300" />
+</font-family>

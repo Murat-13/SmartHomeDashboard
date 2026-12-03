@@ -12,7 +12,7 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.*
 import androidx.core.content.res.ResourcesCompat
-import androidx.core.graphics.toColorInt
+import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import com.example.smarthomedashboard.data.TileEntity
 import com.example.smarthomedashboard.data.TileManager
@@ -982,11 +982,10 @@ internal class DashboardPanelController(
     fun createSettingsButton(): Button {
         return Button(activity).apply {
             text = "⚙"
-            alpha = 0.8f
             elevation = 8f
             background = ResourcesCompat.getDrawable(resources, R.drawable.bg_button_rounded, null)
-            background?.setTint("#424242".toColorInt())
-            setTextColor("#FFFFFF".toColorInt())
+            background?.setTint(ContextCompat.getColor(activity, R.color.modern_pill))
+            setTextColor(DuskTile.TEXT)
             textSize = 28f
             gravity = Gravity.CENTER
             setOnClickListener {
@@ -998,11 +997,10 @@ internal class DashboardPanelController(
     fun createAddButton(): Button {
         return Button(activity).apply {
             text = "+"
-            alpha = 0.8f
             elevation = 8f
             background = ResourcesCompat.getDrawable(resources, R.drawable.bg_button_rounded, null)
-            background?.setTint("#4CAF50".toColorInt())
-            setTextColor("#FFFFFF".toColorInt())
+            background?.setTint(ContextCompat.getColor(activity, R.color.modern_accent))
+            setTextColor(ContextCompat.getColor(activity, R.color.modern_on_accent))
             textSize = 32f
             gravity = Gravity.CENTER
             setOnClickListener {
@@ -1059,7 +1057,7 @@ internal class DashboardPanelController(
                 alpha = 0f; scaleX = 0.5f; scaleY = 0.5f; elevation = 12f
                 background = ResourcesCompat.getDrawable(resources, R.drawable.bg_button_rounded, null)
                 ButtonCommandAppearance.render(this, nm, viewModel.devices.confirmedState(eid), viewModel.commands.pendingFor(eid))
-                setTextColor("#FFFFFF".toColorInt()); textSize = 14f
+                typeface = DuskTile.font(activity, 500); textSize = 14f
                 gravity = Gravity.CENTER; isAllCaps = false
                 setOnClickListener {
                     viewModel.commands.toggleMember(tile.id, eid)
@@ -1859,7 +1857,7 @@ internal class DashboardPanelController(
         val overlay = FrameLayout(activity).apply {
             tag = "pg_overlay"
             isClickable = true
-            setBackgroundColor(android.graphics.Color.argb(245, 6, 18, 30))
+            setBackgroundColor(0xF50D0F11.toInt()) // «Сумерки»: фон окна, почти непрозрачный
             val pad = (24 * activity.resources.displayMetrics.density).toInt()
             setPadding(pad, pad, pad, pad)
             elevation = 40f

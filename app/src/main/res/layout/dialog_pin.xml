@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Окно PIN в стиле «Сумерки»: карточка диалога (тема ThemeOverlay.Modern.Pin), поле PIN углублено,
+     «Отмена» — графитовая «таблетка», «ОК» — главное действие. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="24dp"
-    android:background="#2A2A2A">
+    android:padding="@dimen/modern_space_xl">
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="@string/pin_dialog_title"
-        android:textColor="#FFFFFF"
-        android:textSize="16sp"
+        android:textAppearance="@style/TextAppearance.Modern.Title"
         android:gravity="center"
-        android:layout_marginBottom="16dp" />
+        android:layout_marginBottom="@dimen/modern_space_l" />
 
     <EditText
         android:id="@+id/pinInput"
@@ -21,43 +21,42 @@
         android:importantForAutofill="noExcludeDescendants"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:inputType="numberPassword"
         android:maxLength="6"
-        android:padding="12dp"
-        android:background="#1A1A1A"
-        android:textColor="#FFFFFF"
+        android:padding="@dimen/modern_space_m"
+        android:background="@drawable/modern_bg_input"
+        android:textColor="@color/modern_text_primary"
         android:textSize="24sp"
+        android:fontFamily="@font/onest"
         android:gravity="center"
         android:hint="@string/pin_hint"
-        android:textColorHint="#666666"
+        android:textColorHint="@color/modern_text_hint"
         android:autofillHints="password" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginTop="16dp"
-        style="?android:attr/buttonBarStyle">
+        android:layout_marginTop="@dimen/modern_space_l">
 
         <Button
             android:id="@+id/btnCancel"
-            style="?android:attr/buttonBarButtonStyle"
+            style="@style/Widget.Modern.Button.Secondary"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginEnd="8dp"
-            android:text="@string/cancel"
-            android:backgroundTint="#555555" />
+            android:layout_marginEnd="@dimen/modern_space_s"
+            android:text="@string/cancel" />
 
         <Button
             android:id="@+id/btnConfirm"
-            style="?android:attr/buttonBarButtonStyle"
+            style="@style/Widget.Modern.Button.Primary"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
-            android:text="@string/ok"
-            android:backgroundTint="#4CAF50" />
+            android:layout_marginStart="@dimen/modern_space_s"
+            android:text="@string/ok" />
 
     </LinearLayout>
 

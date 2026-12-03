@@ -91,8 +91,8 @@ internal class EnergyCenterCard(context: Context) : FrameLayout(context), Modern
                 clipToOutline = true
                 outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(view: View, outline: Outline) {
-                        val unit = minOf(view.width / 16f, view.height / 9f)
-                        outline.setRoundRect(0, 0, view.width, view.height, unit * 0.55f)
+                        outline.setRoundRect(0, 0, view.width, view.height, EnergyFlowView.cornerRadius(view.width.toFloat(),
+                            view.height.toFloat(), view.resources.displayMetrics.density))
                     }
                 }
             }

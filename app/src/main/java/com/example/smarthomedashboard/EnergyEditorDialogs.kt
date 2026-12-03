@@ -2,13 +2,10 @@ package com.example.smarthomedashboard
 
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.text.InputType
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
-import androidx.appcompat.widget.SwitchCompat
 
 /**
  * Диалоги редактора «Энергоцентра»: оповещения, функции управления, автоматика. Меняют только черновик редактора;
@@ -16,8 +13,8 @@ import androidx.appcompat.widget.SwitchCompat
  * под PIN (если он задан), и разрешение запоминается для того сервера HA, к которому панель подключена сейчас.
  */
 internal object EnergyEditorDialogs {
-    private fun switch(editor: EnergyCenterEditorActivity, label: String, tag: String, value: Boolean) = SwitchCompat(editor).apply {
-        text = label; this.tag = tag; isChecked = value; setTextColor(Color.WHITE)
+    private fun switch(editor: EnergyCenterEditorActivity, label: String, tag: String, value: Boolean) = ModernUi.plainSwitch(editor).apply {
+        text = label; this.tag = tag; isChecked = value
     }
 
     private fun number(editor: EnergyCenterEditorActivity, value: String, hint: String, tag: String, signed: Boolean = false) = editor.input(value, hint).apply {
@@ -25,7 +22,7 @@ internal object EnergyEditorDialogs {
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or if (signed) InputType.TYPE_NUMBER_FLAG_SIGNED else 0
     }
 
-    private fun spinner(editor: EnergyCenterEditorActivity, titles: List<String>, selected: Int, tag: String) = Spinner(editor).apply {
+    private fun spinner(editor: EnergyCenterEditorActivity, titles: List<String>, selected: Int, tag: String) = ModernUi.spinner(editor).apply {
         this.tag = tag
         adapter = editor.kit.whiteAdapter(titles)
         setSelection(selected.coerceIn(0, (titles.size - 1).coerceAtLeast(0)))
@@ -311,7 +308,7 @@ internal object EnergyEditorDialogs {
                 val text = compiled.text ?: run {
                     android.widget.Toast.makeText(editor, "Текст не составлен: ${compiled.refusal}", android.widget.Toast.LENGTH_LONG).show(); return@button
                 }
-                val view = TextView(editor).apply { this.text = text; setTextIsSelectable(true); setTextColor(Color.WHITE); typeface = android.graphics.Typeface.MONOSPACE; tag = "ec_rule_yaml_text"
+                val view = TextView(editor).apply { this.text = text; setTextIsSelectable(true); setTextColor(ModernUi.color(editor, R.color.modern_text_primary)); typeface = android.graphics.Typeface.MONOSPACE; tag = "ec_rule_yaml_text"
                     val pad = kit.dp(16); setPadding(pad, pad, pad, pad) }
                 kit.show(AlertDialog.Builder(editor).setTitle("Автоматизация для Home Assistant")
                     .setMessage("Панель не записывает автоматизации на сервер сама. Скопируйте текст в Home Assistant, проверьте сущности, затем выберите здесь созданную автоматизацию.")

@@ -1,44 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Выбор устройств Home Assistant: поиск, список с отметками, внизу «Отмена / Сохранить». -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#1A1A1A">
+    android:orientation="vertical">
 
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="#2A2A2A"
-        app:navigationIcon="?attr/homeAsUpIndicator"
-        app:title="Выберите устройства"
-        app:titleTextColor="#FFFFFF" />
+        android:layout_height="@dimen/modern_bar_height"
+        app:title="Выберите устройства" />
 
-    <!-- Поле поиска -->
     <EditText
         android:id="@+id/etSearch"
+        style="@style/Widget.Modern.Input"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_margin="12dp"
-        android:background="#2A2A2A"
-        android:textColor="#FFFFFF"
-        android:textColorHint="#888888"
-        android:padding="12dp"
+        android:layout_marginStart="@dimen/modern_space_xl"
+        android:layout_marginEnd="@dimen/modern_space_xl"
+        android:layout_marginBottom="@dimen/modern_space_s"
+        android:drawableStart="@drawable/ic_modern_search"
+        android:drawablePadding="@dimen/modern_space_m"
         android:hint="Поиск по названию или ID"
-        android:inputType="text"
-        android:drawableStart="@android:drawable/ic_menu_search"
-        android:drawablePadding="8dp" />
+        android:importantForAutofill="no"
+        android:inputType="text" />
 
     <TextView
         android:id="@+id/tvStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="16dp"
-        android:text="Загрузка устройств…"
-        android:textColor="#888888"
-        android:textSize="14sp"
         android:gravity="center"
+        android:padding="@dimen/modern_space_l"
+        android:text="Загрузка устройств…"
+        android:textAppearance="@style/TextAppearance.Modern.Secondary"
         android:visibility="gone" />
 
     <androidx.recyclerview.widget.RecyclerView
@@ -46,16 +41,32 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:padding="8dp" />
+        android:clipToPadding="false"
+        android:paddingStart="@dimen/modern_space_l"
+        android:paddingEnd="@dimen/modern_space_l"
+        android:paddingBottom="@dimen/modern_space_l" />
 
-    <Button
-        android:id="@+id/btnSave"
+    <LinearLayout
+        style="@style/Widget.Modern.ActionBar"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_margin="16dp"
-        android:text="@string/save"
-        android:textColor="#FFFFFF"
-        android:backgroundTint="#4CAF50"
-        android:textSize="16sp" />
+        android:layout_height="wrap_content"
+        android:gravity="end|center_vertical">
 
+        <Button
+            android:id="@+id/btnCancel"
+            style="@style/Widget.Modern.Button.Secondary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="@dimen/modern_button_min_width"
+            android:text="Отмена" />
+
+        <Button
+            android:id="@+id/btnSave"
+            style="@style/Widget.Modern.Button.Primary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/modern_space_m"
+            android:minWidth="@dimen/modern_button_min_width"
+            android:text="@string/save" />
+    </LinearLayout>
 </LinearLayout>

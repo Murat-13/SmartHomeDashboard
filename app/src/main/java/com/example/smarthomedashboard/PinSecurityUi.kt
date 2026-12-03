@@ -84,9 +84,18 @@ internal object PinSecurityUi {
     private fun input(activity: AppCompatActivity, hint: String, numeric: Boolean = false) =
         EditText(activity).apply {
             this.hint = hint
+            // Вид поля — как у ModernUi.input: углублённое поле, Onest, касание не меньше 48dp.
+            background = androidx.core.content.ContextCompat.getDrawable(activity, R.drawable.modern_bg_input)
+            setTextAppearance(R.style.TextAppearance_Modern_Body)
+            setHintTextColor(ModernUi.color(activity, R.color.modern_text_hint))
+            minHeight = activity.resources.getDimensionPixelSize(R.dimen.modern_touch_target)
+            val pad = activity.resources.getDimensionPixelSize(R.dimen.modern_space_m)
+            setPadding(pad, 0, pad, 0)
             inputType =
                 if (numeric) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
                 else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            // Для пароля Android ставит моноширинный шрифт — возвращаем Onest.
+            typeface = ModernUi.font(activity)
             isSaveEnabled = false
             isSaveFromParentEnabled = false
             excludeFromAutofill()
@@ -112,7 +121,7 @@ internal object PinSecurityUi {
             val items =
                 if (disabled) arrayOf("Включить PIN")
                 else arrayOf("Изменить PIN", "Создать новый код восстановления", "Отключить PIN")
-            AlertDialog.Builder(activity)
+            AlertDialog.Builder(activity, R.style.ThemeOverlay_Modern_Dialog)
                 .setTitle(if (disabled) "Защита отключена — можно включить PIN" else "Защита PIN")
                 .setItems(items) { _, which ->
                     edit(
@@ -136,18 +145,22 @@ internal object PinSecurityUi {
         val fields =
             LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(32, 16, 32, 16)
+                val d = activity.resources.displayMetrics.density
+                setPadding((24 * d).toInt(), (8 * d).toInt(), (24 * d).toInt(), (8 * d).toInt())
             }
-        if (operation != "enable") fields.addView(current)
+        val gap = (8 * activity.resources.displayMetrics.density).toInt()
+        fun add(view: android.view.View) = fields.addView(view, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = gap })
+        if (operation != "enable") add(current)
         val needsNew = operation in listOf("enable", "change", "recover")
         if (needsNew) {
-            fields.addView(newPin)
-            fields.addView(confirm)
+            add(newPin)
+            add(confirm)
         }
-        val status = TextView(activity)
-        fields.addView(status)
+        val status = TextView(activity).apply { setTextAppearance(R.style.TextAppearance_Modern_Caption) }
+        add(status)
         val dialog =
-            AlertDialog.Builder(activity)
+            AlertDialog.Builder(activity, R.style.ThemeOverlay_Modern_Dialog)
                 .setTitle(
                     when (operation) {
                         "recover" -> "Восстановление доступа"
@@ -247,14 +260,16 @@ internal object PinSecurityUi {
                 text =
                     "Сохраните этот одноразовый код вне планшета. Он больше не будет показан.\n\n" +
                         String(code)
-                setPadding(32, 24, 32, 24)
+                setTextAppearance(R.style.TextAppearance_Modern_Body)
+                val d = activity.resources.displayMetrics.density
+                setPadding((24 * d).toInt(), (16 * d).toInt(), (24 * d).toInt(), (16 * d).toInt())
                 isSaveEnabled = false
                 isSaveFromParentEnabled = false
                 excludeFromAutofill()
             }
         code.fill(' ')
         val dialog =
-            AlertDialog.Builder(activity)
+            AlertDialog.Builder(activity, R.style.ThemeOverlay_Modern_Dialog)
                 .setTitle("Код восстановления")
                 .setView(text)
                 .setCancelable(false)

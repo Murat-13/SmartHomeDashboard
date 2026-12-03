@@ -12,7 +12,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import java.util.UUID
 
 /**
@@ -60,8 +59,8 @@ class CameraSetupActivity : PinProtectedActivity(), PanelIdle.Busy {
 
     private fun build(): View {
         val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
-        val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(820); setPadding(pad, pad, pad, pad) }
-        column.addView(ModernUi.header(this, found.title))
+        val column = MaxWidthLinearLayout(this).apply { orientation = LinearLayout.VERTICAL; maxWidth = dp(820); setPadding(pad, 0, pad, pad) }
+        column.addView(ModernUi.topBar(this, found.title) { finish() }.apply { findViewWithTag<android.view.View>("modern_back").tag = "camera_cancel" })
         column.addView(ModernUi.secondary(this, listOf(found.brand.title, found.host).filter { it.isNotBlank() }.distinct().joinToString(" · ")))
         column.addView(gap())
         column.addView(ModernUi.body(this, "Логин и пароль самой камеры (не облачного приложения). Пароль хранится на планшете зашифрованно."))
@@ -89,10 +88,7 @@ class CameraSetupActivity : PinProtectedActivity(), PanelIdle.Busy {
         column.addView(hint)
         result = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "camera_result"; visibility = View.GONE }
         column.addView(result)
-        column.addView(gap(20))
-        column.addView(ModernUi.secondaryButton(this, "Отмена") { finish() }.apply { tag = "camera_cancel" })
         return FrameLayout(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@CameraSetupActivity, R.color.modern_background))
             addView(ScrollView(this@CameraSetupActivity).apply { addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER_HORIZONTAL)) })
         }
@@ -166,10 +162,8 @@ class CameraSetupActivity : PinProtectedActivity(), PanelIdle.Busy {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         typeButtons.clear()
         listOf("Камера" to false, "Домофон" to true).forEach { (label, value) ->
-            val button = android.widget.Button(this).apply {
-                text = label; isAllCaps = false; tag = if (value) "camera_type_doorbell" else "camera_type_camera"; minHeight = dp(48)
-                setTextColor(Color.WHITE)
-                setOnClickListener { doorbell = value; paintType() }
+            val button = ModernUi.choice(this, label) { doorbell = value; paintType() }.apply {
+                tag = if (value) "camera_type_doorbell" else "camera_type_camera"
             }
             typeButtons += button
             row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
@@ -183,8 +177,7 @@ class CameraSetupActivity : PinProtectedActivity(), PanelIdle.Busy {
 
     private fun paintType() = typeButtons.forEachIndexed { i, view ->
         val on = (i == 1) == doorbell
-        view.background = BatteryModernCard.rounded(if (on) Color.argb(90, 95, 168, 211) else Color.argb(40, 30, 44, 56),
-            10 * resources.displayMetrics.density, Color.argb(if (on) 220 else 70, 95, 168, 211))
+        view.isSelected = on
     }
 
     private fun add() {

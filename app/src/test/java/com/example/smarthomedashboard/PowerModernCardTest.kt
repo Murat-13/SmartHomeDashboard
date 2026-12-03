@@ -1,7 +1,6 @@
 package com.example.smarthomedashboard
 
 import android.app.Activity
-import android.graphics.Color
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
@@ -83,8 +82,8 @@ class PowerModernCardTest {
         val card = card()
         listOf(0.0, 150.0, 180.0, 195.0, 228.0, 245.0, 255.0, 285.0).forEach { v ->
             card.bind("Сеть · Вход", config, readings(), visual(v), animate = false)
-            assertEquals(Color.WHITE, card.findViewWithTag<TextView>("pm_voltage").currentTextColor)
-            assertEquals(Color.WHITE, card.findViewWithTag<TextView>("pm_power").currentTextColor)
+            assertEquals(DuskTile.TEXT, card.findViewWithTag<TextView>("pm_voltage").currentTextColor)
+            assertEquals(DuskTile.TEXT, card.findViewWithTag<TextView>("pm_power").currentTextColor)
         }
         assertEquals("227", text(card, "pm_voltage"))
         assertEquals("В", text(card, "pm_voltage_unit"))
@@ -123,7 +122,8 @@ class PowerModernCardTest {
         val value = card.findViewWithTag<TextView>("pm_value_current")
         val icon = card.findViewWithTag<TextView>("pm_icon_current")
         assertEquals("Иконка шаблона «Ток»", BatteryIcons.glyph("current"), icon.text.toString())
-        assertEquals(PowerModernConfig.EMERALD, icon.currentTextColor)
+        // «Сумерки»: значки строк спокойные; цвет состояния — у значка плитки, статуса и света снизу.
+        assertEquals(PowerModernCard.SECONDARY, icon.currentTextColor)
         // Смена иконки видна сразу и не пересоздаёт строку.
         val changed = config.withRow(config.row("current")!!.copy(icon = "cycles"))
         card.bind("Сеть · Вход", changed, readings(), visual(228.0), animate = false)
@@ -136,7 +136,7 @@ class PowerModernCardTest {
         assertSame(row, card.findViewWithTag<View>("pm_row_current"))
         assertSame(value, card.findViewWithTag<TextView>("pm_value_current"))
         assertEquals("9${sep}5 А", value.text.toString())
-        assertEquals("Цвет иконки следует за состоянием", PowerModernConfig.RED, icon.currentTextColor)
+        assertEquals("«Сумерки»: значок строки спокойный и при аварии", PowerModernCard.SECONDARY, icon.currentTextColor)
         // У каждой строки шаблона своя иконка.
         changed.extras.forEach { r -> assertEquals(r.id, BatteryIcons.glyph(r.icon), text(card, "pm_icon_${r.id}")) }
     }

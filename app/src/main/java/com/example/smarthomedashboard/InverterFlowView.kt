@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.view.View
 import androidx.core.content.ContextCompat
@@ -31,10 +30,10 @@ internal class InverterFlowView(context: Context) : View(context), ModernHideAwa
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        color = DuskTile.TEXT
+        typeface = DuskTile.font(context, 600)
     }
-    private val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PowerModernCard.SECONDARY }
+    private val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PowerModernCard.SECONDARY; typeface = DuskTile.font(context, 400) }
     private val rect = RectF()
     private val batteryPath = Path()
     private val pylon: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_power_pylon)?.mutate()
@@ -125,7 +124,7 @@ internal class InverterFlowView(context: Context) : View(context), ModernHideAwa
 
         // Инвертор: скруглённый квадрат в цвете состояния.
         rect.set(cx - hub, cy - hub, cx + hub, cy + hub)
-        fillPaint.color = Color.argb(140, 12, 22, 30)
+        fillPaint.color = NODE_FILL
         canvas.drawRoundRect(rect, hub * 0.32f, hub * 0.32f, fillPaint)
         ringPaint.color = accent
         canvas.drawRoundRect(rect, hub * 0.32f, hub * 0.32f, ringPaint)
@@ -168,7 +167,7 @@ internal class InverterFlowView(context: Context) : View(context), ModernHideAwa
         val y2 = cy - uy * endInset
         val span = length - startInset - endInset
         if (span <= 0f) return
-        linePaint.color = if (active) withAlpha(color, 90) else Color.argb(38, 255, 255, 255)
+        linePaint.color = if (active) withAlpha(color, 90) else IDLE_LINE
         canvas.drawLine(x1, y1, x2, y2, linePaint)
         if (!active) return
         // Точки: шаг вдоль линии; смещение растёт со временем, направление — по знаку.
@@ -189,11 +188,11 @@ internal class InverterFlowView(context: Context) : View(context), ModernHideAwa
 
     private inline fun drawNode(canvas: Canvas, at: FloatArray, active: Boolean, color: Int,
                                 icon: (Float, Float, Float, Paint) -> Unit) {
-        fillPaint.color = Color.argb(150, 12, 22, 30)
+        fillPaint.color = NODE_FILL
         canvas.drawCircle(at[0], at[1], nodeR, fillPaint)
-        ringPaint.color = if (active) withAlpha(color, 200) else Color.argb(60, 255, 255, 255)
+        ringPaint.color = if (active) withAlpha(color, 170) else DuskTile.INNER_BORDER
         canvas.drawCircle(at[0], at[1], nodeR, ringPaint)
-        iconPaint.color = if (active) color else Color.argb(110, 200, 210, 220)
+        iconPaint.color = if (active) color else DuskTile.TEXT_HINT
         val size = nodeR * 1.15f
         icon(at[0] - size / 2, at[1] - size / 2, size, iconPaint)
     }
@@ -322,10 +321,13 @@ internal class InverterFlowView(context: Context) : View(context), ModernHideAwa
         "АКБ ${InverterModel.power(snap.battery, signed = true)}" + (snap.soc?.let { ", заряд ${it.toInt()}%" } ?: "")
 
     companion object {
-        val SOLAR = PowerModernConfig.YELLOW
+        // «Сумерки»: цвета узлов несут смысл (солнце, сеть, дом, АКБ), но приглушены под палитру.
+        val SOLAR = 0xFFF2C14E.toInt()
         val GRID = InverterModel.SKY
-        val HOME = Color.rgb(226, 236, 244)
-        val BATTERY = PowerModernConfig.EMERALD
+        val HOME = DuskTile.TEXT
+        val BATTERY = DuskTile.OK
+        private const val NODE_FILL = 0x99101315.toInt()
+        private const val IDLE_LINE = 0x1FFFFFFF
         private const val FRAME_MS = 40L
 
         private fun withAlpha(color: Int, alpha: Int) = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))

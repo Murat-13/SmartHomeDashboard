@@ -65,7 +65,7 @@ class BatteryModernPowerFitTest {
             assertEquals("$value at ${w}x$h", BatteryModernCard.COMPACT_POWER * scale, power.textSize, 0.6f)
             assertEquals(74f, BatteryModernCard.COMPACT_POWER)
             assertTrue(power.textSize >= 50f * scale * 1.2f)
-            assertEquals(android.graphics.Color.WHITE, power.currentTextColor)
+            assertEquals(DuskTile.TEXT, power.currentTextColor)
         }
     }
 

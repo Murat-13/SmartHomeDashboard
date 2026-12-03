@@ -1,7 +1,6 @@
 package com.example.smarthomedashboard
 
 import android.content.Context
-import android.graphics.Color
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
@@ -11,15 +10,29 @@ import com.google.gson.reflect.TypeToken
 
 /** Черновик без доступа к сети и хранилищу плиток. Список — из общего состояния HA и кеша имён. */
 internal class ModernPowerEditor(context: Context, initial: LivePowerConfig, private val onChanged: () -> Unit) : LinearLayout(context) {
-    private val toggle = Switch(context).apply { text = "Показывать мощность"; setTextColor(Color.WHITE); isChecked = initial.enabled }
+    private val toggle = Switch(context).apply {
+        text = "Показывать мощность"
+        setTextAppearance(R.style.TextAppearance_Modern_Body)
+        thumbTintList = androidx.core.content.ContextCompat.getColorStateList(context, R.color.modern_switch_thumb)
+        trackTintList = androidx.core.content.ContextCompat.getColorStateList(context, R.color.modern_switch_track)
+        minHeight = context.resources.getDimensionPixelSize(R.dimen.modern_touch_target)
+        isChecked = initial.enabled
+    }
     private val sensor = AutoCompleteTextView(context).apply {
-        hint = "Сущность мощности Home Assistant"; setTextColor(Color.WHITE); setHintTextColor(0xFFB6C3D1.toInt()); setText(initial.entityId); threshold = 0
+        hint = "Сущность мощности Home Assistant"; setText(initial.entityId); threshold = 0
+        setTextAppearance(R.style.TextAppearance_Modern_Body)
+        setHintTextColor(ModernUi.color(context, R.color.modern_text_hint))
+        background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.modern_bg_input)
+        minHeight = context.resources.getDimensionPixelSize(R.dimen.modern_touch_target)
+        val pad = context.resources.getDimensionPixelSize(R.dimen.modern_space_m)
+        setPadding(pad, 0, pad, 0)
+        setDropDownBackgroundDrawable(android.graphics.drawable.ColorDrawable(ModernUi.color(context, R.color.modern_surface)))
         inputType = android.text.InputType.TYPE_CLASS_TEXT
         setSingleLine()
         // Свойство есть только с Android 8 (minSdk 24): без проверки — NoSuchMethodError на Android 7.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
     }
-    private val choose = Button(context).apply { text = "Выбрать сенсор • поиск по имени или entity_id" }
+    private val choose: Button = ModernUi.secondaryButton(context, "Выбрать сенсор • поиск по имени или entity_id") {}
     private var state: MainUiState? = null
     private var suggestions = emptyList<Pair<String, String>>()
     var changed = false
@@ -32,10 +45,11 @@ internal class ModernPowerEditor(context: Context, initial: LivePowerConfig, pri
         }.getOrDefault(emptyMap()) }
     init {
         orientation = VERTICAL
-        setPadding(8, 16, 8, 8)
-        setBackgroundColor(0xFF0E1A26.toInt())
-        addView(TextView(context).apply { text = "Потребляемая мощность"; setTextColor(Color.WHITE); textSize = 16f })
-        addView(toggle); addView(sensor); addView(choose)
+        val gap = context.resources.getDimensionPixelSize(R.dimen.modern_space_s)
+        setPadding(0, gap, 0, gap)
+        addView(ModernUi.title(context, "Потребляемая мощность"))
+        addView(toggle); addView(sensor)
+        addView(choose, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = gap })
         sensor.visibility = if (initial.enabled) VISIBLE else GONE
         choose.visibility = sensor.visibility
         toggle.setOnCheckedChangeListener { _, checked ->
@@ -76,7 +90,7 @@ internal class ModernPowerEditor(context: Context, initial: LivePowerConfig, pri
 
 /** Поиск по любой части имени и entity_id, включая середину slug. */
 internal class PowerSensorAdapter(context: Context, private val all: List<String>) :
-    ArrayAdapter<String>(context, android.R.layout.simple_dropdown_item_1line, all.toMutableList()) {
+    ArrayAdapter<String>(context, R.layout.modern_spinner_dropdown_item, all.toMutableList()) {
     private val search = object : Filter() {
         override fun performFiltering(constraint: CharSequence?): FilterResults {
             val query = constraint?.toString().orEmpty().trim()

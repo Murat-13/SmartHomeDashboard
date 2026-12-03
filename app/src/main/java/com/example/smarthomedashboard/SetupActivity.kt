@@ -176,7 +176,6 @@ class SetupActivity : AppCompatActivity() {
         footer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
         column.addView(footer)
         return android.widget.FrameLayout(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@SetupActivity, R.color.modern_background))
             addView(column, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.Gravity.CENTER_HORIZONTAL))
         }
@@ -355,9 +354,7 @@ class SetupActivity : AppCompatActivity() {
                 if (item.onboarding) "ещё не настроен" else null).filterNotNull().joinToString(" · ")
             list.addView(ModernUi.section(this, item.title, ModernUi.secondary(this, details)).apply {
                 tag = "setup_found_$i"
-                isSelected = item.address == picked?.address
-                background = BatteryModernCard.rounded(android.graphics.Color.argb(if (isSelected) 90 else 40, 95, 168, 211),
-                    12 * resources.displayMetrics.density, android.graphics.Color.argb(if (isSelected) 220 else 60, 95, 168, 211))
+                ModernUi.selectable(this, item.address == picked?.address)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { pick(item) }

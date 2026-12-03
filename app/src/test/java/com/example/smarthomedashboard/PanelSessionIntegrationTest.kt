@@ -52,6 +52,9 @@ class PanelSessionResources : ShadowResources() {
 @Config(manifest = Config.NONE, sdk = [28], shadows = [PanelSessionResources::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class PanelSessionIntegrationTest {
+    /** Проверяет путь кнопок Classic (в приложении все кнопки — Modern, см. [ClassicPathRule]). */
+    @get:org.junit.Rule val classicPath = ClassicPathRule()
+
     private val controller by lazy { Robolectric.buildActivity(MainActivity::class.java) }
     private val activity get() = controller.get().apply { pinGestureFixture(this) }
     private val manager by lazy { TileManager(activity) }
@@ -291,7 +294,7 @@ class PanelSessionIntegrationTest {
         assertEquals(110, card("battery").findViewWithTag<View>("battery_progress_fill").layoutParams.width)
         val button = panel.findViewWithTag<Button>("light")
         val filter = ArchitectureTestAccess.getField<android.graphics.PorterDuffColorFilter>(button.background, "mTintFilter")
-        assertEquals(0x8033CC33.toInt(), shadowOf(filter).color)
+        assertEquals(ButtonCommandAppearance.ON, shadowOf(filter).color)
         assertTrue(card("clock").findViewWithTag<TextView>("clock_text").text.matches(Regex("\\d{2}:\\d{2}")))
     }
 

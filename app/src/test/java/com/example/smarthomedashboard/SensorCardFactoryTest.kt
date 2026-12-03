@@ -145,12 +145,12 @@ class SensorCardFactoryTest {
         assertEquals("sensor_title", title.tag)
         assertEquals("Мой датчик", title.text.toString())
         assertEquals(18f * activity.resources.displayMetrics.scaledDensity, title.textSize, 0.001f)
-        assertEquals(Color.WHITE, title.currentTextColor)
+        assertEquals(DuskTile.TEXT, title.currentTextColor)
         assertEquals(Gravity.CENTER, title.gravity)
         assertEquals(4f, title.shadowRadius, 0f)
-        assertEquals(2f, title.shadowDx, 0f)
-        assertEquals(2f, title.shadowDy, 0f)
-        assertEquals(Color.BLACK, title.shadowColor)
+        assertEquals(0f, title.shadowDx, 0f)
+        assertEquals(1f, title.shadowDy, 0f)
+        assertEquals(SensorCardFactory.SHADOW, title.shadowColor)
         assertEquals(LinearLayout.LayoutParams::class.java, title.layoutParams.javaClass)
         assertEquals(-1, title.layoutParams.width)
         assertEquals(-2, title.layoutParams.height)
@@ -169,8 +169,8 @@ class SensorCardFactoryTest {
 
     @Test fun appearanceAndOutlineArePreserved() {
         val card = create()
-        assertEquals(0x80333333.toInt(), (card.background as ColorDrawable).color)
-        assertEquals(0.85f, card.alpha, 0f)
+        assertEquals(DuskTile.BODY, (card.background as ColorDrawable).color)
+        assertEquals("«Сумерки»: без общей прозрачности карточки", 1f, card.alpha, 0f)
         assertEquals(8f, card.elevation, 0f)
         assertTrue(card.clipToOutline)
         layout(card, 220, 180)
@@ -179,7 +179,7 @@ class SensorCardFactoryTest {
         val rect = Rect()
         assertTrue(outline.getRect(rect))
         assertEquals(Rect(0, 0, 220, 180), rect)
-        assertEquals(32f, outline.radius, 0f)
+        assertEquals("«Сумерки»: радиус 20dp", 20f * activity.resources.displayMetrics.density, outline.radius, 0f)
     }
 
     @Test fun batteryFillIsBelowTextAndKeepsInitialLayout() {
@@ -191,7 +191,7 @@ class SensorCardFactoryTest {
         assertEquals(FrameLayout.LayoutParams::class.java, fill.layoutParams.javaClass)
         assertEquals(0, fill.layoutParams.width)
         assertEquals(-1, fill.layoutParams.height)
-        assertEquals(0x80333333.toInt(), (fill.background as ColorDrawable).color)
+        assertEquals(DuskTile.BODY, (fill.background as ColorDrawable).color)
         assertSame(content(card), card.getChildAt(1))
         assertSame(handle(card), card.getChildAt(2))
         assertEquals("Мой датчик", (content(card).getChildAt(0) as TextView).text.toString())
@@ -202,7 +202,7 @@ class SensorCardFactoryTest {
         states["sensor.soc"] = "50"
         val card = create(tile(type = "battery", config = """{"entity_id":"sensor.soc"}"""))
         val fill = card.findViewWithTag<View>("battery_progress_fill")
-        assertEquals(0x8033CC33.toInt(), (fill.background as ColorDrawable).color)
+        assertEquals(BatteryWidgetRenderer.FILL_OK, (fill.background as ColorDrawable).color)
         layout(card, 220, 180)
         layout(card, 220, 180)
         assertEquals(110, fill.layoutParams.width)
@@ -229,10 +229,10 @@ class SensorCardFactoryTest {
             assertTrue(date.text.toString().matches(Regex("[A-Za-z]+, [0-9]{1,2} [A-Za-z]+")))
             assertEquals(80f, time.textSize, 0.001f)
             assertEquals(30f, date.textSize, 0.001f)
-            assertEquals(Typeface.BOLD, time.typeface.style)
-            assertEquals(8f, time.shadowRadius, 0f)
+            assertSame(DuskTile.font(org.robolectric.RuntimeEnvironment.getApplication(), 500), time.typeface)
+            assertEquals(6f, time.shadowRadius, 0f)
             assertEquals(4f, date.shadowRadius, 0f)
-            assertEquals(Color.WHITE, time.currentTextColor)
+            assertEquals(DuskTile.TEXT, time.currentTextColor)
             assertEquals(Gravity.CENTER, date.gravity)
             Locale.setDefault(Locale.GERMANY)
             val german = create(tile(type = "clock"))
@@ -258,9 +258,9 @@ class SensorCardFactoryTest {
         assertEquals(70f, icon.textSize, 0.001f)
         assertEquals(50f, temp.textSize, 0.001f)
         assertEquals(24f, desc.textSize, 0.001f)
-        assertEquals(Typeface.BOLD, temp.typeface.style)
+        assertSame(DuskTile.font(org.robolectric.RuntimeEnvironment.getApplication(), 600), temp.typeface)
         listOf(icon, temp, desc).forEach {
-            assertEquals(Color.WHITE, it.currentTextColor)
+            assertEquals(DuskTile.TEXT, it.currentTextColor)
             assertEquals(Gravity.CENTER, it.gravity)
             assertEquals(LinearLayout.LayoutParams::class.java, it.layoutParams.javaClass)
         }
@@ -291,7 +291,7 @@ class SensorCardFactoryTest {
         assertNotSame(handle(first), handle(second))
         first.setBackgroundColor(Color.RED)
         (content(first).getChildAt(0) as TextView).text = "Изменено"
-        assertEquals(0x80333333.toInt(), (second.background as ColorDrawable).color)
+        assertEquals(DuskTile.BODY, (second.background as ColorDrawable).color)
         assertEquals("Мой датчик", (content(second).getChildAt(0) as TextView).text.toString())
     }
 
@@ -414,7 +414,7 @@ class SensorCardFactoryTest {
         val fill = card.getChildAt(0)
         assertEquals("battery_progress_fill", fill.tag)
         assertEquals(0, fill.layoutParams.width)
-        assertEquals(0x8033CC33.toInt(), (fill.background as ColorDrawable).color)
+        assertEquals(BatteryWidgetRenderer.FILL_OK, (fill.background as ColorDrawable).color)
         val views = SensorCardFactory.addContent(
             activity, card, "battery", "Батарея", 18, 180, false
         )

@@ -111,12 +111,12 @@ class SensorEditorUiTest {
         owner.onEntityStateChanged("sensor.hidden", "unknown")
         val a = open(old.id)
         val preview = tag<FrameLayout>(a, "sensor-preview")
-        assertEquals(Color.parseColor("#80333333"), (preview.background as ColorDrawable).color)
+        assertEquals(DuskTile.BODY, (preview.background as ColorDrawable).color)
         tag<androidx.appcompat.widget.SwitchCompat>(a, "simulate").isChecked = true
         tag<EditText>(a, "simulation-value").setText("25 V")
         assertEquals(Color.RED, (preview.background as ColorDrawable).color)
         tag<EditText>(a, "simulation-value").setText("unavailable")
-        assertEquals(Color.parseColor("#80333333"), (preview.background as ColorDrawable).color)
+        assertEquals(DuskTile.BODY, (preview.background as ColorDrawable).color)
         assertEquals("unknown", owner.uiState.value.singleStates["sensor.hidden"])
         assertEquals(old, manager.loadTiles().single())
     }

@@ -36,11 +36,17 @@ class ModernDesignSystemTest {
 
     @Test fun paletteMatchesWorkingModernTilesAndEditors() {
         assertEquals(BatteryModernCard.ACCENT, c(R.color.modern_accent))
-        assertEquals(BatteryModernCard.BORDER, c(R.color.modern_border))
+        // Плитки «Сумерки» (этап 3) — та же палитра, что у меню.
+        assertEquals(DuskTile.HAIRLINE, c(R.color.modern_hairline))
+        assertEquals(DuskTile.BODY, c(R.color.modern_card))
+        assertEquals(DuskTile.TEXT, c(R.color.modern_text_primary))
+        assertEquals(DuskTile.TEXT_SECONDARY, c(R.color.modern_text_secondary))
+        assertEquals(DuskTile.WARNING, c(R.color.modern_warning))
+        assertEquals(DuskTile.ALARM, c(R.color.modern_error))
         assertEquals(BatteryModernCard.GREEN, c(R.color.modern_success))
-        assertEquals(Color.rgb(200, 214, 222), c(R.color.modern_text_secondary))
-        assertEquals(Color.rgb(120, 140, 150), c(R.color.modern_text_hint))
-        assertEquals(Color.rgb(10, 16, 20), c(R.color.modern_background))
+        assertEquals(Color.rgb(180, 189, 196), c(R.color.modern_text_secondary))
+        assertEquals(Color.rgb(110, 119, 127), c(R.color.modern_text_hint))
+        assertEquals(Color.rgb(13, 15, 17), c(R.color.modern_background))
         assertEquals(Color.rgb(255, 120, 120), c(R.color.modern_error))
         assertEquals(Color.rgb(255, 205, 120), c(R.color.modern_warning))
     }

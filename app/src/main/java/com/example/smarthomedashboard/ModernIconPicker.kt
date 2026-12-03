@@ -4,13 +4,11 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
-import androidx.core.graphics.ColorUtils
 import kotlin.math.max
 import kotlin.math.min
 
@@ -74,9 +72,9 @@ internal class ModernIconPicker(context: Context, private val onPick: (ModernIco
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+        private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = DuskTile.font(context, 400) }
         private val markPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = DuskTile.font(context, 600)
             textAlign = Paint.Align.CENTER
         }
         private val square = RectF()
@@ -88,26 +86,16 @@ internal class ModernIconPicker(context: Context, private val onPick: (ModernIco
         }
 
         override fun onDraw(canvas: Canvas) {
-            val visual = if (chosen) ModernTileView.Visual.ON else ModernTileView.Visual.OFF
             val side = min(width - 8 * density, height - 26 * density)
             square.set((width - side) / 2, 4 * density, (width + side) / 2, 4 * density + side)
             val r = side * 0.22f
-            if (chosen) {
-                // Тот же статичный ореол, что у плитки ON.
-                for (i in 1..3) {
-                    stroke.strokeWidth = density
-                    stroke.color = ColorUtils.setAlphaComponent(ModernTileView.borderOf(visual), 70 - i * 20)
-                    val grow = i * 1.2f * density
-                    canvas.drawRoundRect(square.left - grow, square.top - grow, square.right + grow, square.bottom + grow,
-                        r + grow, r + grow, stroke)
-                }
-            }
-            fill.color = ModernTileView.backgroundOf(visual)
+            // «Сумерки»: выбранный вариант — бирюза элементов управления, остальные — спокойный графит.
+            fill.color = if (chosen) 0x3326C6DA else 0x0FFFFFFF
             canvas.drawRoundRect(square, r, r, fill)
             stroke.strokeWidth = (if (chosen) 2f else 1f) * density
-            stroke.color = ModernTileView.borderOf(visual)
+            stroke.color = if (chosen) DuskTile.ACCENT else 0x24FFFFFF
             canvas.drawRoundRect(square, r, r, stroke)
-            val color = ModernTileView.iconOf(visual)
+            val color = if (chosen) DuskTile.ACCENT else DuskTile.TEXT_SECONDARY
             if (icon != null) {
                 val size = side * 0.5f
                 iconPaint.color = color
@@ -117,7 +105,7 @@ internal class ModernIconPicker(context: Context, private val onPick: (ModernIco
                 markPaint.textSize = side * 0.3f
                 canvas.drawText(mark, square.centerX(), square.centerY() - (markPaint.ascent() + markPaint.descent()) / 2, markPaint)
             }
-            text.color = if (chosen) ModernTileView.TEXT else 0xFFB6C3D1.toInt()
+            text.color = if (chosen) DuskTile.TEXT else DuskTile.TEXT_SECONDARY
             // Подпись уменьшается до 9sp, и только потом сокращается многоточием.
             val available = width - 4 * density
             text.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)

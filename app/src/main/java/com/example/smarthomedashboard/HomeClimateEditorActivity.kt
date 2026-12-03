@@ -3,24 +3,19 @@ package com.example.smarthomedashboard
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.widget.SwitchCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.smarthomedashboard.data.TileManager
 import kotlinx.coroutines.Job
@@ -44,7 +39,7 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
     private lateinit var content: LinearLayout
     internal var section = SECTION_CLOCK
         private set
-    private val tabs = mutableMapOf<String, Button>()
+    private val tabs = mutableMapOf<String, View>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,13 +71,22 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
+        // Промежутки вокруг вкладок и карточки раздела — только если экран не низкий (телефон боком):
+        // там это место нужно полям раздела. Решается по фактической высоте окна, а не по конфигурации.
+        val compactParams = mutableListOf<Pair<View, (Boolean) -> Unit>>()
+        val root = object : LinearLayout(this) {
+            private var short: Boolean? = null
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val now = MeasureSpec.getSize(heightMeasureSpec) / resources.displayMetrics.density < 420f
+                if (now != short) { short = now; compactParams.forEach { (_, apply) -> apply(now) } }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(9, 14, 20))
             setPadding(kit.dp(16), kit.dp(12), kit.dp(16), kit.dp(12))
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        header.addView(kit.label("Часы · Погода · Климат — настройка", 22f, bold = true))
+        header.addView(ModernUi.topBar(this, "Часы · Погода · Климат") { leave() })
         header.addView(kit.hintBar(UserHints.Hint.HOME_CLIMATE_EDITOR,
             "Выберите погодную сущность, добавьте комнаты с датчиками температуры (и, по желанию, влажности) и отметьте " +
                 "звёздочкой до 5 комнат для свёрнутого вида. Изменения применяются только кнопкой «Сохранить»."))
@@ -116,14 +120,23 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
 
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(SECTION_CLOCK to "Часы", SECTION_WEATHER to "Погода", SECTION_ROOMS to "Комнаты").forEach { (key, label) ->
-            val button = kit.button(label, "hc_tab_$key") { showSection(key) }.apply { isAllCaps = false; setTextColor(Color.WHITE) }
+            val button = ModernUi.choice(this, label) { showSection(key) }.apply { tag = "hc_tab_$key" }
             tabs[key] = button
-            tabRow.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            tabRow.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { if (tabs.size > 1) marginStart = kit.dp(8) })
         }
-        root.addView(tabRow)
+        val tabParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        root.addView(tabRow, tabParams)
+        compactParams += tabRow to { short -> tabParams.topMargin = kit.dp(if (short) 0 else 8); tabParams.bottomMargin = kit.dp(if (short) 0 else 8) }
 
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "hc_section" }
-        root.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val card = ModernUi.sideCard(this, ScrollView(this).apply { addView(content) })
+        root.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        compactParams += card to { short ->
+            val pad = kit.dp(if (short) 0 else 8)
+            card.setPadding(pad, pad, pad, pad)
+            content.setPadding(kit.dp(8), 0, kit.dp(8), pad)
+        }
 
         root.addView(kit.footer("hc", { leave() }, { save() },
             extra = ModernUi.secondaryButton(this, "Тип и размер…") { openTileSettings() }.apply { tag = "hc_tile_settings" }))
@@ -133,7 +146,7 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
     internal fun showSection(key: String) {
         section = key
         tabs.forEach { (tabKey, button) ->
-            button.backgroundTintList = ColorStateList.valueOf(if (tabKey == key) 0xFF1E88E5.toInt() else 0xFF2A3442.toInt())
+            button.isSelected = tabKey == key
         }
         renderSection()
         renderPreview()
@@ -171,7 +184,7 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
         content.addView(choice("hc_time_format", listOf<Pair<Boolean?, String>>(null to "Как в системе", true to "24 часа", false to "12 часов"),
             clock.use24h) { draft.setClock(draft.config.clock.copy(use24h = it)); changed() })
         content.addView(kit.label("Формат даты", 14f))
-        content.addView(Spinner(this).apply {
+        content.addView(ModernUi.spinner(this).apply {
             tag = "hc_date_format"
             adapter = kit.whiteAdapter(HomeClimateConfig.DATE_FORMATS.map { it.second })
             setSelection(HomeClimateConfig.DATE_FORMATS.indexOfFirst { it.first == clock.dateFormat }.coerceAtLeast(0), false)
@@ -195,7 +208,7 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
         val all = listOf<String?>(null) + TimeZone.getAvailableIDs().filter { it.contains('/') && !it.startsWith("Etc/") }.sorted()
         val search = kit.input("", "Поиск, например Moscow").apply { tag = "hc_tz_search" }
         val list = ListView(this)
-        val adapter = kit.whiteAdapter(emptyList())
+        val adapter = kit.listAdapter()
         list.adapter = adapter
         var shown = all
         fun filter(query: String) {
@@ -236,7 +249,7 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
                 }
             })
             val manual = kit.input(weather.entityId, "или введите entity_id, например weather.home").apply { tag = "hc_weather_manual" }
-            val error = kit.label("", 13f).apply { setTextColor(Color.rgb(255, 120, 120)) }
+            val error = kit.label("", 13f).apply { setTextColor(ModernUi.color(this@HomeClimateEditorActivity, R.color.modern_error)) }
             manual.addTextChangedListener(kit.watcher { value ->
                 draft.setWeather(draft.config.weather.copy(entityId = value.trim())); changed(rebuild = false)
             })
@@ -249,7 +262,7 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
             content.addView(error)
             if (weather.entityId.isNotBlank() && model.singleStates.isNotEmpty() && weather.entityId !in model.singleStates) {
                 content.addView(kit.label("⚠ Сущность пока не найдена среди данных Home Assistant панели.", 13f).apply {
-                    setTextColor(Color.rgb(255, 205, 120))
+                    setTextColor(ModernUi.color(this@HomeClimateEditorActivity, R.color.modern_warning))
                 })
             }
         }
@@ -319,10 +332,10 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
             select(room.modernIcon)
             setNoneLabel("Без иконки", "—")
         }
-        val tempButton = Button(this)
-        val humidityButton = Button(this)
-        val warning = kit.label("", 13f).apply { setTextColor(Color.rgb(255, 205, 120)) }
-        val error = kit.label("", 13f).apply { setTextColor(Color.rgb(255, 120, 120)); tag = "hc_room_error" }
+        val tempButton: Button = ModernUi.secondaryButton(this, "") {}
+        val humidityButton: Button = ModernUi.secondaryButton(this, "") {}
+        val warning = kit.label("", 13f).apply { setTextColor(ModernUi.color(this@HomeClimateEditorActivity, R.color.modern_warning)) }
+        val error = kit.label("", 13f).apply { setTextColor(ModernUi.color(this@HomeClimateEditorActivity, R.color.modern_error)); tag = "hc_room_error" }
         fun unitWarning(id: String, expected: String): String? {
             val unit = model.entityAttributes[id]?.optString("unit_of_measurement").orEmpty()
             val ok = when (expected) {
@@ -399,26 +412,23 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
             orientation = LinearLayout.HORIZONTAL
             this.tag = tag
             options.forEachIndexed { index, (value, label) ->
-                addView(kit.button(label, "${tag}_$index") { if (value != selected) onPick(value) }.apply {
-                    isAllCaps = false
-                    setTextColor(Color.WHITE)
-                    backgroundTintList = ColorStateList.valueOf(if (value == selected) 0xFF1E88E5.toInt() else 0xFF2A3442.toInt())
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(ModernUi.choice(context, label) { if (value != selected) onPick(value) }.apply {
+                    this.tag = "${tag}_$index"
+                    isSelected = value == selected
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (index > 0) marginStart = kit.dp(8) })
             }
         }
 
-    private fun switch(label: String, tag: String, value: Boolean, onChange: (Boolean) -> Unit) = SwitchCompat(this).apply {
+    private fun switch(label: String, tag: String, value: Boolean, onChange: (Boolean) -> Unit) = ModernUi.plainSwitch(this).apply {
         text = label
         this.tag = tag
-        setTextColor(Color.WHITE)
         isChecked = value
         setOnCheckedChangeListener { _, checked -> onChange(checked) }
     }
 
-    private fun check(label: String, tag: String, value: Boolean, onChange: (Boolean) -> Unit) = CheckBox(this).apply {
+    private fun check(label: String, tag: String, value: Boolean, onChange: (Boolean) -> Unit) = ModernUi.checkBox(this).apply {
         text = label
         this.tag = tag
-        setTextColor(Color.WHITE)
         isChecked = value
         setOnCheckedChangeListener { _, checked -> onChange(checked) }
     }
@@ -431,7 +441,7 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
         setPadding(0, kit.dp(4), 0, kit.dp(4))
         val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(kit.label(title, 16f))
-        subtitle?.let { texts.addView(kit.label(it, 12f).apply { setTextColor(0xFF9FB3C8.toInt()) }) }
+        subtitle?.let { texts.addView(kit.label(it, 13f)) }
         addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(kit.button("▲", "${tag}_up") { up?.invoke() }.apply { isEnabled = up != null })
         addView(kit.button("▼", "${tag}_down") { down?.invoke() }.apply { isEnabled = down != null })
@@ -494,11 +504,7 @@ class HomeClimateEditorActivity : PinProtectedActivity() {
 
     internal fun leave() {
         if (!::draft.isInitialized || !draft.isDirty) { finish(); return }
-        kit.show(AlertDialog.Builder(this).setTitle("Сохранить изменения?")
-            .setMessage("Настройки «${draft.title}» пока не записаны.")
-            .setPositiveButton("Сохранить") { _, _ -> save() }
-            .setNegativeButton("Не сохранять") { _, _ -> finish() }
-            .setNeutralButton("Продолжить редактирование", null).create())
+        kit.show(ModernUi.leaveDialog(this, "Настройки «${draft.title}» пока не записаны.", { save() }, { finish() }))
     }
 
     private fun openTileSettings() {

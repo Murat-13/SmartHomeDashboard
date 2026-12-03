@@ -9,12 +9,8 @@
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="@color/modern_background"
-        app:navigationContentDescription="Назад"
-        app:navigationIcon="?attr/homeAsUpIndicator"
-        app:title="Расширенные настройки"
-        app:titleTextColor="@color/modern_text_primary" />
+        android:layout_height="@dimen/modern_bar_height"
+        app:title="Расширенные настройки" />
 
     <ScrollView
         android:layout_width="match_parent"

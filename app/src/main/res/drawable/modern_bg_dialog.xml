@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Окно диалога: карточка раздела с отступом от краёв экрана. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="24dp">
+    <shape android:shape="rectangle">
+        <solid android:color="@color/modern_surface" />
+        <stroke android:width="1dp" android:color="@color/modern_hairline" />
+        <corners android:radius="20dp" />
+    </shape>
+</inset>

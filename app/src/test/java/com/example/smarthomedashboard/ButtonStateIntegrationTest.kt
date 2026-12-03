@@ -64,6 +64,9 @@ class ButtonStateResources : ShadowResources() {
 @Config(manifest = Config.NONE, sdk = [28], shadows = [ButtonStateResources::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class ButtonStateIntegrationTest {
+    /** Проверяет путь кнопок Classic (в приложении все кнопки — Modern, см. [ClassicPathRule]). */
+    @get:org.junit.Rule val classicPath = ClassicPathRule()
+
     private val activity by lazy {
         Robolectric.buildActivity(MainActivity::class.java).get().apply {
             setTheme(android.R.style.Theme_Material_Light_NoActionBar)
@@ -196,11 +199,11 @@ class ButtonStateIntegrationTest {
         open(group("group", "switch.a", "switch.b"))
         event("switch.a", "on")
         event("switch.b", "off")
-        assertEquals(0x8033CC33.toInt(), color("group"))
+        assertEquals(ButtonCommandAppearance.ON, color("group"))
         saveSelection("group", listOf("switch.b"))
         assertEquals(listOf("switch.b"), JSONObject(manager.loadTiles().single().config)
             .getJSONArray("entity_ids").let { (0 until it.length()).map(it::getString) })
-        assertEquals(0xFF424242.toInt(), color("group"))
+        assertEquals(ButtonCommandAppearance.OFF, color("group"))
         tap("group")
         assertEquals(listOf("turn_on"), calls().map { it.getString("service") })
         assertEquals(listOf("switch.b"), calls().map { it.getJSONObject("service_data").getString("entity_id") })
@@ -211,7 +214,7 @@ class ButtonStateIntegrationTest {
         event("switch.a", "off")
         event("switch.b", "on")
         saveSelection("group", listOf("switch.b"))
-        assertEquals(0x8033CC33.toInt(), color("group"))
+        assertEquals(ButtonCommandAppearance.ON, color("group"))
         tap("group")
         assertEquals("turn_off", calls().single().getString("service"))
     }
@@ -221,7 +224,7 @@ class ButtonStateIntegrationTest {
         event("switch.b", "off")
         event("light.a", "on")
         saveSelection("group", listOf("switch.b", "light.a"))
-        assertEquals(0x8033CC33.toInt(), color("group"))
+        assertEquals(ButtonCommandAppearance.ON, color("group"))
         tap("group")
         assertEquals(listOf("turn_off", "turn_off"), calls().map { it.getString("service") })
         assertEquals(listOf("switch.b", "light.a"), calls().map { it.getJSONObject("service_data").getString("entity_id") })
@@ -236,7 +239,7 @@ class ButtonStateIntegrationTest {
             ArchitectureTestAccess.getField<MutableMap<String, MutableMap<String, String>>>(activity, "groupStates")["group"] =
                 mutableMapOf("switch.a" to "on")
             returned()
-            assertEquals(0xFF424242.toInt(), color("group"))
+            assertEquals(ButtonCommandAppearance.OFF, color("group"))
             socket.messages.clear()
             tap("group")
             assertTrue(calls().isEmpty())
@@ -249,8 +252,8 @@ class ButtonStateIntegrationTest {
         event("switch.a", "on")
         event("switch.b", "off")
         saveSelection("first", listOf("switch.b"))
-        assertEquals(0xFF424242.toInt(), color("first"))
-        assertEquals(0x8033CC33.toInt(), color("second"))
+        assertEquals(ButtonCommandAppearance.OFF, color("first"))
+        assertEquals(ButtonCommandAppearance.ON, color("second"))
         tap("first")
         tap("second")
         assertEquals(listOf("turn_on", "turn_off"), calls().map { it.getString("service") })
@@ -259,27 +262,27 @@ class ButtonStateIntegrationTest {
     @Test fun lightAndSwitchEventsUpdateOnlyButtonsWithMatchingSource() {
         open(button("light", "light.a"), button("switch", "switch.b"), button("other", "light.other"))
         event("light.a", "on")
-        assertEquals(0x8033CC33.toInt(), color("light"))
+        assertEquals(ButtonCommandAppearance.ON, color("light"))
         assertEquals(ButtonCommandAppearance.UNAVAILABLE, color("switch"))
         assertEquals(ButtonCommandAppearance.UNAVAILABLE, color("other"))
         event("switch.b", "on")
-        assertEquals(0x8033CC33.toInt(), color("switch"))
+        assertEquals(ButtonCommandAppearance.ON, color("switch"))
         event("light.a", "off")
-        assertEquals(0xFF424242.toInt(), color("light"))
-        assertEquals(0x8033CC33.toInt(), color("switch"))
+        assertEquals(ButtonCommandAppearance.OFF, color("light"))
+        assertEquals(ButtonCommandAppearance.ON, color("switch"))
         assertEquals(ButtonCommandAppearance.UNAVAILABLE, color("other"))
     }
 
     @Test fun arbitraryDomainAndChangedOrdinarySourceUseCurrentEntityId() {
         open(button("custom", "custom.a"), button("other", "light.other"))
         event("custom.a", "on")
-        assertEquals(0x8033CC33.toInt(), color("custom"))
+        assertEquals(ButtonCommandAppearance.ON, color("custom"))
         saveSelection("custom", listOf("light.new"))
         assertEquals(ButtonCommandAppearance.UNAVAILABLE, color("custom"))
         event("custom.a", "on")
         assertEquals(ButtonCommandAppearance.UNAVAILABLE, color("custom"))
         event("light.new", "on")
-        assertEquals(0x8033CC33.toInt(), color("custom"))
+        assertEquals(ButtonCommandAppearance.ON, color("custom"))
         assertEquals(ButtonCommandAppearance.UNAVAILABLE, color("other"))
     }
 
@@ -317,7 +320,7 @@ class ButtonStateIntegrationTest {
         val children = ArchitectureTestAccess.getField<List<Button>>(activity, "expandedChildButtons")
         assertEquals(listOf("switch.b", "light.a"), children.map { it.tag })
         val tint = ArchitectureTestAccess.getField<PorterDuffColorFilter>(children[1].background, "mTintFilter")
-        assertEquals(0x8033CC33.toInt(), shadowOf(tint).color)
+        assertEquals(ButtonCommandAppearance.ON, shadowOf(tint).color)
         assertTrue(calls().isEmpty())
         children[1].performClick()
         assertEquals("turn_off", calls().single().getString("service"))
@@ -394,7 +397,7 @@ class ButtonStateIntegrationTest {
         socket.accepts = false
         repeat(2) {
             view("single").performClick()
-            assertEquals(0xFF424242.toInt(), color("single"))
+            assertEquals(ButtonCommandAppearance.OFF, color("single"))
             assertEquals("off", ArchitectureTestAccess.getField<Map<String, String>>(activity, "singleStates")["switch.test"])
         }
         assertTrue(calls().isEmpty())
@@ -413,14 +416,14 @@ class ButtonStateIntegrationTest {
                 .apply { isAccessible = true }.invoke(client, requireNotNull(HaInboundMessage.parse(message.toString())))
         }
         rejectLast()
-        assertEquals(0xFF424242.toInt(), color("single"))
+        assertEquals(ButtonCommandAppearance.OFF, color("single"))
         invoke(activity, "expandChildButtons", manager.loadTiles().single { it.id == "group" }, view("group"))
         val child = ArchitectureTestAccess.getField<List<Button>>(activity, "expandedChildButtons").single()
         child.performClick()
         assertEquals(ButtonCommandAppearance.PENDING, shadowOf(ArchitectureTestAccess.getField<PorterDuffColorFilter>(child.background, "mTintFilter")).color)
         rejectLast()
-        assertEquals(0xFF424242.toInt(), color("group"))
-        assertEquals(0xFF424242.toInt(), shadowOf(ArchitectureTestAccess.getField<PorterDuffColorFilter>(child.background, "mTintFilter")).color)
+        assertEquals(ButtonCommandAppearance.OFF, color("group"))
+        assertEquals(ButtonCommandAppearance.OFF, shadowOf(ArchitectureTestAccess.getField<PorterDuffColorFilter>(child.background, "mTintFilter")).color)
         child.performClick()
         event("switch.test", "off")
         assertEquals(ButtonCommandAppearance.PENDING, shadowOf(ArchitectureTestAccess.getField<PorterDuffColorFilter>(child.background, "mTintFilter")).color)
@@ -430,13 +433,13 @@ class ButtonStateIntegrationTest {
         event("switch.test", "off")
         view("single").performClick()
         assertEquals("off", ArchitectureTestAccess.getField<Map<String, String>>(activity, "singleStates")["switch.test"])
-        assertEquals(0xFF80652F.toInt(), color("single"))
+        assertEquals(ButtonCommandAppearance.PENDING, color("single"))
         val client = androidx.lifecycle.ViewModelProvider(activity)[MainViewModel::class.java].getWebSocket()!!
         val ack = JSONObject().put("type", "result").put("id", calls().single().getInt("id")).put("success", true)
         invoke(client, "handleMessage", requireNotNull(HaInboundMessage.parse(ack.toString())))
-        assertEquals(0xFF80652F.toInt(), color("single"))
+        assertEquals(ButtonCommandAppearance.PENDING, color("single"))
         event("switch.test", "on")
-        assertEquals(0x8033CC33.toInt(), color("single"))
+        assertEquals(ButtonCommandAppearance.ON, color("single"))
     }
 
     @Test fun duplicateButtonsChildrenAndGroupSharePendingAndConfirmedColor() {
