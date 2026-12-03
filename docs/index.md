@@ -5,7 +5,7 @@
 | Область | Где читать |
 | --- | --- |
 | Архитектура, состояние HA, жизненный цикл, подписки | [architecture](architecture.md), [reliability](reliability.md), [performance](performance.md) |
-| Интерфейс, страницы, раскрытие и редакторы | [adaptive-layout](adaptive-layout.md), [expansion-smoothness](expansion-smoothness.md), [sensor-editor](sensor-editor.md), [buttons-modern](buttons-modern.md) |
+| Интерфейс, страницы, раскрытие и редакторы | [Сумерки](design-dusk.md), [adaptive-layout](adaptive-layout.md), [expansion-smoothness](expansion-smoothness.md), [sensor-editor](sensor-editor.md), [buttons-modern](buttons-modern.md) |
 | Кнопки и группы, подтверждение | [button-commands](button-commands.md), [group-fault-tolerance](group-fault-tolerance.md), [modern-live-power](modern-live-power.md) |
 | Погода и климат | [home-climate-modern](home-climate-modern.md), [weather-auth-diagnosis](weather-auth-diagnosis.md) |
 | АКБ, инвертор, сеть, история мощности | [battery-modern](battery-modern.md), [inverter-modern](inverter-modern.md), [power-modern](power-modern.md), [power-graph](power-graph.md) |
