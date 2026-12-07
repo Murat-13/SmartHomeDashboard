@@ -13,7 +13,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
-import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketAddress
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 // Домофон исчез (выключили камеру): без зависаний, без лишних попыток, честное «Нет сигнала».
@@ -24,22 +26,20 @@ class DoorbellOfflineTest {
     private val activity by lazy { Robolectric.buildActivity(Activity::class.java).setup().get() }
     private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
 
-    /**
-     * Причина лагов 0.9.9: Media3 подключает RTSP-сокет без таймаута; недоступный адрес держал поток плеера
-     * минутами, а освобождение плеера ждёт этот поток в главном. Фабрика с таймаутом отпускает за заданное время.
-     * (10.255.255.1 — немаршрутизируемый адрес: подключение к нему «висит», как к выключенной камере в чужой сети.)
-     */
-    @Test fun rtspConnectGivesUpWithinTimeout() {
-        val started = System.nanoTime()
-        try {
-            ConnectTimeoutSocketFactory(300).createSocket("10.255.255.1", 554).close()
-            // Сеть этой машины (VPN, прокси) сама отвечает на любой адрес: «висящего» подключения тут не получить —
-            // проверять таймаут не на чем, это не ошибка кода.
-            org.junit.Assume.assumeTrue("Сеть отвечает за недоступный адрес — таймаут проверить нельзя", false)
-        } catch (_: java.io.IOException) {
+    /** Имитируем молчащую камеру, чтобы таймаут подключения проверялся в любой сети. */
+    @Test fun rtspConnectPassesTimeoutToSocketAndClosesItOnFailure() {
+        val failure = SocketTimeoutException("Камера не ответила")
+        val socket = object : Socket() {
+            override fun connect(endpoint: SocketAddress?, timeout: Int) {
+                assertEquals(300, timeout)
+                throw failure
+            }
         }
-        val ms = (System.nanoTime() - started) / 1_000_000
-        assertTrue("Сдались за $ms мс (таймаут 300 мс)", ms < 2_000)
+        val factory = ConnectTimeoutSocketFactory(300, newSocket = { socket })
+        assertSame(failure, assertThrows(SocketTimeoutException::class.java) {
+            factory.createSocket("127.0.0.1", 554)
+        })
+        assertTrue(socket.isClosed)
     }
 
     @Test fun rtspConnectStillWorksForReachableServer() {
