@@ -126,7 +126,9 @@ internal data class EnergyConfig(
         val weather: Boolean = true,
         /** Простая фраза под статусом сети: «Дом питается от солнца» (для детей и родителей). */
         val hint: Boolean = true,
-        val batteryLabel: String = ""
+        val batteryLabel: String = "",
+        val showPeopleAtHome: Boolean = false,
+        val homePersonIds: List<String> = emptyList()
     )
 
     enum class SmartMode(val key: String, val title: String) {
@@ -255,7 +257,8 @@ internal data class EnergyConfig(
             }
         })
         json.put("display", old("display").put("fps", display.fps.key).put("weather", display.weather).put("hint", display.hint)
-            .put("battery_label", display.batteryLabel))
+            .put("battery_label", display.batteryLabel).put("show_people_at_home", display.showPeopleAtHome)
+            .put("home_person_ids", JSONArray(display.homePersonIds)))
         json.put("alerts", alerts.toJson().let { known -> old("alerts").also { o -> known.keys().forEach { k -> o.put(k, known.get(k)) } } })
         val oldControls = oldById(json.optJSONArray("controls"))
         json.put("controls", JSONArray().also { array -> controls.forEach { c -> array.put(merge(oldControls[c.id], c.toJson())) } })
@@ -403,8 +406,17 @@ internal data class EnergyConfig(
                     (gridJson?.optInt("return_confirm_s", defaults.returnConfirmSec) ?: defaults.returnConfirmSec).coerceIn(0, 3_600),
                     (gridJson?.optInt("primary_recover_s", defaults.primaryRecoverSec) ?: defaults.primaryRecoverSec).coerceIn(0, 3_600)),
                 roles = roles,
-                display = Display(Fps.of(displayJson?.optString("fps")), displayJson?.optBoolean("weather", true) ?: true,
-                    displayJson?.optBoolean("hint", true) ?: true, displayJson?.optString("battery_label").orEmpty()),
+                display = Display(
+                    fps = Fps.of(displayJson?.optString("fps")),
+                    weather = displayJson?.optBoolean("weather", true) ?: true,
+                    hint = displayJson?.optBoolean("hint", true) ?: true,
+                    batteryLabel = displayJson?.optString("battery_label").orEmpty(),
+                    showPeopleAtHome = displayJson?.optBoolean("show_people_at_home") == true,
+                    homePersonIds = displayJson?.optJSONArray("home_person_ids")?.let { ids ->
+                        (0 until ids.length()).map { ids.optString(it).trim() }
+                            .filter(EnergyHomePresence::isPersonId).distinct()
+                    }.orEmpty()
+                ),
                 alerts = EnergyAlertConfig.fromJson(json.optJSONObject("alerts")),
                 controls = json.optJSONArray("controls")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(EnergyControlConfig::fromJson) } }
                     .orEmpty().distinctBy { it.id },

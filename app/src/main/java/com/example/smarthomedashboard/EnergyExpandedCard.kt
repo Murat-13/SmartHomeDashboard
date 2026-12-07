@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -14,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -56,6 +58,29 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
     private val tabButtons = LinkedHashMap<Tab, TextView>()
     private val content = FrameLayout(context).apply { tag = "ec_x_content" }
     val flow = EnergyFlowView(context).apply { tag = "ec_x_flow"; demoMark = false; framed = false }
+    private val homePeople = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+    private val homePeopleScroll = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(homePeople)
+        setOnScrollChangeListener { _, _, _, _, _ -> onTouch?.invoke() }
+    }
+    private val homePresenceNote = text("", 14f, EnergyFlowView.SECONDARY)
+    private val homePresencePanel = LinearLayout(context).apply {
+        tag = "ec_x_home_presence"
+        orientation = LinearLayout.VERTICAL
+        visibility = GONE
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(0xFF1C2024.toInt())
+            setStroke(dp(1), DuskTile.HAIRLINE)
+        }
+        addView(text("Дома", 16f, EnergyFlowView.TEXT, bold = true))
+        addView(homePeopleScroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = dp(4) })
+        addView(homePresenceNote)
+    }
+    private var homePresence: EnergyHomePresence? = null
     private val pages = HashMap<Tab, View>()
     private val lists = HashMap<Tab, LinearLayout>()
     private val signatures = HashMap<Tab, String>()
@@ -124,6 +149,44 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         show()
     }
 
+    fun bindHomePresence(presence: EnergyHomePresence?) {
+        if (disposed || homePresence == presence) return
+        homePeople.removeAllViews()
+        homePresence = presence
+        homePresencePanel.visibility = if (presence == null) GONE else VISIBLE
+        if (presence == null) return
+        homePeopleScroll.visibility = if (presence.names.isEmpty()) GONE else VISIBLE
+        homePresenceNote.visibility = if (presence.note == null) GONE else VISIBLE
+        homePresenceNote.text = presence.note.orEmpty()
+        presence.names.forEach { name ->
+            val initials = name.trim().split(Regex("\\s+"), limit = 3).take(2).joinToString("") { word ->
+                word.take(word.firstOrNull()?.let { Character.charCount(word.codePointAt(0)) } ?: 0).uppercase()
+            }
+            val avatar = text(initials, 12f, EnergyFlowView.GRID, bold = true).apply {
+                gravity = Gravity.CENTER
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(26, 53, 49))
+                }
+            }
+            val label = text(name, 14f, EnergyFlowView.TEXT, bold = true).apply {
+                maxLines = 1
+                maxWidth = dp(160)
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val person = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(avatar, LinearLayout.LayoutParams(dp(30), dp(30)))
+                addView(label, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+                    .apply { marginStart = dp(6) })
+            }
+            homePeople.addView(person, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36))
+                .apply { marginEnd = dp(14) })
+        }
+    }
+
     fun select(next: Tab, notify: Boolean = true) {
         onTouch?.invoke()
         if (tab == next && pages[next]?.parent != null) return
@@ -162,8 +225,11 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
         val box = overviewBox ?: return
         overviewWide = wide
         box.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-        box.getChildAt(0).layoutParams = if (wide) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.75f)
-            else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        val left = box.getChildAt(0) as LinearLayout
+        left.layoutParams = if (wide) LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1.75f)
+            else LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        left.getChildAt(0).layoutParams = if (wide) LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
+            else LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         box.getChildAt(1).layoutParams = if (wide) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(14) }
             else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) }
     }
@@ -189,7 +255,13 @@ internal class EnergyExpandedCard(context: Context) : FrameLayout(context), Mode
                 }
             }
             frame.addView(flow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            box.addView(frame)
+            val left = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(frame)
+                addView(homePresencePanel, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) })
+            }
+            box.addView(left)
             box.addView(scroll(Tab.OVERVIEW))
             overviewBox = box
             arrangeOverview(width == 0 || width >= height)

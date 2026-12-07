@@ -180,6 +180,45 @@ class EnergyCenterPanelTest {
         assertNotNull(viewModel.energy.find("main"))
     }
 
+    @Test fun overviewShowsOnlySelectedPeopleWithCurrentHomeStatus() {
+        val config = energyConfig()
+        open(config.copy(display = config.display.copy(showPeopleAtHome = true, homePersonIds = listOf("person.anna", "person.boris"))))
+        fun person(id: String, status: String, name: String) {
+            viewModel.onEntityStateChanged(id, status, JSONObject().put("friendly_name", name))
+            controller.renderEntityState(id, status)
+        }
+        person("person.anna", "home", "Анна")
+        person("person.boris", "work", "Борис")
+        person("person.other", "home", "Другой человек")
+        val expanded = openExpanded()
+        val presence = expanded.findViewWithTag<View>("ec_x_home_presence")
+        assertEquals(View.VISIBLE, presence.visibility)
+        assertSame(expanded.flow.parent.parent, presence.parent)
+        assertEquals(listOf("Дома", "А", "Анна", ""), texts(presence))
+
+        person("person.anna", "not_home", "Анна")
+        assertTrue("Никого из выбранных нет дома" in texts(presence))
+        viewModel.onStatesSnapshot(listOf(HaEntityState("person.boris", "home", JSONObject().put("friendly_name", "Борис"))))
+        controller.renderInitialStates(listOf("person.boris"))
+        assertTrue("Борис" in texts(presence))
+        assertFalse("Анна" in texts(presence))
+
+        state.value = state.value.copy(haSession = HaSession())
+        controller.renderSessionState()
+        assertTrue("Нет связи с Home Assistant" in texts(presence))
+        assertFalse("Борис" in texts(presence))
+        assertTrue(calls().isEmpty())
+    }
+
+    @Test fun homePresenceIsHiddenByDefaultAndInDemo() {
+        val config = energyConfig()
+        open(config.copy(demo = config.demo.copy(enabled = true),
+            display = config.display.copy(showPeopleAtHome = true, homePersonIds = listOf("person.anna"))))
+        val presence = openExpanded().findViewWithTag<View>("ec_x_home_presence")
+        assertEquals(View.GONE, presence.visibility)
+        assertFalse(EnergyConfig.fromJson(JSONObject("""{"display":{"weather":true}}""")).display.showPeopleAtHome)
+    }
+
     @Test fun tapOpensFiveTabsAndCloseButtonCollapses() {
         open()
         val x = openExpanded()
@@ -404,6 +443,31 @@ class EnergyCenterEditorTest {
         assertEquals(15.0, saved().capacityKwh, 0.0)
         assertEquals("keep", JSONObject(after.config).getString("custom"))
         assertEquals(tile.x to tile.y, after.x to after.y)
+    }
+
+    @Test fun homePeoplePickerSavesOnlyCheckedPersonEntities() {
+        model.onStatesSnapshot(listOf(
+            HaEntityState("person.anna", "home", JSONObject().put("friendly_name", "Анна")),
+            HaEntityState("person.boris", "not_home", JSONObject().put("friendly_name", "Борис")),
+            HaEntityState("device_tracker.phone", "home", JSONObject().put("friendly_name", "Телефон"))
+        ))
+        val activity = open()
+        val toggle = root(activity).findViewWithTag<androidx.appcompat.widget.SwitchCompat>("ec_home_presence")
+        assertFalse(toggle.isChecked)
+        toggle.isChecked = true
+        root(activity).findViewWithTag<View>("ec_home_people").performClick()
+        val picker = latest()
+        val list = picker.listView
+        assertEquals(2, list.count)
+        list.performItemClick(list.getChildAt(0), 0, list.adapter.getItemId(0))
+        assertTrue(list.isItemChecked(0))
+        picker.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        idle()
+        assertEquals(listOf("person.anna"), activity.draft.config.display.homePersonIds)
+        assertTrue(saved().display.homePersonIds.isEmpty())
+        assertTrue(activity.save())
+        assertTrue(saved().display.showPeopleAtHome)
+        assertEquals(listOf("person.anna"), saved().display.homePersonIds)
     }
 
     @Test fun pickingSourcesAddsPrimaryAndBackupAndPreviewShowsValue() {

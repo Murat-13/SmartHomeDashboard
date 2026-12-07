@@ -1322,11 +1322,23 @@ internal class DashboardPanelController(
             card.bind(config) { viewModel.energy.state(config, inputs) }
         }
         if (modernExpansion.isOpen && modernExpansion.tileId == tile.id) (modernExpansion.card as? EnergyExpandedCard)?.let { expanded ->
+            expanded.bindHomePresence(energyHomePresence(config))
             // В демонстрации раскрытая карточка показывает тот же выдуманный сценарий, что и плитка; данные дома не читаются.
             val state = if (config.demo.enabled) card?.flow?.boundState ?: return@let else viewModel.energy.state(config, inputs)
             // Демонстрация — без живого хаба: ни ёмкости, ни советов, ни фактов дома во вкладках (EC-AUD-040).
             expanded.bind(tile.title, config, state, if (config.demo.enabled) null else viewModel.energy)
         }
+    }
+
+    private fun energyHomePresence(config: EnergyConfig) = if (config.demo.enabled) null else
+        EnergyHomePresence.read(config.display, viewModel.uiState.value.haSession, viewModel.devices)
+
+    private fun renderOpenEnergyPresence(changedPerson: String? = null) {
+        val expanded = modernExpansion.card as? EnergyExpandedCard ?: return
+        if (!modernExpansion.isOpen) return
+        val config = modernExpansion.tileId?.let(::currentEnergy)?.second ?: return
+        if (changedPerson != null && changedPerson !in config.display.homePersonIds) return
+        expanded.bindHomePresence(energyHomePresence(config))
     }
 
     /** У энергосистемы что-то изменилось помимо показаний (команда, прогноз, событие): обновить открытую карточку. */
@@ -2078,6 +2090,7 @@ internal class DashboardPanelController(
 
     fun renderInitialStates(entityIds: List<String>) {
         val changed = entityIds.toSet()
+        renderOpenEnergyPresence()
         val tiles = currentIndex().affected(changed)
         motionSensorId?.takeIf { it in changed }?.let { wakeForState(it, singleStates[it]) }
         renderControls(tiles, changed)
@@ -2091,6 +2104,7 @@ internal class DashboardPanelController(
     fun renderEntityState(eid: String, st: String) {
         // Пробуждение не ждёт отрисовки и не зависит от conflation StateFlow.
         wakeForState(eid, st)
+        if (EnergyHomePresence.isPersonId(eid)) renderOpenEnergyPresence(eid)
         val tiles = currentIndex().affected(listOf(eid))
         if (tiles.isEmpty()) return
         renderControls(tiles, setOf(eid))

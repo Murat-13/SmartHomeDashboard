@@ -271,6 +271,14 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
         toggle("Погода в блоке «Солнце»", "ec_weather", c.display.weather) { v -> draft.update { it.copy(display = it.display.copy(weather = v)) } }
         toggle("Простая фраза под статусом сети", "ec_hint", c.display.hint) { v -> draft.update { it.copy(display = it.display.copy(hint = v)) } }
         text("Подпись на АКБ (пусто — «АКБ · химия»)", "ec_bat_label", c.display.batteryLabel, "АКБ · LiFePO₄") { v -> draft.update { it.copy(display = it.display.copy(batteryLabel = v)) } }
+        toggle("Показывать, кто дома", "ec_home_presence", c.display.showPeopleAtHome) { enabled ->
+            draft.update { it.copy(display = it.display.copy(showPeopleAtHome = enabled)) }
+        }
+        val people = kit.button(homePeopleLabel(), "ec_home_people") { }
+        people.setOnClickListener {
+            chooseHomePeople { people.text = homePeopleLabel() }
+        }
+        side.addView(people)
 
         section("Оповещения, управление, автоматика")
         side.addView(kit.button("Оповещения…", "ec_alerts") { EnergyEditorDialogs.alerts(this) })
@@ -284,6 +292,34 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
 
     private fun plain(value: Double) = BatteryFormat.decimal(value, if (value % 1.0 == 0.0) 0 else 2, java.util.Locale.ROOT).trimEnd('0').trimEnd('.')
         .let { if (value % 1.0 == 0.0) BatteryFormat.decimal(value, 0, java.util.Locale.ROOT) else it }
+
+    private fun homePeopleLabel() = draft.config.display.homePersonIds.size.let { count ->
+        if (count == 0) "Выбрать людей из Home Assistant…" else "Люди для блока «Дома» ($count)…"
+    }
+
+    private fun chooseHomePeople(onSaved: () -> Unit) {
+        val selected = draft.config.display.homePersonIds
+        val candidates = kit.entityChoices().filter { EnergyHomePresence.isPersonId(it.first) }.toMap()
+        val ids = (candidates.keys + selected).distinct().sortedBy { candidates[it] ?: it }
+        val dialog = AlertDialog.Builder(this).setTitle("Люди для блока «Дома»")
+        if (ids.isEmpty()) {
+            kit.show(dialog.setMessage("Подключитесь к Home Assistant и добавьте людей в разделе «Настройки → Люди».")
+                .setPositiveButton("Закрыть", null).create())
+            return
+        }
+
+        val checked = BooleanArray(ids.size) { ids[it] in selected }
+        val labels = ids.map { id ->
+            candidates[id]?.takeUnless { it == id }?.let { "$it · $id" } ?: id
+        }.toTypedArray()
+        kit.show(dialog.setMultiChoiceItems(labels, checked) { _, index, value -> checked[index] = value }
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Готово") { _, _ ->
+                val chosenIds = ids.filterIndexed { index, _ -> checked[index] }
+                draft.update { it.copy(display = it.display.copy(homePersonIds = chosenIds)) }
+                onSaved()
+            }.create())
+    }
 
     private fun rebuildBatteries() {
         batteriesBox.removeAllViews()
