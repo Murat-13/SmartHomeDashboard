@@ -202,8 +202,8 @@ class GateEditorActivity : PinProtectedActivity() {
             Gate.DEFAULT_REMIND.toString(), "gate_remind", number = true) { v ->
             v.toIntOrNull()?.takeIf { it == 0 || it in Gate.MINUTES_RANGE }?.let { m -> draft = draft.copy(remindMinutes = m) }
         })
-        open.addView(ModernUi.secondary(this, "Голосом на панели и красным на плитке; уведомлением — на телефон, выбранный для " +
-            "уведомлений о звонке. Нужен датчик положения (или замок, привод, вход Shelly), иначе неизвестно, открыто ли."))
+        open.addView(ModernUi.secondary(this, "Голосом на панели, красным на плитке и на выбранный для прохода телефон. " +
+            "Нужен датчик положения, замок, привод или вход Shelly."))
         val kind = GateLogic.autoCloseKind(draft)
         if (kind == null) {
             open.addView(ModernUi.secondary(this, when (draft.kind) {
@@ -211,10 +211,10 @@ class GateEditorActivity : PinProtectedActivity() {
                 Gate.Kind.STEP -> "«Закрыть само» у привода «шаг» нет: одна кнопка вслепую может открыть вместо закрытия."
                 else -> "«Закрыть само» — только с датчиком положения: иначе не проверить, закрылось ли."
             }).apply { tag = "gate_auto_close_unavailable" })
-            if (draft.autoClose) draft = draft.copy(autoClose = false)
+            if (draft.autoClose) draft = draft.copy(autoClose = false, autoCloseHere = false)
         } else {
             open.addView(ModernUi.switch(this, if (draft.kind == Gate.Kind.LOCK) "Запереть само" else "Закрыть само", draft.autoClose) { on ->
-                if (!on) { draft = draft.copy(autoClose = false); renderOpen(); return@switch }
+                if (!on) { draft = draft.copy(autoClose = false, autoCloseHere = false); renderOpen(); return@switch }
                 // Включение — только с предупреждением: приложение не устройство безопасности (решение 8, EN 12453).
                 kit.show(ModernUi.dangerDialog(this, if (draft.kind == Gate.Kind.LOCK) "Запирать само?" else "Закрывать ворота само?",
                     if (draft.kind == Gate.Kind.LOCK) "Замок запрётся, когда открыт дольше заданного времени и дверь закрыта." else
@@ -230,16 +230,34 @@ class GateEditorActivity : PinProtectedActivity() {
             if (draft.autoClose) {
                 open.addView(field("Через, мин", draft.autoCloseMinutes.toString(), Gate.DEFAULT_REMIND.toString(), "gate_auto_close_minutes",
                     number = true) { v -> v.toIntOrNull()?.takeIf { it in Gate.MINUTES_RANGE }?.let { m -> draft = draft.copy(autoCloseMinutes = m) } })
-                open.addView(ModernUi.secondary(this, "Одна попытка; не закрылось — напоминание «не удалось закрыть». Исполняет " +
-                    "планшет, на котором выбран телефон для уведомлений о звонке."))
+                open.addView(ModernUi.switch(this, "Выполнять на этом планшете", draft.autoCloseHere) { on ->
+                    draft = draft.copy(autoCloseHere = on)
+                    renderOpen()
+                }.apply { tag = "gate_auto_close_here" })
+                val state = if (draft.autoCloseHere) "Этот планшет выполнит одну попытку закрытия." else "Этот планшет ждёт назначения."
+                open.addView(ModernUi.secondary(this, "$state Назначьте только один планшет для этого прохода."))
             }
         }
         phone.removeAllViews()
+        val recipient = GateWatch.phoneService(this, draft)
+        phone.addView(kit.button("Напоминания о проходе: ${recipient ?: "не отправлять"}", "gate_reminder_phone") {
+            pickReminderPhone()
+        })
+        if (recipient != null && draft.reminderPhone == null) {
+            phone.addView(ModernUi.secondary(this, "Унаследован телефон связанной камеры. При сохранении получатель закрепится за проходом."))
+        }
         phone.addView(ModernUi.switch(this, "Кнопка «Открыть» в уведомлении о звонке", draft.phone) { on -> draft = draft.copy(phone = on) }
             .apply { tag = "gate_phone" })
         phone.addView(ModernUi.secondary(this, "На телефоне, выбранном у плитки домофона («Когда никто не подошёл»). Кнопка " +
             "работает, пока окно звонка открыто, и один раз." + if (draft.kind == Gate.Kind.COVER || draft.kind == Gate.Kind.STEP)
             " Ворот с телефона не видно — открывайте, только если уверены, что проезд свободен." else ""))
+    }
+
+    private fun pickReminderPhone() {
+        DoorbellAway.choosePhone(this, "Напоминания о проходе") { service ->
+            draft = draft.copy(reminderPhone = service)
+            renderOpen()
+        }
     }
 
     // ---- Связь: Home Assistant, напрямую или Home Assistant с запасным путём (этап 4) ----
@@ -498,10 +516,18 @@ class GateEditorActivity : PinProtectedActivity() {
         if (!draft.ready) { Toast.makeText(this, if (draft.directOnly) "Заполните связь напрямую" else
             "Выберите устройство «Открыть» для этого типа", Toast.LENGTH_SHORT).show(); return false }
         if (!requireAdmin()) return false
-        newPassword?.let { CameraPasswords.save(applicationContext, GateDirect.secretKey(draft.id), it) { } }
         val all = GateHub.gates(this)
-        if (original == null && all.size >= Gate.MAX) { Toast.makeText(this, "Не больше ${Gate.MAX} проходов", Toast.LENGTH_SHORT).show(); return false }
-        GateStore.save(this, if (all.any { it.id == draft.id }) all.map { if (it.id == draft.id) draft else it } else all + draft)
+        if (all.firstOrNull { it.id == draft.id } != original) {
+            Toast.makeText(this, "Настройки прохода изменились. Откройте редактор заново", Toast.LENGTH_LONG).show()
+            return false
+        }
+        if (original == null && all.size >= Gate.MAX) {
+            Toast.makeText(this, "Не больше ${Gate.MAX} проходов", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        draft = draft.copy(reminderPhone = GateWatch.phoneService(this, draft).orEmpty())
+        GateStore.save(this, if (original == null) all + draft else all.map { if (it.id == draft.id) draft else it })
+        newPassword?.let { CameraPasswords.save(applicationContext, GateDirect.secretKey(draft.id), it) { } }
         // Пароль, вписанный в адрес, — в зашифрованное хранилище.
         GateStore.hidePasswords(this)
         Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show()

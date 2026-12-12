@@ -251,7 +251,8 @@ class SetupActivity : AppCompatActivity() {
             fun refused() = note("Не удалось прочитать файл: проверьте, что это файл настроек панели")
             val outcome = try {
                 ConfigImport.apply(this@SetupActivity, ConfigImport.parse(text ?: throw JSONException("Файл не прочитан")))
-            } catch (_: JSONException) { refused(); return@launch } catch (_: IllegalArgumentException) { refused(); return@launch }
+            } catch (e: ConfigImport.WriteFailure) { note(e.userMessage); return@launch }
+            catch (_: JSONException) { refused(); return@launch } catch (_: IllegalArgumentException) { refused(); return@launch }
             restoredWith(outcome.local, outcome.remote)
         }
     }

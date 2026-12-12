@@ -126,6 +126,21 @@ class WeatherConsumerIntegrationTest {
         assertEquals("kept", prefs.getString("unknown_field", null))
         assertEquals("FAKE-CACHE", prefs.getString("yandex_last_temp", null))
     }
+    @Test fun savingWeatherDoesNotReadOrCommitTheHomeAssistantDraft() {
+        seed()
+        prefs.edit().putString("ha_local_host", "http://saved.invalid").commit()
+        val activity = settings()
+        get<EditText>(activity, "etHaLocalHost").setText("unvalidated-draft")
+        get<EditText>(activity, "etHaToken").setText("NOT-SAVED")
+        get<EditText>(activity, "etYandexLat").setText("30.0")
+        weatherInvoke(activity, "saveWeatherOnly")
+        weatherAwait { get<Button>(activity, "btnSave").isEnabled && prefs.getString("yandex_lat", null) == "30.0" }
+        assertEquals("http://saved.invalid", prefs.getString("ha_local_host", null))
+        assertEquals("unvalidated-draft", get<EditText>(activity, "etHaLocalHost").text.toString())
+        assertEquals("NOT-SAVED", get<EditText>(activity, "etHaToken").text.toString())
+        assertFalse(activity.isFinishing)
+    }
+
     @Test fun secureErrorDoesNotPrefillFallbackOrPermitRecoveryReplacement() {
         seed()
         val activity = settings(failingAccess(SecretStore.Status.CORRUPTED))

@@ -219,7 +219,13 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="@dimen/modern_space_s"
-                            android:text="Использовать Яндекс Погоду" />
+                            android:text="Яндекс для старых погодных плиток" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="У плитки «Климат дома» источник выбирается в её редакторе."
+                            android:textAppearance="@style/TextAppearance.Modern.Secondary" />
 
                         <TextView
                             android:id="@+id/tvYandexKeyStatus"

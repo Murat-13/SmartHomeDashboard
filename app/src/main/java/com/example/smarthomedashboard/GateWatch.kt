@@ -10,8 +10,8 @@ import android.util.Log
  * «Оставили открытым» и «Закрыть само» (docs/gate-tz.md, решение 8). Только главный поток; данные — от [GateHub].
  *
  * - Напоминание: проход открыт (по датчику, замку или приводу) дольше [Gate.remindMinutes] — голосом на каждой панели,
- *   красным на плитке, уведомлением на телефон — с той панели, где выбран телефон для уведомлений о звонке.
- * - «Закрыть само» — одна попытка, только на той же панели (чтобы две панели не закрывали одно и то же):
+ *   красным на плитке, уведомлением на телефон — если получатель указан для этого прохода.
+ * - «Закрыть само» — одна попытка, только на явно назначенном планшете:
  *   - умный замок — «Запереть», когда открыт дольше N мин и дверь закрыта (если есть датчик двери — закрыта ≥ 10 с);
  *   - привод и свой сценарий — «Закрыть» только с датчиком положения, который сейчас на связи, и только если камера
  *     прохода последние 30 с на связи и никого не видит (человека, машину, животное). «Не знаю» — не «пусто»: камера
@@ -54,6 +54,8 @@ internal object GateWatch {
     private val waitNoted = HashMap<String, String>()
     /** Последнее положение прохода: закрывать можно, только если оно — от датчика положения. */
     private val lastStatus = HashMap<String, GateStatus>()
+    private val observedGates = HashMap<String, Gate>()
+    private val cameraSensors = HashMap<String, List<String>>()
     private var ticking = false
     internal var clock: () -> Long = { SystemClock.uptimeMillis() }
     /** Плитки домофона и камеры (подменяется в тестах). */
@@ -71,6 +73,12 @@ internal object GateWatch {
     fun onStatus(gate: Gate, status: GateStatus, readings: BatteryReadings?): Boolean {
         val now = clock()
         seen(readings, now)
+        val beforeGate = observedGates.put(gate.id, gate)
+        if (beforeGate != null && beforeGate != gate) {
+            openSince.remove(gate.id)
+            unlockedSince.remove(gate.id)
+            doorClosedSince.remove(gate.id)
+        }
         lastStatus[gate.id] = status
         val known = status.open && status.source != GateStatus.Source.NONE
         var changed = false
@@ -106,7 +114,7 @@ internal object GateWatch {
 
     /** Проход удалён из списка. */
     fun forget(keep: Set<String>) {
-        listOf(openSince, unlockedSince, doorClosedSince, lastStatus, waitNoted).forEach { it.keys.retainAll(keep) }
+        listOf(openSince, unlockedSince, doorClosedSince, lastStatus, waitNoted, observedGates).forEach { it.keys.retainAll(keep) }
         reminded.retainAll(keep); autoTried.retainAll(keep); leftOpen.retainAll(keep); autoClosing.retainAll(keep); autoFailed.retainAll(keep)
     }
 
@@ -123,9 +131,18 @@ internal object GateWatch {
      * отсутствие ничего не доказывает).
      */
     private fun seen(readings: BatteryReadings?, now: Long) {
-        for (tile in tiles()) {
-            val config = DoorbellConfig.from(tile.config)
-            val sensors = sensorsOf(config).map { readings?.of(it) }
+        val cameras = tiles()
+        val current = cameras.mapTo(HashSet()) { it.id }
+        listOf(cameraSensors, trustedSince, lastSeen).forEach { it.keys.retainAll(current) }
+        busyNow.retainAll(current)
+        for (tile in cameras) {
+            val ids = sensorsOf(DoorbellConfig.from(tile.config))
+            if (cameraSensors.put(tile.id, ids) != ids) {
+                trustedSince.remove(tile.id)
+                lastSeen.remove(tile.id)
+                busyNow.remove(tile.id)
+            }
+            val sensors = ids.map { readings?.of(it) }
             val direct = DirectEvents.activeDetections(tile.id).any { it != DoorbellConfig.Detection.MOTION }
             val ha = sensors.any { (it as? BatteryReading.Value)?.raw == "on" }
             // Подтвердить «пусто» может только датчик «есть / нет» (on/off). Другое значение («detected», число,
@@ -156,10 +173,11 @@ internal object GateWatch {
     /** Плитки домофона и камеры, где проход отмечен. */
     fun tilesOf(gateId: String) = tiles().filter { DoorbellConfig.from(it.config).gateIds(it.id).contains(gateId) }
 
-    /** Служба уведомлений телефона на этой панели (выбрана у плитки домофона или камеры) — она и исполняет «Закрыть само». */
-    fun phoneService(context: Context, gateId: String): String? {
-        val own = tilesOf(gateId) + tiles()
-        return own.asSequence().map { DoorbellAway.settings(context, it.id).notifyService }.firstOrNull { it.isNotBlank() }
+    /** Старой установке оставляем только однозначную привязку к телефону связанной камеры. */
+    fun phoneService(context: Context, gate: Gate): String? {
+        gate.reminderPhone?.let { return it.ifBlank { null } }
+        return tilesOf(gate.id).map { DoorbellAway.settings(context, it.id).notifyService }
+            .filter { it.isNotBlank() }.distinct().singleOrNull()
     }
 
     internal fun check() {
@@ -169,6 +187,7 @@ internal object GateWatch {
         seen(readings, now)
         var changed = false
         for (gate in GateHub.gates(context)) {
+            if (observedGates[gate.id] != gate) continue
             val since = openSince[gate.id]
             if (since != null && gate.remindMinutes > 0 && gate.id !in reminded && now - since >= gate.remindMinutes * 60_000L) {
                 reminded += gate.id
@@ -176,14 +195,14 @@ internal object GateWatch {
                 changed = true
                 remind(context, gate, "${gate.name}: открыто дольше ${gate.remindMinutes} мин")
             }
-            autoClose(context, gate, now, readings)
+            autoClose(gate, now, readings)
         }
         if (changed) GateHub.changed()
         schedule()
     }
 
-    private fun autoClose(context: Context, gate: Gate, now: Long, readings: BatteryReadings?) {
-        if (!gate.autoClose || gate.id in autoTried) return
+    private fun autoClose(gate: Gate, now: Long, readings: BatteryReadings?) {
+        if (!gate.autoClose || !gate.autoCloseHere || gate.id in autoTried) return
         val action = GateLogic.autoCloseKind(gate) ?: return
         val limit = gate.autoCloseMinutes * 60_000L
         val due = if (gate.kind == Gate.Kind.LOCK) {
@@ -205,7 +224,6 @@ internal object GateWatch {
             // Кто-то в проходе или неизвестно, есть ли, — ждём: закрыть ворота на человека или машину нельзя.
             cameraWait(cameras, now)?.let { noteWait(gate, it); return }
         }
-        if (phoneService(context, gate.id) == null) return
         if (GateHub.op(gate.id)?.busy == true) return
         autoTried += gate.id
         autoClosing.remove(gate.id)
@@ -231,8 +249,8 @@ internal object GateWatch {
 
     private fun remind(context: Context, gate: Gate, text: String) {
         Log.i(TAG, "Напоминание: $text")
-        PanelAlerts.external(Alert(AlertEvent.GATE_LEFT_OPEN, text))
-        val service = phoneService(context, gate.id) ?: return
+        PanelAlerts.external(Alert(AlertEvent.GATE_LEFT_OPEN, text, source = gate.id))
+        val service = phoneService(context, gate) ?: return
         DoorbellAway.sender(service.substringBefore('.'), service.substringAfter('.'), mapOf(
             "title" to gate.name, "message" to text,
             "data" to org.json.JSONObject().put("tag", "gate_${gate.id}").put("channel", "Калитки и ворота")
@@ -246,6 +264,7 @@ internal object GateWatch {
         openSince.clear(); unlockedSince.clear(); doorClosedSince.clear()
         reminded.clear(); autoTried.clear(); leftOpen.clear(); lastSeen.clear()
         busyNow.clear(); trustedSince.clear(); autoClosing.clear(); autoFailed.clear(); waitNoted.clear(); lastStatus.clear()
+        observedGates.clear(); cameraSensors.clear()
         clock = { SystemClock.uptimeMillis() }
         tiles = { DoorbellHub.doorbellTiles() }
     }

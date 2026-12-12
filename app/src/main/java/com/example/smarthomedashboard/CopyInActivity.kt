@@ -214,7 +214,8 @@ class CopyInActivity : PinProtectedActivity(), PanelIdle.Busy {
             val to = screen()
             if (fit && from != null && TileScale.needed(from, to) && json.has("tiles_json")) json.put("tiles_json", TileScale.apply(json.getString("tiles_json"), from, to))
             ConfigImport.apply(this, json)
-        } catch (_: JSONException) { failed(); return } catch (_: IllegalArgumentException) { failed(); return }
+        } catch (e: ConfigImport.WriteFailure) { setStatus(ModernUi.Status.ERROR, e.userMessage); return }
+        catch (_: JSONException) { failed(); return } catch (_: IllegalArgumentException) { failed(); return }
         val data = Intent().putExtra(EXTRA_LOCAL, outcome.local.orEmpty()).putExtra(EXTRA_REMOTE, outcome.remote.orEmpty())
         setResult(RESULT_OK, data)
         // Открыли по QR из браузера: мастер не ждёт ответа — открыть его на шаге входа.

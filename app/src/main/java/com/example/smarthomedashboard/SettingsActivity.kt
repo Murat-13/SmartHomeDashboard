@@ -150,7 +150,7 @@ class SettingsActivity : PinProtectedActivity() {
         }
 
         btnSave.setOnClickListener { saveConnections() }
-        btnSaveWeather?.setOnClickListener { saveConnections() }
+        btnSaveWeather?.setOnClickListener { saveWeatherOnly() }
         findViewById<Button?>(R.id.btnHaFind)?.setOnClickListener { findServer() }
         findViewById<Button?>(R.id.btnHaLogin)?.setOnClickListener { signIn() }
         applyImmediately()
@@ -415,6 +415,9 @@ class SettingsActivity : PinProtectedActivity() {
                 offerImportedAddress(outcome.local.orEmpty(), outcome.remote.orEmpty())
                 return
             }
+        } catch (e: ConfigImport.WriteFailure) {
+            Toast.makeText(this, e.userMessage, Toast.LENGTH_LONG).show()
+            return
         } catch (e: Exception) {
             if (e !is JSONException && e !is IllegalArgumentException) throw e
             // Сообщение парсера может содержать секрет из старого файла, поэтому его не показываем.
@@ -573,8 +576,10 @@ class SettingsActivity : PinProtectedActivity() {
     }
 
     /** Есть несохранённые данные подключения или погоды (остальное уже применено). */
-    private fun hasUnsavedChanges(): Boolean {
-        if (haChanged() || etYandexApiKey.text.toString().isNotBlank()) return true
+    private fun hasUnsavedChanges() = haChanged() || weatherChanged()
+
+    private fun weatherChanged(): Boolean {
+        if (etYandexApiKey.text.toString().isNotBlank()) return true
         val loaded = weatherFormConfiguration ?: return false
         return etYandexLat.text.toString() != loaded.latitude || etYandexLon.text.toString() != loaded.longitude ||
             cbUseYandexWeather.isChecked != loaded.enabled
@@ -649,7 +654,7 @@ class SettingsActivity : PinProtectedActivity() {
      */
     private fun saveConnections() {
         if (!isPinAccessAllowed()) return
-        if (!haChanged()) { saveCurrentSettings(); return }
+        if (!haChanged()) { saveValidatedConnection(); return }
         val local = etHaLocalHost.text.toString().trim()
         val remote = etHaRemoteHost.text.toString().trim()
         val replacement = etHaToken.text.toString().trim()
@@ -685,7 +690,7 @@ class SettingsActivity : PinProtectedActivity() {
                         cancelProbe()
                         tvHaConnectionStatus.text = "Подключение проверено"
                         setSavePending(false)
-                        saveCurrentSettings()
+                        saveValidatedConnection()
                     }
                 },
                 onDisconnected = {},
@@ -698,6 +703,46 @@ class SettingsActivity : PinProtectedActivity() {
             probe?.connect()
             probeHandler.postDelayed({ fail("Нет ответа от Home Assistant") }, PROBE_TIMEOUT_MS)
         }
+    }
+
+    private fun saveValidatedConnection() {
+        if (saveFlow == SaveFlow.LEAVING) { saveCurrentSettings(); return }
+        val local = etHaLocalHost.text.toString().trim()
+        val remote = etHaRemoteHost.text.toString().trim()
+        val token = etHaToken.text.toString().trim()
+        val allowInsecure = insecureRemoteAllowed()
+        val revision = HaTokenAccess.revision
+        val request = ++tokenRequest
+        setSavePending(true)
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { if (token.isEmpty()) tokens().read() else tokens().replace(token, revision) }
+            if (request != tokenRequest || isFinishing || isDestroyed || !isPinAccessAllowed()) return@launch
+            setSavePending(false)
+            if (!validTokenResult(result)) return@launch
+            persistConnection(local, remote, allowInsecure, result)
+            if (saveFlow == SaveFlow.IMPORT_ADDRESS || !weatherChanged()) saveSucceeded()
+            else Toast.makeText(this@SettingsActivity, "Подключение Home Assistant сохранено", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun validTokenResult(result: HaTokenAccess.Result): Boolean {
+        if (HaTokenAccess.isCurrent(result) && result.status in listOf(HaTokenAccess.Status.READY, HaTokenAccess.Status.ABSENT)) return true
+        tvHaTokenStatus.text = if (HaTokenAccess.isCurrent(result)) result.message else "Токен HA изменён. Повторите сохранение"
+        saveFailed(tvHaTokenStatus.text.toString())
+        return false
+    }
+
+    private fun persistConnection(local: String, remote: String, allowInsecure: Boolean, result: HaTokenAccess.Result) {
+        val prefs = getSharedPreferences("dashboard_prefs", MODE_PRIVATE)
+        prefs.edit {
+            if (local != prefs.getString("ha_local_host", "").orEmpty().trim()) remove(HaConnector.KEY_UUID)
+            putString("ha_local_host", local)
+            putString("ha_remote_host", remote)
+            putBoolean(HomeAssistantAddress.PREF_ALLOW_INSECURE_REMOTE, allowInsecure)
+            if (result.status == HaTokenAccess.Status.READY && (local.isNotEmpty() || remote.isNotEmpty())) putBoolean(HaConnector.KEY_DONE, true)
+        }
+        etHaToken.text.clear()
+        tvHaTokenStatus.text = result.message
     }
 
     /** «Найти в сети»: выбранный адрес — в поле, сохраняется только проверкой или входом. */
@@ -892,6 +937,48 @@ class SettingsActivity : PinProtectedActivity() {
         }
     }
 
+    private fun saveWeatherOnly() {
+        if (!isPinAccessAllowed() || weatherReading || weatherLoading || !weatherConfigurationLoaded) return
+        val key = etYandexApiKey.text.toString().trim().takeIf { it.isNotEmpty() }
+        val config = weatherDraft()
+        val revision = weatherRevision
+        val request = ++weatherRequest
+        setSavePending(true)
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { weatherAccess().save(key, config, revision) }
+            if (request != weatherRequest || isFinishing || isDestroyed || !isPinAccessAllowed()) return@launch
+            setSavePending(false)
+            if (!acceptWeatherSave(result)) return@launch
+            val saved = result.configuration ?: config
+            etYandexLat.setText(saved.latitude)
+            etYandexLon.setText(saved.longitude)
+            cbUseYandexWeather.isChecked = saved.enabled
+            weatherFormConfiguration = saved
+            etYandexApiKey.text.clear()
+            tvYandexKeyStatus.text = result.message
+            Toast.makeText(this@SettingsActivity, "Настройки погоды сохранены", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun weatherDraft(): WeatherKeyAccess.Configuration {
+        val latitude = etYandexLat.text.toString()
+        val longitude = etYandexLon.text.toString()
+        return WeatherKeyAccess.Configuration(
+            if (latitude == weatherFormConfiguration?.latitude) latitude else latitude.trim(),
+            if (longitude == weatherFormConfiguration?.longitude) longitude else longitude.trim(), cbUseYandexWeather.isChecked)
+    }
+
+    private fun acceptWeatherSave(weather: WeatherKeyAccess.Result): Boolean {
+        if (weather.usable && WeatherKeyAccess.isCurrent(weather)) {
+            weatherRevision = weather.revision
+            return true
+        }
+        if (weather.status != WeatherKeyAccess.Status.STALE && WeatherKeyAccess.isCurrent(weather)) weatherRevision = weather.revision
+        tvYandexKeyStatus.text = if (WeatherKeyAccess.isCurrent(weather)) weather.message else "Настройки Яндекса изменились"
+        saveFailed("Погода: ${tvYandexKeyStatus.text}")
+        return false
+    }
+
     private fun saveCurrentSettings() {
         if(!isPinAccessAllowed())return
         // Чтение ещё идёт (например, после импорта) — сохранение продолжится, когда оно закончится.
@@ -906,13 +993,7 @@ class SettingsActivity : PinProtectedActivity() {
             return
         }
         val newWeatherKey = etYandexApiKey.text.toString().trim().takeIf { it.isNotEmpty() }
-        val latitude = etYandexLat.text.toString()
-        val longitude = etYandexLon.text.toString()
-        // Save постороннего параметра не нормализует прежние координаты.
-        val weatherConfiguration = WeatherKeyAccess.Configuration(
-            if (latitude == weatherFormConfiguration?.latitude) latitude else latitude.trim(),
-            if (longitude == weatherFormConfiguration?.longitude) longitude else longitude.trim(),
-            cbUseYandexWeather.isChecked)
+        val weatherConfiguration = weatherDraft()
         val expectedWeatherRevision = weatherRevision
         val prefs = getSharedPreferences("dashboard_prefs", MODE_PRIVATE)
         val haLocal = etHaLocalHost.text.toString().trim()
@@ -940,36 +1021,15 @@ class SettingsActivity : PinProtectedActivity() {
                 weatherAccess().save(newWeatherKey, weatherConfiguration, expectedWeatherRevision)
             }
             if (request != tokenRequest || isFinishing || isDestroyed || !isPinAccessAllowed()) return@launch
-            if (!weather.usable || !WeatherKeyAccess.isCurrent(weather)) {
-                if (weather.status != WeatherKeyAccess.Status.STALE && WeatherKeyAccess.isCurrent(weather)) {
-                    weatherRevision = weather.revision
-                }
-                tvYandexKeyStatus.text = if (WeatherKeyAccess.isCurrent(weather)) weather.message else "Настройки Яндекса изменились"
-                setSavePending(false)
-                saveFailed("Погода: ${tvYandexKeyStatus.text}")
-                return@launch
-            }
-            weatherRevision = weather.revision
+            if (!acceptWeatherSave(weather)) { setSavePending(false); return@launch }
             val result = withContext(Dispatchers.IO) {
                 if (haToken.isEmpty()) tokens().read() else tokens().replace(haToken, revision)
             }
             if (request != tokenRequest || isFinishing || isDestroyed || !isPinAccessAllowed()) return@launch
-            if (!HaTokenAccess.isCurrent(result) ||
-                result.status !in listOf(HaTokenAccess.Status.READY, HaTokenAccess.Status.ABSENT)) {
-                setSavePending(false)
-                tvHaTokenStatus.text = if (HaTokenAccess.isCurrent(result)) result.message else "Токен HA изменён. Повторите сохранение"
-                saveFailed(tvHaTokenStatus.text.toString())
-                return@launch
-            }
             setSavePending(false)
+            if (!validTokenResult(result)) return@launch
+            persistConnection(haLocal, haRemote, allowInsecure, result)
             prefs.edit {
-                // Другой локальный адрес — возможно, другой Home Assistant: его идентификатор узнаётся заново.
-                if (haLocal != prefs.getString("ha_local_host", "").orEmpty().trim()) remove(HaConnector.KEY_UUID)
-                putString("ha_local_host", haLocal)
-                putString("ha_remote_host", haRemote)
-                putBoolean(HomeAssistantAddress.PREF_ALLOW_INSECURE_REMOTE, allowInsecure)
-                // Панель подключена отсюда, в обход мастера первой настройки: он больше не нужен (аудит 25.11.2026, SEC-05).
-                if (result.status == HaTokenAccess.Status.READY && (haLocal.isNotEmpty() || haRemote.isNotEmpty())) putBoolean(HaConnector.KEY_DONE, true)
                 putInt("pin_session_minutes", sessionMinutes)
                 putInt("screen_timeout_minutes", screenTimeout)
                 putString("temp_unit", tempUnit)
@@ -977,10 +1037,8 @@ class SettingsActivity : PinProtectedActivity() {
                 findViewById<CompoundButton?>(R.id.cbModernHaptics)?.let { putBoolean(ModernHaptics.PREF, it.isChecked) }
             }
 
-            etHaToken.text.clear()
             etYandexApiKey.text.clear()
             tvYandexKeyStatus.text = weather.message
-            tvHaTokenStatus.text = result.message
             Toast.makeText(this@SettingsActivity, "Настройки сохранены", Toast.LENGTH_SHORT).show()
             saveSucceeded()
         }
@@ -1042,8 +1100,8 @@ class SettingsActivity : PinProtectedActivity() {
         AlertDialog.Builder(this)
             .setTitle("Экспорт настроек")
             .setMessage("В файл входят плитки (названия и связанные устройства дома), адреса Home Assistant (локальный и " +
-                "внешний), координаты погоды и настройки панели. Не входят: токен Home Assistant, ключ Яндекса и PIN — " +
-                "на новом планшете их нужно ввести заново. Храните файл как личные данные: по адресам и координатам можно " +
+                "внешний), координаты погоды и настройки панели. Из файла исключены токен Home Assistant, ключ Яндекса и PIN. " +
+                "Звук, телефон для напоминаний о проходе и назначение автозакрытия задаются отдельно на каждом планшете. Храните файл как личные данные: по адресам и координатам можно " +
                 "найти дом." + if (ConfigBackup.hasAddressSecrets(buildExportConfig())) "\n\nВнимание: в адресах плиток или калиток есть " +
                 "пароль (или ключ) — в файл он попадёт открытым текстом." else "")
             .setPositiveButton("Продолжить") { _, _ ->

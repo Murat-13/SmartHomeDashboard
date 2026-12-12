@@ -46,7 +46,11 @@ internal data class Gate(
     val autoClose: Boolean = false,
     val autoCloseMinutes: Int = DEFAULT_REMIND,
     /** Кнопка «Открыть» в уведомлении о звонке на телефоне (решение 5); выключено по умолчанию. */
-    val phone: Boolean = false
+    val phone: Boolean = false,
+    /** null — старый проход: допустим только единственный телефон у связанных камер. */
+    val reminderPhone: String? = null,
+    /** Назначение планшета подтверждается локально и не переносится через файл. */
+    val autoCloseHere: Boolean = false
 ) {
     enum class Link(val key: String, val title: String) {
         HA("ha", "Home Assistant"), DIRECT("direct", "Напрямую (Shelly или HTTP)");
@@ -148,6 +152,8 @@ internal data class Gate(
         put("link", link.key); direct?.let { put("direct", it.toJson()) }
         put("remind_minutes", remindMinutes); put("auto_close", autoClose); put("auto_close_minutes", autoCloseMinutes)
         put("phone", phone)
+        reminderPhone?.let { put("reminder_phone", it) }
+        if (autoCloseHere) put("auto_close_here", true)
     }
 
     /** Есть датчик положения: свой (Home Assistant) или вход Shelly. */
@@ -178,9 +184,11 @@ internal data class Gate(
                 link = Link.of(j.optString("link")),
                 direct = Direct.fromJson(j.optJSONObject("direct")),
                 remindMinutes = j.optInt("remind_minutes", DEFAULT_REMIND).takeIf { it == 0 || it in MINUTES_RANGE } ?: DEFAULT_REMIND,
-                autoClose = j.optBoolean("auto_close", false),
+                autoClose = j.optBoolean("auto_close_requested", j.optBoolean("auto_close", false)),
                 autoCloseMinutes = j.optInt("auto_close_minutes", DEFAULT_REMIND).takeIf { it in MINUTES_RANGE } ?: DEFAULT_REMIND,
-                phone = j.optBoolean("phone", false)
+                phone = j.optBoolean("phone", false),
+                reminderPhone = if (j.has("reminder_phone")) str("reminder_phone").takeIf(DoorbellAway::isNotifyService).orEmpty() else null,
+                autoCloseHere = j.optBoolean("auto_close_here", false)
             )
         }
     }
@@ -521,6 +529,27 @@ internal object GateStore {
         val array = JSONArray(raw)
         (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let(Gate::fromJson) }.distinctBy { it.id }.take(Gate.MAX)
     } catch (_: Exception) { emptyList() }
+
+    /** Настройки назначения принадлежат конкретному планшету. Остальные поля копии сохраняются побайтно по значениям. */
+    fun portable(raw: String): String {
+        if (raw.isBlank()) return raw
+        val array = try { JSONArray(raw) } catch (_: org.json.JSONException) { return raw }
+        var changed = false
+        for (i in 0 until array.length()) {
+            val entry = array.optJSONObject(i) ?: continue
+            if (entry.remove("auto_close_here") != null) changed = true
+            if (entry.optBoolean("auto_close")) {
+                // Older app versions have no local assignment check.
+                entry.put("auto_close", false).put("auto_close_requested", true)
+                changed = true
+            }
+            if (entry.has("reminder_phone") && entry.optString("reminder_phone").isNotEmpty()) {
+                entry.put("reminder_phone", "")
+                changed = true
+            }
+        }
+        return if (changed) array.toString() else raw
+    }
 
     fun save(context: Context, gates: List<Gate>) {
         val json = JSONArray().apply { gates.take(Gate.MAX).forEach { put(it.toJson()) } }.toString()

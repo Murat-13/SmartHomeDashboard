@@ -40,9 +40,9 @@ class GatesWatchTest {
     private var acked = true
 
     private val drive = Gate("g_drive", "Ворота", Gate.Kind.COVER, open = "cover.drive", sensor = "binary_sensor.drive_open",
-        confirmSeconds = 120, remindMinutes = 3, autoClose = true, autoCloseMinutes = 5)
+        confirmSeconds = 120, remindMinutes = 3, autoClose = true, autoCloseHere = true, autoCloseMinutes = 5)
     private val lock = Gate("g_lock", "Дверь", Gate.Kind.LOCK, open = "lock.door", sensor = "binary_sensor.door",
-        autoClose = true, autoCloseMinutes = 2, phone = true)
+        autoClose = true, autoCloseHere = true, autoCloseMinutes = 2, phone = true)
     private val wicket = Gate("g_wicket", "Калитка", Gate.Kind.RELAY, open = "switch.wicket", sensor = "binary_sensor.wicket", phone = true)
     private val camera = TileEntity("cam", DoorbellConfig.TYPE, "grid", "Домофон", 0, 0, 1, 1,
         config = DoorbellConfig(camera = "camera.door", person = "binary_sensor.person", gates = listOf("g_drive", "g_lock", "g_wicket"))
@@ -83,6 +83,23 @@ class GatesWatchTest {
     private fun minutes(m: Double) {
         var left = (m * 60_000).toLong()
         while (left > 0) { val step = minOf(5_000L, left); idle(step); left -= step }
+    }
+
+    @Test fun phoneAloneDoesNotAuthorizeAutomaticClosing() {
+        GateStore.save(context, listOf(lock.copy(autoCloseHere = false, reminderPhone = "notify.mobile_app_iphone")))
+        states["lock.door"] = "unlocked"
+        push()
+        minutes(3.0)
+        assertTrue(commands.isEmpty())
+    }
+
+    @Test fun assignedPanelCanExecuteWithThePhoneChannelDisabled() {
+        GateStore.save(context, listOf(lock.copy(reminderPhone = "")))
+        states["lock.door"] = "unlocked"
+        push()
+        minutes(3.0)
+        assertEquals(listOf("lock.lock lock.door"), commands)
+        assertTrue(phone.isEmpty())
     }
 
     // ---- «Оставили открытым» ----

@@ -69,6 +69,9 @@ class GatesActivity : PinProtectedActivity() {
             val status = GateHub.status(gate)
             val lines = listOfNotNull(
                 gate.kind.title,
+                if (gate.autoClose) {
+                    if (gate.autoCloseHere) "автозакрытие на этом планшете" else "автозакрытие ждёт назначения"
+                } else null,
                 if (!gate.ready) "не настроен: выберите устройство" else GateLogic.statusText(status).takeIf { it.isNotBlank() }?.let { "сейчас: $it" },
                 if (shownOn.isEmpty()) "не показан ни на одной плитке" else "показан: " + shownOn.joinToString(", ")
             )

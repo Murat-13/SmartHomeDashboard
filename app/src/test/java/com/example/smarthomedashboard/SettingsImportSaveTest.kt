@@ -227,10 +227,20 @@ class SettingsImportSaveTest {
         assertTrue(text.contains("токен Home Assistant, ключ Яндекса и PIN"))
     }
 
-    /**
-     * Ревью 05.11.2026: новый токен HA раньше записывался до сохранения погоды. Отказ погоды оставлял
-     * новый токен при старом адресе. Теперь при отказе погоды токен и адрес не меняются.
-     */
+    @Test fun savingHomeAssistantLeavesTheWeatherDraftUntilItsOwnSave() {
+        val current = ha()
+        setUpHa(current)
+        val activity = settings()
+        val newAddress = ha()
+        activity.findViewById<EditText>(R.id.etHaLocalHost).setText(newAddress)
+        activity.findViewById<EditText>(R.id.etYandexApiKey).setText("DRAFT-WEATHER-KEY")
+        activity.findViewById<android.view.View>(R.id.btnSave).performClick()
+        await("сохранено подключение HA") { prefs.getString("ha_local_host", null) == newAddress }
+        assertFalse(activity.isFinishing)
+        assertEquals("DRAFT-WEATHER-KEY", activity.findViewById<EditText>(R.id.etYandexApiKey).text.toString())
+    }
+
+    /** Ошибка кнопки погоды не применяет черновик подключения. */
     @Test fun weatherFailureDoesNotReplaceHaToken() {
         setUpHa(ha())
         val activity = settings()
@@ -242,7 +252,7 @@ class SettingsImportSaveTest {
         ReflectionHelpers.setField(activity, "weatherKeys", failing)
         activity.findViewById<EditText>(R.id.etHaToken).setText("NEW-TOKEN")
         activity.findViewById<EditText>(R.id.etYandexApiKey).setText("FAKE-WEATHER-KEY")
-        activity.findViewById<android.view.View>(R.id.btnSave).performClick()
+        activity.findViewById<android.view.View>(R.id.btnSaveWeather).performClick()
         await("сохранение завершилось отказом погоды") {
             ReflectionHelpers.getField<android.widget.TextView>(activity, "tvYandexKeyStatus").text.toString() ==
                 "Не удалось сохранить ключ Яндекса"

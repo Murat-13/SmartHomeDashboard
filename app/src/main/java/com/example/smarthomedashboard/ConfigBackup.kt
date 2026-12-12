@@ -1,6 +1,8 @@
 package com.example.smarthomedashboard
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -34,12 +36,51 @@ internal object ConfigBackup {
         val main = context.getSharedPreferences("dashboard_prefs", Context.MODE_PRIVATE)
         val tiles = context.getSharedPreferences("tiles_prefs", Context.MODE_PRIVATE)
         return JSONObject().apply {
-            STRING_DEFAULTS.forEach { (key, default) -> put(key, main.getString(key, default)) }
+            STRING_DEFAULTS.forEach { (key, default) ->
+                val value = main.getString(key, default).orEmpty()
+                put(key, if (key == GateStore.KEY) GateStore.portable(value) else value)
+            }
             INT_DEFAULTS.forEach { (key, default) -> put(key, main.getInt(key, default)) }
             BOOLEAN_DEFAULTS.forEach { (key, default) -> put(key, main.getBoolean(key, default)) }
             ADDRESS_KEYS.forEach { key -> put(key, main.getString(key, "").orEmpty()) }
-            put("tiles_json", tiles.getString("tiles", "[]"))
+            put("tiles_json", portableTileSounds(tiles.getString("tiles", "[]").orEmpty()))
         }
+    }
+
+    /** Remove tablet-local sound values from new copies and stale file URIs from earlier copies. */
+    fun portableTileSounds(raw: String, keepLegacy: Boolean = false): String {
+        val tiles = try { JSONArray(raw) } catch (_: JSONException) { return raw }
+        var changed = false
+        for (i in 0 until tiles.length()) {
+            val tile = tiles.optJSONObject(i) ?: continue
+            val config = try { JSONObject(tile.optString("config")) } catch (_: JSONException) { continue }
+            var edited = false
+            fun remove(obj: JSONObject?, key: String) {
+                if (obj?.remove(key) != null) edited = true
+            }
+            val doorbell = config.optJSONObject(DoorbellConfig.KEY)
+            if (!keepLegacy || !doorbell?.optString("ring_tone").isNullOrBlank()) remove(doorbell, "ring_tone")
+            if (!keepLegacy) {
+                listOf("ring_volume", "ring_voice", "quiet_percent", "offline_sound").forEach { remove(doorbell, it) }
+                remove(config.optJSONObject(RecordingConfig.KEY), "voice_problems")
+                val events = config.optJSONObject(EnergyConfig.KEY)?.optJSONObject("alerts")?.optJSONObject("events")
+                if (events != null) for (key in events.keys()) {
+                    val event = events.optJSONObject(key) ?: continue
+                    // Freeze the old phone rule before removing the bits shared with sound in old versions.
+                    if (!event.has("phone_enabled") && event.has("enabled")) {
+                        event.put("phone_enabled", event.optBoolean("enabled") && event.optBoolean("push"))
+                        edited = true
+                    }
+                    if (!event.has("phone_at_night") && event.has("night")) {
+                        event.put("phone_at_night", event.optBoolean("night"))
+                        edited = true
+                    }
+                    listOf("enabled", "sound", "voice", "night").forEach { remove(event, it) }
+                }
+            }
+            if (edited) { tile.put("config", config.toString()); changed = true }
+        }
+        return if (changed) tiles.toString() else raw
     }
 
     private val ADDRESS_SECRET = Regex("""://[^/\s"?#:@]*:[^/\s"?#]+@|(?<![a-z])(?:pass(?:word|wd)?|pwd|psw|token|api_?key|secret)=[^&\s"]""", RegexOption.IGNORE_CASE)
