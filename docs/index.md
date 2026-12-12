@@ -15,7 +15,7 @@
 | Прямые события, охрана и проходы | [direct-events-tz](direct-events-tz.md), [guard-tz](guard-tz.md), [gate-tz](gate-tz.md) |
 | Запись и архив | [recording](recording.md), [recording-tz](recording-tz.md), [review-2026-11-22](review-2026-11-22.md) |
 | Диагностика, планшет 24/7, первая настройка | [diagnostics-tz](diagnostics-tz.md), [setup-tz](setup-tz.md), [tablet-verification](tablet-verification.md) |
-| Настройки, импорт/экспорт, восстановление | [backups](backups.md), [settings-import-save](settings-import-save.md), [tiles-recovery](tiles-recovery.md) |
+| Настройки, импорт/экспорт, восстановление | [Аудит согласованности настроек 12.12.2026](settings-consistency-audit-2026-12-12.md), [backups](backups.md), [settings-import-save](settings-import-save.md), [tiles-recovery](tiles-recovery.md) |
 | Сборка, версии, подпись, обновления | [README](../README.md), [android15](android15.md), [release-signing](release-signing.md), [updates](updates.md) |
 | CI, эмуляторы, глубокие тесты | [ci](ci.md), [deep-testing](deep-testing.md), [tools/ha-stand](../tools/ha-stand/README.md), [tools/lock-stand](../tools/lock-stand/README.md), [tools/compat-fixture](../tools/compat-fixture/README.md), [tools/webrtc-apm](../tools/webrtc-apm/README.md) |
 | Исторические задания, передача этапа 09, ночные замеры | [stage09-handoff](stage09-handoff.md), [night-queue](night-queue.md) — **исторические**, не запускать без нового задания |
