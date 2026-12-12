@@ -37,8 +37,13 @@ internal data class EnergyAlertRule(
     /** Повтор, пока событие длится; 0 — один раз. */
     val repeatMin: Int = 0,
     /** Звучать в тихие часы. */
-    val night: Boolean = false
-)
+    val night: Boolean = false,
+    val phoneEnabled: Boolean? = null,
+    val phoneAtNight: Boolean? = null
+) {
+    val sendToPhone get() = phoneEnabled ?: (enabled && push)
+    val sendToPhoneAtNight get() = phoneAtNight ?: night
+}
 
 internal data class EnergyAlertConfig(
     val rules: Map<EnergyEvent, EnergyAlertRule> = emptyMap(),
@@ -61,7 +66,11 @@ internal data class EnergyAlertConfig(
             rules.forEach { (event, r) ->
                 obj.put(event.key, JSONObject().put("enabled", r.enabled).put("sound", r.sound).put("voice", r.voice).put("push", r.push)
                     .put("delay_s", r.delaySec).put("repeat_min", r.repeatMin).put("night", r.night)
-                    .apply { r.threshold?.let { put("threshold", it) } })
+                    .apply {
+                        r.threshold?.let { put("threshold", it) }
+                        r.phoneEnabled?.let { put("phone_enabled", it) }
+                        r.phoneAtNight?.let { put("phone_at_night", it) }
+                    })
             }
         })
     }
@@ -79,7 +88,9 @@ internal data class EnergyAlertConfig(
                         voice = r.optBoolean("voice", true), push = r.optBoolean("push", false),
                         threshold = if (r.has("threshold")) r.optDouble("threshold").takeIf { it.isFinite() } else event.threshold,
                         delaySec = r.optInt("delay_s", 0).coerceIn(0, 3_600), repeatMin = r.optInt("repeat_min", 0).coerceIn(0, 1_440),
-                        night = r.optBoolean("night", event.critical))
+                        night = r.optBoolean("night", event.critical),
+                        phoneEnabled = if (r.has("phone_enabled")) r.optBoolean("phone_enabled") else null,
+                        phoneAtNight = if (r.has("phone_at_night")) r.optBoolean("phone_at_night") else null)
                 }
             }
             return EnergyAlertConfig(rules, json.optInt("quiet_from", 23).coerceIn(0, 23), json.optInt("quiet_to", 7).coerceIn(0, 23),

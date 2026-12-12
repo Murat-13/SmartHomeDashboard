@@ -32,7 +32,7 @@ internal enum class AlertEvent(
 }
 
 /** Что произнести: событие и текст фразы. */
-internal data class Alert(val event: AlertEvent, val phrase: String)
+internal data class Alert(val event: AlertEvent, val phrase: String, val source: String = "")
 
 /**
  * Настройки голоса — отдельно на каждом планшете (`dashboard_prefs`, в экспорт не входят: у родителей и у владельца
@@ -55,10 +55,12 @@ internal data class VoiceAlertSettings(
     }
 
     /** Итоговая громкость 0..1 с учётом тихих часов. */
-    fun volumeAt(minuteOfDay: Int): Float {
-        val base = volumePercent.coerceIn(0, 100) / 100f
+    fun volumeAt(minuteOfDay: Int, maxVolume: Int = 100): Float {
+        val base = minOf(volumePercent, maxVolume).coerceIn(0, 100) / 100f
         return if (isQuiet(minuteOfDay)) base * quietPercent.coerceIn(0, 100) / 100f else base
     }
+
+    fun batteryIsLow(soc: Double, wasLow: Boolean) = batteryIsLow(soc, batteryLowPercent, wasLow)
 
     fun save(prefs: SharedPreferences) = prefs.edit().apply {
         AlertEvent.entries.forEach { putBoolean(KEY_EVENT + it.key, it in enabled) }
@@ -71,6 +73,9 @@ internal data class VoiceAlertSettings(
 
     companion object {
         const val PREFS = "dashboard_prefs"
+        private const val BATTERY_RECOVERY_MARGIN = 5
+        fun batteryIsLow(soc: Double, threshold: Int, wasLow: Boolean): Boolean =
+            soc < threshold + if (wasLow) BATTERY_RECOVERY_MARGIN else 0
         private const val KEY_EVENT = "voice_alert_"
         private const val KEY_VOLUME = "voice_volume"
         private const val KEY_QUIET_START = "voice_quiet_start"
@@ -122,13 +127,16 @@ internal class PanelAlertMonitor {
     private val batteryArmed = mutableMapOf<String, Boolean>()
     private val inverterTrackers = mutableMapOf<String, InverterLookTracker>()
     private val inverterState = mutableMapOf<String, InverterModel.Look>()
-    private val lastSpoken = mutableMapOf<AlertEvent, Long>()
+    private val lastSpoken = object : LinkedHashMap<Pair<AlertEvent, String>, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<AlertEvent, String>, Long>?) = size > 256
+    }
 
     /** Время следующей проверки подтверждения (ожидается смена состояния); null — ждать нечего. */
     var nextCheckAt: Long? = null
         private set
 
-    fun evaluate(tiles: List<TileEntity>, readings: BatteryReadings, settings: VoiceAlertSettings, now: Long): List<Alert> {
+    fun evaluate(tiles: List<TileEntity>, readings: BatteryReadings, settings: VoiceAlertSettings, now: Long,
+                 accept: (Alert) -> Boolean = { allow(it, settings, now) }): List<Alert> {
         val out = mutableListOf<Alert>()
         var next: Long? = null
         val ids = HashSet<String>()
@@ -143,30 +151,23 @@ internal class PanelAlertMonitor {
         // Удалённые плитки не держат состояние.
         listOf(gridTrackers, gridPresent, batteryArmed, inverterTrackers, inverterState).forEach { it.keys.retainAll(ids) }
         nextCheckAt = next
-        return out.filter { allow(it.event, settings, now) }
+        return out.filter(accept)
     }
 
-    /**
-     * Общий перерыв между повторами одного события — без проверки выключателя в настройках голоса: у «Энергоцентра» свои
-     * выключатели событий, но «сеть пропала» у него и у старой плитки не должно прозвучать дважды.
-     */
-    fun cooldown(event: AlertEvent, now: Long): Boolean {
-        val last = lastSpoken[event]
+    /** Энергетические события старых и новых плиток делят ключ, независимые проходы — каждый свой. */
+    fun cooldown(event: AlertEvent, now: Long, source: String = ""): Boolean {
+        val key = event to source
+        val last = lastSpoken[key]
         if (last != null && now - last < event.cooldownMs) return false
-        lastSpoken[event] = now
+        lastSpoken.remove(key)
+        lastSpoken[key] = now
         return true
     }
 
-    /** Событие от плитки домофона (звонок, потеря связи) проходит те же фильтры. */
-    fun external(alert: Alert, settings: VoiceAlertSettings, now: Long): Alert? = alert.takeIf { allow(it.event, settings, now) }
+    fun external(alert: Alert, settings: VoiceAlertSettings, now: Long): Alert? = alert.takeIf { allow(it, settings, now) }
 
-    private fun allow(event: AlertEvent, settings: VoiceAlertSettings, now: Long): Boolean {
-        if (event !in settings.enabled) return false
-        val last = lastSpoken[event]
-        if (last != null && now - last < event.cooldownMs) return false
-        lastSpoken[event] = now
-        return true
-    }
+    private fun allow(alert: Alert, settings: VoiceAlertSettings, now: Long) =
+        alert.event in settings.enabled && settings.volumePercent > 0 && cooldown(alert.event, now, alert.source)
 
     private fun grid(tile: TileEntity, readings: BatteryReadings, now: Long, out: MutableList<Alert>): Long? {
         val config = PowerModernConfig.from(tile.config)
@@ -198,13 +199,13 @@ internal class PanelAlertMonitor {
         if (readings.status != null) return
         val config = BatteryModernConfig.from(tile.config)
         val soc = (readings.of(config.row(BatteryModernConfig.ROLE_SOC)) as? BatteryReading.Value)?.number ?: return
-        val armed = batteryArmed[tile.id] ?: (soc >= settings.batteryLowPercent)
+        val armed = batteryArmed[tile.id] ?: !settings.batteryIsLow(soc, wasLow = false)
         when {
-            armed && soc < settings.batteryLowPercent -> {
+            armed && settings.batteryIsLow(soc, wasLow = false) -> {
                 batteryArmed[tile.id] = false
                 out += Alert(AlertEvent.BATTERY_LOW, "Низкий заряд аккумулятора: ${soc.toInt()} процентов")
             }
-            !armed && soc >= settings.batteryLowPercent + 5 -> batteryArmed[tile.id] = true
+            !armed && !settings.batteryIsLow(soc, wasLow = true) -> batteryArmed[tile.id] = true
             else -> batteryArmed[tile.id] = armed
         }
     }
@@ -243,7 +244,7 @@ internal class PanelAlertMonitor {
 internal object PanelAlerts {
     private var app: Context? = null
     private var announcer: VoiceAnnouncer? = null
-    private val monitor = PanelAlertMonitor()
+    private var monitor = PanelAlertMonitor()
     private var tiles: com.example.smarthomedashboard.data.TileManager? = null
     private var settings: VoiceAlertSettings? = null
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -268,7 +269,9 @@ internal object PanelAlerts {
         if (owner != null) this.owner = owner
         if (app != null) return
         app = context.applicationContext
-        tiles = com.example.smarthomedashboard.data.TileManager(context.applicationContext)
+        tiles = com.example.smarthomedashboard.data.TileManager(context.applicationContext).also {
+            PanelSoundProfiles.migrate(context, it.loadTiles())
+        }
         DoorbellHub.attach(context)
         // Синтез речи — заранее, а не при первом событии: его запуск занимает секунды, и первая фраза после старта
         // панели («Сеть пропала») иначе могла не дождаться его и прозвучать одним сигналом.
@@ -286,6 +289,7 @@ internal object PanelAlerts {
         val context = app ?: return
         value.save(context.getSharedPreferences(VoiceAlertSettings.PREFS, Context.MODE_PRIVATE))
         settings = value
+        soundSettingsChanged()
     }
 
     /** Новое состояние HA. Главный поток. */
@@ -306,89 +310,77 @@ internal object PanelAlerts {
         lastReadings = readings
         val list = tiles?.getAllTiles() ?: return
         val now = android.os.SystemClock.uptimeMillis()
-        monitor.evaluate(list, readings, settings(), now).forEach(::say)
+        monitor.evaluate(list, readings, settings(), now, accept = { true }).forEach { external(it) }
         main.removeCallbacks(recheck)
         monitor.nextCheckAt?.let { main.postDelayed(recheck, (it - now).coerceAtLeast(0) + 20) }
         // Домофон: звонок, связь, калитка — свои правила звука (мелодия плитки, без общего кулдауна звонка).
         DoorbellHub.onState(list, readings)
     }
 
-    /** Событие плитки домофона (звонок, потеря связи) — через те же фильтры и очередь. */
-    fun external(alert: Alert, tone: android.net.Uri? = null, volume: Float? = null, tag: String = "") {
-        if (app == null || !enabled) return
-        val s = settings()
-        monitor.external(alert, s, android.os.SystemClock.uptimeMillis())?.let { say(it, tone, volume, tag) }
+    fun external(alert: Alert, source: PanelSoundProfiles.Source? = null) {
+        submit(alert.event, alert.source, alert.phrase, listOfNotNull(source))
     }
 
-    /**
-     * Событие «Энергоцентра» (docs/energy-center.md): пороги, задержки и повторы — у [EnergyAlertEngine]; здесь общая очередь
-     * голоса, громкость и тихие часы панели. [shared] — то же событие, что у старых плиток («сеть пропала», «низкий заряд»…):
-     * общий перерыв между повторами не даёт ему прозвучать дважды; включено ли событие — решают настройки плитки.
-     * [phrase] null — только сигнал. [night] — событие разрешено на ночь: звучит обычной громкостью и в тихие часы.
-     */
-    fun energy(phrase: String?, shared: AlertEvent?, tone: Boolean, night: Boolean) {
-        if (app == null || !enabled || SafeStart.active) return
-        val s = settings()
-        val minute = java.util.Calendar.getInstance().let { it.get(java.util.Calendar.HOUR_OF_DAY) * 60 + it.get(java.util.Calendar.MINUTE) }
-        val volume = if (night) s.volumePercent.coerceIn(0, 100) / 100f else s.volumeAt(minute)
-        if (volume <= 0f || (phrase == null && !tone)) return
-        // Перерыв между повторами тратится только на то, что действительно прозвучит (EC-AUD-031).
-        if (shared != null && !monitor.cooldown(shared, android.os.SystemClock.uptimeMillis())) return
-        sayEnergy(phrase, tone, volume)
+    fun energy(config: EnergyConfig, event: EnergyEvent, phrase: String) {
+        if (SafeStart.active) return
+        submit(EnergyAlertEngine.shared(event), "", phrase, listOf(PanelSoundProfiles.energy(config, event)))
     }
 
-    private fun sayEnergy(phrase: String?, tone: Boolean, volume: Float) {
-        val context = app ?: return
-        // Во время разговора по домофону фраза ушла бы в микрофон: звучит после него, как остальные уведомления панели.
-        if (PanelBusy.talking) {
-            if (held.size >= HELD_MAX) held.removeFirst()
-            held.addLast { sayEnergy(phrase, tone, volume) }
-            PanelBusy.onTalkEnd = { main.post(sayHeld) }
-            main.removeCallbacks(sayHeld); main.postDelayed(sayHeld, HELD_CHECK_MS)
-            return
+    fun recording(phrase: String, sources: List<PanelSoundProfiles.Source>, sourceId: String) {
+        if (sources.isEmpty()) return
+        submit(AlertEvent.RECORDING_STOPPED, sourceId, phrase, sources)
+    }
+
+    /** Предпросмотр и живой звонок разрешаются одной политикой. Живой повтор заменяет старый звонок. */
+    fun ring(tileId: String, config: DoorbellConfig, preview: Boolean = false): Boolean = submit(
+        AlertEvent.DOORBELL_RING, tileId, DoorbellHub.RING_PHRASE, listOf(PanelSoundProfiles.ring(tileId, config)),
+        tag = if (preview) "doorbell_preview" else DoorbellHub.ringTag(tileId), ring = true)
+
+    private fun submit(event: AlertEvent?, sourceId: String, phrase: String, sources: List<PanelSoundProfiles.Source>,
+                       tag: String = "", ring: Boolean = false): Boolean {
+        val context = app ?: return false
+        fun resolve(): VoiceAnnouncer.Sound? {
+            if (!enabled || (!ring && event != null && event !in settings().enabled)) return null
+            val settings = settings()
+            val minute = DoorbellHub.minuteOfDay()
+            val rules = if (sources.isEmpty()) listOf(PanelSoundProfiles.Rule()) else sources.map { PanelSoundProfiles.get(context, it) }
+            val audible = rules.filter { it.volume(settings, minute) > 0f }
+            val signal = audible.firstOrNull { it.signal }
+            val text = phrase.takeIf { it.isNotBlank() && audible.any { rule -> rule.voice } && (!ring || event in settings.enabled) }
+            if (signal == null && text == null) return null
+            val builtIn = VoiceAnnouncer.resource(context, if (ring) R.raw.doorbell_ding_dong else R.raw.alert_chime)
+            val custom = signal?.melody?.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)
+            return VoiceAnnouncer.Sound(text, if (signal != null) custom ?: builtIn else null,
+                audible.maxOf { it.volume(settings, minute) }, tag, fallbackTone = builtIn.takeIf { custom != null })
         }
-        val voice = announcer ?: VoiceAnnouncer(context).also { announcer = it }
-        voice.speak(VoiceAnnouncer.Sound(phrase, if (tone) VoiceAnnouncer.resource(context, R.raw.alert_chime) else null, volume, "energy_center"))
+        if (resolve() == null) return false
+        val pending = VoiceAnnouncer.Sound(null, null, 0f, tag, resolve = ::resolve, begin = {
+            event == null || ring || monitor.cooldown(event, android.os.SystemClock.uptimeMillis(), sourceId)
+        })
+        if (!ring && PanelBusy.talking) {
+            if (held.size >= HELD_MAX) held.removeFirst()
+            held.addLast(pending)
+            PanelBusy.onTalkEnd = { main.post(sayHeld) }
+            main.removeCallbacks(sayHeld)
+            main.postDelayed(sayHeld, HELD_CHECK_MS)
+        } else enqueue(pending)
+        return true
     }
 
-    /**
-     * Уведомления, пришедшие во время разговора: фраза из динамика планшета ушла бы в микрофон — человек у калитки услышал бы
-     * «сеть пропала» или «запись остановлена». Звучат, когда разговор закончен (решение владельца 25.11.2026; второй аудит, NEW-RUN-1).
-     */
-    private val held = ArrayDeque<() -> Unit>()
+    private fun enqueue(sound: VoiceAnnouncer.Sound) {
+        val voice = announcer() ?: return
+        if (sound.tag.isNotEmpty()) voice.cancel(sound.tag)
+        voice.speak(sound)
+    }
+
+    private val held = ArrayDeque<VoiceAnnouncer.Sound>()
     private val sayHeld = Runnable {
-        if (PanelBusy.talking) return@Runnable
-        while (true) (held.removeFirstOrNull() ?: break)()
+        if (!PanelBusy.talking) while (true) enqueue(held.removeFirstOrNull() ?: break)
     }
 
-    private fun say(alert: Alert, tone: android.net.Uri? = null, volume: Float? = null, tag: String = "") {
-        val context = app ?: return
-        // Звонок домофона не откладывается: логика звонка прежняя.
-        if (PanelBusy.talking && alert.event != AlertEvent.DOORBELL_RING) {
-            if (held.size >= HELD_MAX) held.removeFirst()
-            held.addLast { say(alert, tone, volume, tag) }
-            PanelBusy.onTalkEnd = { main.post(sayHeld) }
-            // Разговор, который забыли закончить, перестаёт считаться через 15 минут — фразы не теряются.
-            main.removeCallbacks(sayHeld); main.postDelayed(sayHeld, HELD_CHECK_MS)
-            return
-        }
-        val minute = java.util.Calendar.getInstance().let { it.get(java.util.Calendar.HOUR_OF_DAY) * 60 + it.get(java.util.Calendar.MINUTE) }
-        val level = volume ?: settings().volumeAt(minute)
-        if (level <= 0f) return
-        val voice = announcer ?: VoiceAnnouncer(context).also { announcer = it }
-        voice.speak(VoiceAnnouncer.Sound(alert.phrase, tone ?: VoiceAnnouncer.resource(context, R.raw.alert_chime), level, tag))
-    }
-
-    /**
-     * Звук плитки (звонок домофона): мелодия и необязательная фраза сразу, без общего кулдауна;
-     * повтор с тем же [tag] начинает звучание заново. Тихие часы и громкость уже учтены в [volume].
-     */
-    fun sound(phrase: String?, tone: android.net.Uri, volume: Float, tag: String) {
-        val context = app ?: return
-        if (!enabled || volume <= 0f) return
-        val voice = announcer ?: VoiceAnnouncer(context).also { announcer = it }
-        voice.cancel(tag)
-        voice.speak(VoiceAnnouncer.Sound(phrase, tone, volume, tag))
+    fun soundSettingsChanged() {
+        held.removeAll { it.resolved() == null }
+        announcer?.recheck()
     }
 
     /** Проверка из настроек: сигнал и фраза на заданной громкости. */
@@ -396,6 +388,7 @@ internal object PanelAlerts {
         val context = app ?: return
         val voice = announcer ?: VoiceAnnouncer(context).also { announcer = it }
         voice.cancel("preview")
+        if (volume <= 0f) return
         voice.speak(VoiceAnnouncer.Sound(phrase, VoiceAnnouncer.resource(context, R.raw.alert_chime), volume, "preview"))
     }
 
@@ -420,6 +413,7 @@ internal object PanelAlerts {
         app = null
         tiles = null
         settings = null
+        monitor = PanelAlertMonitor()
         lastReadings = null
     }
 }

@@ -134,6 +134,24 @@ internal class RecordingDevice(context: Context) {
         get() = ArchivePin.of(prefs.getString(KEY_ARCHIVE_PIN, null))
         set(v) { prefs.edit().putString(KEY_ARCHIVE_PIN, v.key).apply() }
 
+    data class Storage(val limit: Int, val reserve: Int, val sd: Boolean, val pin: ArchivePin)
+
+    fun storage() = Storage(limitGb, reserveGb, useSdCard, archivePin)
+
+    fun updateStorage(before: Storage, next: Storage): Boolean {
+        val live = storage()
+        fun <T> conflict(old: T, new: T, current: T) = new != old && current != old && current != new
+        if (conflict(before.limit, next.limit, live.limit) || conflict(before.reserve, next.reserve, live.reserve) ||
+            conflict(before.sd, next.sd, live.sd) || conflict(before.pin, next.pin, live.pin)) return false
+        prefs.edit {
+            if (next.limit != before.limit) putInt(KEY_LIMIT, next.limit.coerceIn(0, 4096))
+            if (next.reserve != before.reserve) putInt(KEY_RESERVE, next.reserve.coerceIn(1, 10))
+            if (next.sd != before.sd) putBoolean(KEY_SD, next.sd)
+            if (next.pin != before.pin) putString(KEY_ARCHIVE_PIN, next.pin.key)
+        }
+        return true
+    }
+
     enum class ArchivePin(val key: String, val title: String) {
         OFF("off", "Выключен"), DELETE("delete", "Только удаление"), ALL("all", "Весь архив");
         companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } ?: OFF }

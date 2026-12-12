@@ -50,7 +50,7 @@ class SettingsSectionsTest {
 
     @Test fun navigationShowsOneSectionInAgreedOrder() {
         // «Сумерки» (решение владельца 02.12.2026): все разделы одним списком, отдельные экраны — тоже в нём.
-        assertEquals(listOf("Соединения", "Экран", "Голос", "Калитки и ворота", "Планшет", "Копии и перенос",
+        assertEquals(listOf("Соединения", "Экран", "Звук и голос", "Калитки и ворота", "Планшет", "Копии и перенос",
             "Безопасность", "Сбои и отчёт", "О приложении"),
             (0 until nav().childCount).map { (nav().getChildAt(it) as TextView).text.toString() })
         assertTrue(visible(R.id.sectionConnections))

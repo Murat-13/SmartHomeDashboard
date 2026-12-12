@@ -70,6 +70,27 @@ internal object DoorbellAway {
         return notify.keys().asSequence().filter { it.startsWith("mobile_app_") }.map { "notify.$it" }.sorted().toList()
     }
 
+    fun choosePhone(activity: androidx.activity.ComponentActivity, title: String, onChosen: (String) -> Unit) {
+        fun show(phones: List<String>, hint: String? = null) {
+            if (activity.isFinishing || activity.isDestroyed ||
+                !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+            val items = listOf("Не отправлять") + phones
+            android.app.AlertDialog.Builder(activity).setTitle(if (hint == null) title else "$title\n$hint")
+                .setItems(items.toTypedArray()) { _, i -> onChosen(phones.getOrNull(i - 1).orEmpty()) }
+                .setNegativeButton("Отмена", null).show()
+        }
+        val ws = DoorbellHub.connection?.invoke()
+        if (ws == null) { show(emptyList(), "Нет связи с Home Assistant"); return }
+        ws.read("get_services", timeoutMs = 15_000L) { services ->
+            val phones = phoneServices(services)
+            show(phones, when {
+                services == null -> "Home Assistant не ответил"
+                phones.isEmpty() -> "В Home Assistant нет телефонов"
+                else -> null
+            })
+        }
+    }
+
     /**
      * Поля вызова `notify`: заголовок, текст, снимок камеры из HA (если камера задана), канал звонков.
      * [photoPath] — кадр звонка, загруженный панелью в HA ([RingPhotoPush]): это второе уведомление с тем же `tag`,

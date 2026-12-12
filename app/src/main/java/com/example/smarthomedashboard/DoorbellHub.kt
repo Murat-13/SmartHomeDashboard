@@ -3,7 +3,6 @@ package com.example.smarthomedashboard
 import android.app.Activity
 import android.app.Application
 import android.content.Context
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -80,7 +79,6 @@ internal object DoorbellHub {
         lightOffs.values.forEach(main::removeCallbacks)
         lightOffs.clear()
         autoLit.clear()
-        autoLitSeenOn.clear()
         RingUi.closeAll()
         (app as? Application)?.unregisterActivityLifecycleCallbacks(activityTracker)
         app = null
@@ -92,6 +90,10 @@ internal object DoorbellHub {
         // Новая панель начинает с чистого листа: первое состояние снова только запоминается.
         monitor = DoorbellMonitor()
         tileList = emptyList()
+        videoTiles = emptyList()
+        videoTilesKnown = false
+        storedTileManager = null
+        attributeIds = emptySet()
     }
 
     fun addListener(listener: () -> Unit) { listeners += listener }
@@ -111,12 +113,14 @@ internal object DoorbellHub {
     fun tile(tileId: String): TileEntity? = tileList.firstOrNull { it.id == tileId }
 
     /** Плитки с видео (домофоны и камеры): из последнего состояния панели, а пока HA не ответил — из хранилища (охрана без HA). */
-    fun doorbellTiles(): List<TileEntity> = videoTiles.ifEmpty {
+    fun doorbellTiles(): List<TileEntity> {
+        if (videoTilesKnown) return videoTiles
         val context = app ?: return emptyList()
-        storedDoorbells ?: com.example.smarthomedashboard.data.TileManager(context).loadTiles()
-            .filter { DoorbellConfig.isVideo(it.type) }.also { storedDoorbells = it }
+        val manager = storedTileManager ?: com.example.smarthomedashboard.data.TileManager(context).also { storedTileManager = it }
+        return manager.getAllTiles().filter { DoorbellConfig.isVideo(it.type) }
     }
-    private var storedDoorbells: List<TileEntity>? = null
+    private var videoTilesKnown = false
+    private var storedTileManager: com.example.smarthomedashboard.data.TileManager? = null
     fun config(tileId: String): DoorbellConfig? = (tile(tileId) ?: videoTiles.firstOrNull { it.id == tileId })?.let { DoorbellConfig.from(it.config) }
     fun offline(tileId: String) = monitor.offline(tileId)
 
@@ -135,6 +139,7 @@ internal object DoorbellHub {
         DirectEvents.onTiles(tiles, SystemClock.uptimeMillis())
         // Плитки «Камера» (docs/camera-tz.md): запись событий в HD по датчикам HA и снимки камеры HA — как у домофона.
         videoTiles = tiles.filter { DoorbellConfig.isVideo(it.type) }
+        videoTilesKnown = true
         // События камер по ONVIF (docs/camera-tz.md, часть 2).
         OnvifEvents.onTiles(videoTiles)
         attributeIds = videoTiles.flatMapTo(LinkedHashSet()) { tile ->
@@ -149,8 +154,8 @@ internal object DoorbellHub {
         val events = monitor.evaluate(tileList, current, now)
         main.removeCallbacks(recheck)
         monitor.nextCheckAt?.let { main.postDelayed(recheck, (it - now).coerceAtLeast(0) + 20) }
-        events.forEach(::handle)
         releaseManualLights(current)
+        events.forEach(::handle)
         RingUi.render()
         // Плитки панели перерисовываются по своим сущностям сами; здесь — только то, чего в HA нет
         // (пропущенные, «нет сигнала», окно звонка). Иначе каждое событие любой сущности будило бы все домофоны.
@@ -196,9 +201,8 @@ internal object DoorbellHub {
                 Log.i(TAG, "Звонок: источник — ${event.source}")
                 ring(tile, config)
             }
-            is DoorbellMonitor.Event.Offline -> if (config.offlineSound) {
-                PanelAlerts.external(Alert(AlertEvent.DOORBELL_OFFLINE, "Домофон не в сети"))
-            }
+            is DoorbellMonitor.Event.Offline -> PanelAlerts.external(
+                Alert(AlertEvent.DOORBELL_OFFLINE, "Домофон не в сети", tile.id), PanelSoundProfiles.offline(tile.id, config))
             is DoorbellMonitor.Event.Online -> Unit
         }
     }
@@ -219,20 +223,10 @@ internal object DoorbellHub {
         RingLog.onRing(context, tile.id, now) { actions?.tileVideo(tile.id) }
         // Звонок без хозяина (docs/ring-away-tz.md): уведомление на телефон и автоответ — с этого планшета, если он выбран.
         DoorbellAway.onRing(context, tile.id, tile.title, config, now)
-        playRing(context, tile.id, config)
+        PanelAlerts.ring(tile.id, config)
         wakeScreen()
         autoLight(tile.id, config)
         RingUi.ring(tile.id)
-    }
-
-    /** Мелодия (своя или встроенная) и голос — сразу, без общего кулдауна: повторный звонок звучит снова. */
-    private fun playRing(context: Context, tileId: String, config: DoorbellConfig) {
-        val volume = config.ringVolumeAt(minuteOfDay())
-        if (volume <= 0f) return
-        val tone = config.ringTone.takeIf { it.isNotBlank() }?.let(Uri::parse)
-            ?: VoiceAnnouncer.resource(context, R.raw.doorbell_ding_dong)
-        val phrase = if (config.ringVoice && AlertEvent.DOORBELL_RING in PanelAlerts.settings().enabled) RING_PHRASE else null
-        PanelAlerts.sound(phrase, tone, volume, ringTag(tileId))
     }
 
     fun ringTag(tileId: String) = "doorbell_ring_$tileId"
@@ -262,41 +256,37 @@ internal object DoorbellHub {
 
     // ---- Свет у входа ----
 
-    private val autoLit = mutableSetOf<String>()
-    /** Свет, включённый звонком, HA уже показал включённым (до этого «выкл» — просто команда ещё в пути). */
-    private val autoLitSeenOn = mutableSetOf<String>()
+    private data class AutoLight(val entity: String, var seenOn: Boolean = false)
+    private val autoLit = mutableMapOf<String, AutoLight>()
     private val lightOffs = mutableMapOf<String, Runnable>()
 
     /** После заката включить свет, если он выключен; включённый ранее свет не трогается. */
     private fun autoLight(tileId: String, config: DoorbellConfig) {
         val current = readings ?: return
         if (!config.autoLight || config.light.isBlank()) return
-        // Свет уже горит от прошлого звонка: выключение переносится, но не отменяется («Позже», окно не открывали).
-        if (tileId in autoLit) {
-            scheduleLightOff(tileId, DoorbellRingWindow.RING_MS + config.lightOffMinutes * 60_000L)
+        val delay = DoorbellRingWindow.RING_MS + config.lightOffMinutes * 60_000L
+        if (autoLit[tileId]?.entity == config.light) {
+            scheduleLightOff(tileId, config.lightOffMinutes, delay)
             return
         }
         val snapshot = DoorbellModel.snapshot(config, current)
         if (!snapshot.sunDown || snapshot.lightOn != false) return
         val domain = config.light.substringBefore('.')
-        if (actions?.call(domain, "turn_on", config.light, emptyMap()) {} == true) {
-            autoLit += tileId
-            // Окно могло так и не открыться («Позже», баннер ушёл сам): свет гаснет и без него.
-            scheduleLightOff(tileId, DoorbellRingWindow.RING_MS + config.lightOffMinutes * 60_000L)
+        if (actions?.call(domain, "turn_on", config.light, emptyMap()) {} == true && config.lightOffMinutes > 0) {
+            autoLit[tileId] = AutoLight(config.light)
+            scheduleLightOff(tileId, config.lightOffMinutes, delay)
         }
     }
 
-    /**
-     * Свет, включённый звонком, кто-то выключил (выключатель, плитка, HA): автоматика его больше не трогает —
-     * следующее включение уже ручное. Видно только по факту HA; без связи с HA ничего не меняется.
-     */
+    /** Ручное выключение, удаление плитки и смена привязки отзывают ожидающее действие. */
     private fun releaseManualLights(current: BatteryReadings) {
-        if (autoLit.isEmpty()) return
-        autoLit.toList().forEach { tileId ->
-            val config = config(tileId) ?: return@forEach
-            when (DoorbellModel.snapshot(config, current).lightOn) {
-                true -> autoLitSeenOn += tileId
-                false -> if (tileId in autoLitSeenOn) lightTouched(tileId)
+        autoLit.toMap().forEach { (tileId, light) ->
+            val config = config(tileId)
+            if (config == null || !config.autoLight || config.light != light.entity || config.lightOffMinutes <= 0) {
+                lightTouched(tileId)
+            } else when (DoorbellModel.snapshot(config, current).lightOn) {
+                true -> light.seenOn = true
+                false -> if (light.seenOn) lightTouched(tileId)
                 null -> Unit
             }
         }
@@ -304,31 +294,34 @@ internal object DoorbellHub {
 
     /** Свет переключён вручную в окне звонка: дальше им управляет человек. */
     fun lightTouched(tileId: String) {
-        autoLit -= tileId
-        autoLitSeenOn -= tileId
+        autoLit.remove(tileId)
         lightOffs.remove(tileId)?.let(main::removeCallbacks)
     }
 
-    /** Окно звонка закрылось: включённый автоматически свет гаснет через заданное время. */
     fun windowClosed(tileId: String) {
-        if (tileId !in autoLit) return
-        val config = config(tileId) ?: return
-        if (config.lightOffMinutes <= 0) { autoLit -= tileId; autoLitSeenOn -= tileId; lightOffs.remove(tileId)?.let(main::removeCallbacks); return }
-        scheduleLightOff(tileId, config.lightOffMinutes * 60_000L)
+        val light = autoLit[tileId] ?: return
+        val latest = config(tileId)
+        if (latest == null || !latest.autoLight || latest.light != light.entity) {
+            lightTouched(tileId)
+            return
+        }
+        scheduleLightOff(tileId, latest.lightOffMinutes, latest.lightOffMinutes * 60_000L)
     }
 
-    private fun scheduleLightOff(tileId: String, delay: Long) {
-        if (config(tileId)?.lightOffMinutes?.let { it <= 0 } != false) return
+    private fun scheduleLightOff(tileId: String, minutes: Int, delay: Long) {
+        val light = autoLit[tileId] ?: return
+        if (minutes <= 0) { lightTouched(tileId); return }
         lightOffs.remove(tileId)?.let(main::removeCallbacks)
         val off = Runnable {
             lightOffs.remove(tileId)
-            // Окно всё ещё открыто (человек смотрит) — погасим после его закрытия.
+            if (autoLit[tileId] !== light) return@Runnable
+            // Окно ещё открыто: гасим только после закрытия.
             if (RingUi.current?.let { it.tileId == tileId && it.isShowing } == true) return@Runnable
-            autoLit -= tileId
-            autoLitSeenOn -= tileId
+            autoLit.remove(tileId)
             val latest = config(tileId) ?: return@Runnable
+            if (!latest.autoLight || latest.lightOffMinutes <= 0 || latest.light != light.entity) return@Runnable
             val state = readings?.let { DoorbellModel.snapshot(latest, it).lightOn }
-            if (state == true) actions?.call(latest.light.substringBefore('.'), "turn_off", latest.light, emptyMap()) {}
+            if (state == true) actions?.call(light.entity.substringBefore('.'), "turn_off", light.entity, emptyMap()) {}
         }
         lightOffs[tileId] = off
         main.postDelayed(off, delay)

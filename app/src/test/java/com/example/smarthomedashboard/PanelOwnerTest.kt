@@ -49,9 +49,11 @@ class PanelOwnerTest {
         PanelBusy.resetForTests()
         PanelAlerts.attach(context, Any())
         val talk = Any()
+        PanelAlerts.updateSettings(VoiceAlertSettings(quietStartMin = 0, quietEndMin = 0))
+        val source = PanelSoundProfiles.Source("owner-test", PanelSoundProfiles.Rule(signal = false))
         try {
             PanelBusy.talk(talk, true)
-            PanelAlerts.external(Alert(AlertEvent.DOORBELL_OFFLINE, "Домофон не на связи"), volume = 1f)
+            PanelAlerts.external(Alert(AlertEvent.DOORBELL_OFFLINE, "Домофон не на связи"), source)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertFalse("во время разговора панель молчит", PanelAlerts.speaking)
             PanelBusy.talk(talk, false)

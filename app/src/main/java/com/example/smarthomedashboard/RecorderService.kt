@@ -367,8 +367,9 @@ class RecorderService : Service() {
         if (missing) {
             val broken = RecVolumes.brokenCard != null
             Log.w(TAG, if (broken) "Запись: SD-карта не пишет — пишем в память планшета" else "Запись: SD-карта не найдена — пишем в память планшета")
-            val voice = recorders.values.any { it.config.voiceProblems }
-            if (voice) main.post { PanelAlerts.external(Alert(AlertEvent.RECORDING_STOPPED, if (broken) SD_BROKEN_PHRASE else SD_MISSING_PHRASE)) }
+            val sources = recorders.entries.distinctBy { it.key.removeSuffix(HD) }
+                .map { (id, running) -> PanelSoundProfiles.recording(id.removeSuffix(HD), running.config) }
+            main.post { PanelAlerts.recording(if (broken) SD_BROKEN_PHRASE else SD_MISSING_PHRASE, sources, "sd-card") }
         } else {
             Log.i(TAG, "Запись: SD-карта снова доступна")
         }
@@ -469,8 +470,9 @@ class RecorderService : Service() {
         if (status.state == CameraRecorder.State.STOPPED) { RecordingStatus.remove(key); return }
         RecordingStatus.set(key, status)
         if (status.state == CameraRecorder.State.NO_SPACE || status.state == CameraRecorder.State.NO_STORAGE) {
-            val voice = recorders[key]?.config?.voiceProblems ?: true
-            if (voice) main.post { PanelAlerts.external(Alert(AlertEvent.RECORDING_STOPPED, status.detail.ifBlank { "Запись остановлена" })) }
+            val tileId = key.removeSuffix(HD)
+            val source = PanelSoundProfiles.recording(tileId, recorders[key]?.config ?: RecordingConfig())
+            main.post { PanelAlerts.recording(status.detail.ifBlank { "Запись остановлена" }, listOf(source), tileId) }
         }
     }
 

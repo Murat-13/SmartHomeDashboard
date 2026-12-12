@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -20,7 +19,6 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -55,37 +53,28 @@ class DoorbellEditorActivity : PinProtectedActivity() {
     private var previewJob: Job? = null
     private val rows = mutableMapOf<String, TextView>()
     private lateinit var passwordStatus: TextView
-    private lateinit var toneLabel: TextView
     /** Запись с камеры (docs/recording.md): настройки камеры — в плитке, «записывать здесь» и место — этого планшета. */
     internal var recording = RecordingConfig()
         private set
     private lateinit var device: RecordingDevice
     internal var recordHere = false
         private set
-    internal var limitGb = 0
-        private set
-    internal var reserveGb = 2
-        private set
-    internal var useSd = false
-        private set
-    internal var archivePin = RecordingDevice.ArchivePin.OFF
-        private set
+    private var initialRecordHere = false
+    private var guard = DoorbellGuard.Settings()
+    private var initialGuard = guard
+    private var away = DoorbellAway.Settings()
+    private var initialAway = away
+    private var onvifHere = false
+    private var initialOnvifHere = false
     private lateinit var recordingStatus: TextView
     private val statusListener: () -> Unit = { refreshRecordingStatus() }
     /** Прямые события с камеры — флаг и порт этого планшета (docs/direct-events-tz.md). */
     internal var directHere = false
     internal var directPort = CameraHookServer.DEFAULT_PORT
+    private var initialDirectPort = directPort
+    private var initialDirectHere = directHere
     private lateinit var directStatus: TextView
     private val directListener: () -> Unit = { refreshDirectStatus() }
-
-    private val pickTone = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        // Файл остаётся у владельца: сохраняем постоянный доступ, а не копию.
-        try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
-        update(config.copy(ringTone = uri.toString()))
-        refreshTone()
-        testRing()
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -102,12 +91,17 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         recording = RecordingConfig.from(tile.config)
         device = RecordingDevice(this)
         recordHere = device.enabled(tile.id)
-        limitGb = device.limitGb
-        reserveGb = device.reserveGb
-        useSd = device.useSdCard
-        archivePin = device.archivePin
+        initialRecordHere = recordHere
+        initialGuard = DoorbellGuard.settings(this, tile.id)
+        guard = initialGuard
+        initialAway = DoorbellAway.settings(this, tile.id)
+        away = initialAway
+        initialOnvifHere = OnvifEvents.enabled(this, tile.id)
+        onvifHere = initialOnvifHere
         directHere = DirectEvents.enabled(this, tile.id)
+        initialDirectHere = directHere
         directPort = DirectEvents.port(this)
+        initialDirectPort = directPort
         savedInstanceState?.getString(STATE_DRAFT)?.let { text ->
             try {
                 val json = JSONObject(text)
@@ -115,9 +109,16 @@ class DoorbellEditorActivity : PinProtectedActivity() {
                 title = json.optString("title", title)
                 json.optJSONObject("recording")?.let { recording = RecordingConfig.from(JSONObject().put(RecordingConfig.KEY, it).toString()) }
                 if (json.has("record_here")) recordHere = json.optBoolean("record_here")
-                limitGb = json.optInt("limit_gb", limitGb); reserveGb = json.optInt("reserve_gb", reserveGb)
-                useSd = json.optBoolean("use_sd", useSd)
-                archivePin = RecordingDevice.ArchivePin.of(json.optString("archive_pin", archivePin.key))
+                json.optJSONObject("guard")?.let { values ->
+                    guard = guard.copy(enabled = values.getBoolean("enabled"), schedule = values.getBoolean("schedule"),
+                        startMin = values.getInt("start"), endMin = values.getInt("end"), seconds = values.getInt("seconds"),
+                        star = values.getBoolean("star"))
+                }
+                json.optJSONObject("away")?.let { values ->
+                    away = DoorbellAway.Settings(values.getString("phone"), values.getBoolean("enabled"),
+                        values.getString("phrase"), values.getInt("delay"))
+                }
+                onvifHere = json.optBoolean("onvif_here", onvifHere)
                 if (json.has("direct_here")) directHere = json.optBoolean("direct_here")
                 directPort = json.optInt("direct_port", directPort)
                 // Пароль в состоянии экрана не сохраняется: после пересоздания его нужно ввести снова.
@@ -155,7 +156,9 @@ class DoorbellEditorActivity : PinProtectedActivity() {
             topMargin = kit.dp(12)
         })
         previewBox.addView(kit.label("Предпросмотр — данные панели и видео, как на плитке.", 13f))
-        if (!camera) previewBox.addView(kit.button("Проверить звук звонка", "door_test_ring") { testRing() })
+        if (!camera) previewBox.addView(kit.button("Звук звонка и оповещений", "door_sound_settings") {
+            VoiceAlertsActivity.open(this, "ring:${original.id}")
+        })
 
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(kit.dp(8), 0, kit.dp(8), 0) }
         side.addView(header("Название"))
@@ -251,29 +254,13 @@ class DoorbellEditorActivity : PinProtectedActivity() {
             update(config.copy(lightOffMinutes = it)) })
         side.addView(entityRow("quick_reply", "Готовые фразы домофона", "select … quick reply") { config.quickReply })
 
-        side.addView(header("Звук звонка — этот планшет"))
-        toneLabel = kit.label("", 15f).apply { tag = "door_tone_label" }
-        side.addView(toneLabel)
-        val toneButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        toneButtons.addView(kit.button("Встроенная", "door_tone_default") { update(config.copy(ringTone = "")); refreshTone(); testRing() },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        toneButtons.addView(kit.button("Выбрать файл…", "door_tone_pick") { pickTone.launch(arrayOf("audio/*")) },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        side.addView(toneButtons)
-        refreshTone()
-        side.addView(slider("door_volume", config.ringVolume, 100, { "Громкость звонка: $it%" }) { update(config.copy(ringVolume = it)); testRing() })
-        side.addView(switch("door_voice", "Голос «Звонят в калитку» после мелодии", config.ringVoice) { update(config.copy(ringVoice = it)) })
-        side.addView(text("quiet_start", "Тихие часы — начало", VoiceAlertSettings.minuteText(config.quietStartMin), "23:00") { value ->
+        side.addView(header("Яркость окна звонка"))
+        side.addView(text("quiet_start", "Ночное затемнение — начало", VoiceAlertSettings.minuteText(config.quietStartMin), "23:00") { value ->
             VoiceAlertSettings.parseMinute(value)?.let { update(config.copy(quietStartMin = it)) } })
-        side.addView(text("quiet_end", "Тихие часы — конец", VoiceAlertSettings.minuteText(config.quietEndMin), "07:00") { value ->
+        side.addView(text("quiet_end", "Ночное затемнение — конец", VoiceAlertSettings.minuteText(config.quietEndMin), "07:00") { value ->
             VoiceAlertSettings.parseMinute(value)?.let { update(config.copy(quietEndMin = it)) } })
-        side.addView(slider("door_quiet_percent", config.quietPercent, 100, { "Громкость в тихие часы: $it% от обычной" }) {
-            update(config.copy(quietPercent = it))
-            playSound(config.ringVolume / 100f * it / 100f)
-        })
         side.addView(slider("door_night_brightness", config.nightBrightness, 100, { "Яркость окна звонка ночью: ${it.coerceAtLeast(5)}%" }) {
             update(config.copy(nightBrightness = it.coerceAtLeast(5))) })
-        side.addView(switch("door_offline_sound", "Сигнал, если домофон пропал из сети", config.offlineSound) { update(config.copy(offlineSound = it)) })
     }
 
     // ---- Диагностика видео (docs/diagnostics-tz.md, часть 1) ----
@@ -454,8 +441,8 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         side.addView(header("События с камеры (ONVIF)"))
         side.addView(kit.label("Человек, машина, животное, движение — прямо с камеры по ONVIF, без Home Assistant: значки на плитке, " +
             "запись событий в HD, охрана. Работает, пока открыта панель этого планшета.", 13f))
-        side.addView(switch("door_onvif_events", "Получать события камеры на этом планшете", OnvifEvents.enabled(this, original.id)) {
-            OnvifEvents.setEnabled(this, original.id, it)
+        side.addView(switch("door_onvif_events", "Получать события камеры на этом планшете", onvifHere) {
+            onvifHere = it
         })
         side.addView(kit.label(OnvifEvents.status(original.id)?.text ?: "Состояние появится после «Сохранить» и открытия панели", 13f)
             .apply { tag = "door_onvif_status" })
@@ -643,19 +630,18 @@ class DoorbellEditorActivity : PinProtectedActivity() {
             "расписанию и кнопкой «Охрана» в раскрытой плитке. Настройки только этого планшета.", 13f))
         // У камеры нет раздела «Когда никто не подошёл» — телефон выбирается здесь.
         if (camera) {
-            val phone = kit.button("Уведомление на телефон: " + DoorbellAway.settings(this, original.id).notifyService.ifEmpty { "не отправлять" },
+            val phone = kit.button("Уведомление на телефон: " + away.notifyService.ifEmpty { "не отправлять" },
                 "door_guard_phone") {}
             phone.setOnClickListener { pickPhone { phone.text = "Уведомление на телефон: " +
-                DoorbellAway.settings(this, original.id).notifyService.ifEmpty { "не отправлять" } } }
+                away.notifyService.ifEmpty { "не отправлять" } } }
             side.addView(phone)
         }
-        val g = DoorbellGuard.settings(this, original.id)
-        fun update(change: (DoorbellGuard.Settings) -> DoorbellGuard.Settings) =
-            DoorbellGuard.save(this, original.id, change(DoorbellGuard.settings(this, original.id)))
+        val g = guard
+        fun update(change: (DoorbellGuard.Settings) -> DoorbellGuard.Settings) { guard = change(guard) }
         side.addView(switch("door_guard_switch", "Охрана на этом планшете", g.enabled) { on -> update { it.copy(enabled = on) } })
         side.addView(switch("door_guard_schedule", "Включать по расписанию", g.schedule) { on -> update { it.copy(schedule = on) } })
-        side.addView(timeField("door_guard_start", "Начало (часы:минуты)", g.startMin) { m -> update { it.copy(startMin = m, offUntil = 0L) } })
-        side.addView(timeField("door_guard_end", "Конец (часы:минуты; раньше начала — через полночь)", g.endMin) { m -> update { it.copy(endMin = m, offUntil = 0L) } })
+        side.addView(timeField("door_guard_start", "Начало (часы:минуты)", g.startMin) { m -> update { it.copy(startMin = m) } })
+        side.addView(timeField("door_guard_end", "Конец (часы:минуты; раньше начала — через полночь)", g.endMin) { m -> update { it.copy(endMin = m) } })
         side.addView(number("door_guard_seconds", "Сколько секунд человек стоит у входа (${DoorbellGuard.SECONDS_RANGE.first}–" +
             "${DoorbellGuard.SECONDS_RANGE.last})", g.seconds, DoorbellGuard.SECONDS_RANGE) { v -> update { it.copy(seconds = v) } })
         side.addView(switch("door_guard_star", "Отмечать ролик ★", g.star) { on -> update { it.copy(star = on) } })
@@ -673,11 +659,12 @@ class DoorbellEditorActivity : PinProtectedActivity() {
 
     private fun renderAway() {
         awayBox.removeAllViews()
-        val s = DoorbellAway.settings(this, original.id)
+        val s = away
         val phone = s.notifyService.ifEmpty { "не отправлять" }
         awayBox.addView(kit.button("Уведомление на телефон: $phone", "door_notify_pick") { pickPhone() })
         val result = kit.label("", 13f).apply { tag = "door_notify_result" }
         if (s.notifyService.isNotEmpty()) awayBox.addView(kit.button("Отправить проверочное уведомление", "door_notify_test") {
+            if (!requireAdmin()) return@button
             result.text = "Отправляю…"
             DoorbellAway.sender(s.notifyService.substringBefore('.'), s.notifyService.substringAfter('.'),
                 DoorbellAway.notification(title, config.camera, System.currentTimeMillis(), original.id) +
@@ -693,39 +680,27 @@ class DoorbellEditorActivity : PinProtectedActivity() {
             return
         }
         awayBox.addView(switch("door_autoreply_switch", "Автоответ своей фразой", s.autoReply) {
-            DoorbellAway.save(this, original.id, DoorbellAway.settings(this, original.id).copy(autoReply = it))
+            away = away.copy(autoReply = it)
         })
-        val chosen = DoorbellAway.phrase(this, original.id)
+        val chosen = phrases.firstOrNull { it.id == away.phraseId } ?: phrases.firstOrNull()
         awayBox.addView(kit.button("Фраза: ${chosen?.title ?: "выберите"}", "door_autoreply_phrase") {
             AlertDialog.Builder(this).setTitle("Фраза для автоответа").setItems(phrases.map { it.title }.toTypedArray()) { _, i ->
-                DoorbellAway.save(this, original.id, DoorbellAway.settings(this, original.id).copy(phraseId = phrases[i].id))
+                away = away.copy(phraseId = phrases[i].id)
                 renderAway()
             }.setNegativeButton("Отмена", null).show()
         })
         awayBox.addView(number("door_autoreply_delay", "Через сколько секунд без ответа (${DoorbellAway.DELAY_RANGE.first}–" +
             "${DoorbellAway.DELAY_RANGE.last})", s.delaySeconds, DoorbellAway.DELAY_RANGE) {
-            DoorbellAway.save(this, original.id, DoorbellAway.settings(this, original.id).copy(delaySeconds = it))
+            away = away.copy(delaySeconds = it)
         })
     }
 
     /** Список телефонов — службы `notify.mobile_app_…` из Home Assistant. */
     private fun pickPhone(done: () -> Unit = {}) {
-        val ws = DoorbellHub.connection?.invoke()
-        if (ws == null) { Toast.makeText(this, "Нет связи с Home Assistant", Toast.LENGTH_SHORT).show(); return }
-        ws.read("get_services", timeoutMs = 15_000L) { services ->
-            if (isDestroyed) return@read
-            val phones = DoorbellAway.phoneServices(services)
-            if (services == null) { Toast.makeText(this, "Home Assistant не ответил", Toast.LENGTH_SHORT).show(); return@read }
-            if (phones.isEmpty()) {
-                Toast.makeText(this, "В Home Assistant нет телефонов: установите приложение Home Assistant и войдите", Toast.LENGTH_LONG).show()
-                return@read
-            }
-            val items = listOf("Не отправлять") + phones
-            AlertDialog.Builder(this).setTitle("Уведомление о звонке — на какой телефон").setItems(items.toTypedArray()) { _, i ->
-                DoorbellAway.save(this, original.id, DoorbellAway.settings(this, original.id).copy(notifyService = if (i == 0) "" else items[i]))
-                if (::awayBox.isInitialized) renderAway()
-                done()
-            }.setNegativeButton("Отмена", null).show()
+        DoorbellAway.choosePhone(this, if (camera) "Уведомления охраны" else "Уведомление о звонке") { service ->
+            away = away.copy(notifyService = service)
+            if (::awayBox.isInitialized) renderAway()
+            done()
         }
     }
 
@@ -901,19 +876,12 @@ class DoorbellEditorActivity : PinProtectedActivity() {
             recording = recording.copy(keepContinuousDays = it); refreshRecordingStatus() })
         side.addView(number("rec_keep_events", "Хранить события, дней (1–365)", recording.keepEventDays, 1..365) {
             recording = recording.copy(keepEventDays = it) })
-        side.addView(switch("rec_voice", "Сказать голосом, если запись остановилась", recording.voiceProblems) {
-            recording = recording.copy(voiceProblems = it) })
-        side.addView(header("Место для записей — этот планшет"))
-        side.addView(number("rec_limit", "Лимит записей, ГБ (0 — авто: до 20 ГБ, не больше половины места)", limitGb, 0..4096) {
-            limitGb = it; refreshRecordingStatus() })
-        side.addView(number("rec_reserve", "Всегда оставлять свободными, ГБ (1–10)", reserveGb, 1..10) {
-            reserveGb = it; refreshRecordingStatus() })
-        val hasSd = RecVolumes.dirs(this).getOrNull(1) != null
-        side.addView(switch("rec_sd", if (hasSd) "Писать на SD-карту" else "Писать на SD-карту (карта не найдена)", useSd) {
-            useSd = it; rescanSpace() })
-        side.addView(choice("rec_archive_pin", "PIN для архива записей (тот же, что у настроек)",
-            RecordingDevice.ArchivePin.entries.map { it.title }, RecordingDevice.ArchivePin.entries.indexOf(archivePin)) {
-            archivePin = RecordingDevice.ArchivePin.entries[it] })
+        side.addView(kit.button("Звук при проблемах записи", "rec_sound_settings") {
+            VoiceAlertsActivity.open(this, "recording:${original.id}")
+        })
+        side.addView(kit.button("Хранилище записей и PIN архива", "rec_storage_settings") {
+            TabletActivity.openRecordingStorage(this)
+        })
         recordingStatus = kit.label("", 13f).apply { tag = "rec_status" }
         side.addView(recordingStatus)
         side.addView(kit.button("Открыть архив записей", "rec_open_archive") { ArchiveActivity.open(this, original.id) })
@@ -934,10 +902,10 @@ class DoorbellEditorActivity : PinProtectedActivity() {
     private var space: RecVolumes.Snapshot? = null
 
     private fun rescanSpace() {
-        val sd = useSd
+        val sd = device.useSdCard
         Thread {
             val snapshot = try { RecVolumes.snapshot(applicationContext, sd) } catch (_: Exception) { null }
-            runOnUiThread { if (sd == useSd) { space = snapshot; refreshRecordingStatus() } }
+            runOnUiThread { if (sd == device.useSdCard) { space = snapshot; refreshRecordingStatus() } }
         }.apply { isDaemon = true }.start()
     }
 
@@ -947,7 +915,7 @@ class DoorbellEditorActivity : PinProtectedActivity() {
      */
     internal fun estimateText(): String {
         val s = space ?: return ""
-        val o = RecVolumes.outlook(s, limitGb, reserveGb)
+        val o = RecVolumes.outlook(s, device.limitGb, device.reserveGb)
         val head = "Занято записями: ${RecRetention.size(o.usedBytes)} · свободно: ${RecRetention.size(s.freeBytes)} · " +
             "лимит: ${RecRetention.size(o.limitBytes)}"
         return "$head\n${RecRetention.outlookText(o, recording.keepContinuousDays)}"
@@ -1001,6 +969,7 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         super.onResume()
         // Вернулись из «Управление замком»: список проходов мог измениться.
         renderGates()
+        if (::recordingStatus.isInitialized) rescanSpace()
     }
 
     private fun buildGates(side: LinearLayout) {
@@ -1168,20 +1137,6 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         }
     }
 
-    private fun refreshTone() {
-        if (!::toneLabel.isInitialized) return
-        toneLabel.text = "Мелодия: " + if (config.ringTone.isBlank()) "встроенная «динь-дон»" else
-            (Uri.parse(config.ringTone).lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "свой файл")
-    }
-
-    private fun testRing() = playSound(config.ringVolume / 100f)
-
-    private fun playSound(volume: Float) {
-        val tone = config.ringTone.takeIf { it.isNotBlank() }?.let(Uri::parse) ?: VoiceAnnouncer.resource(this, R.raw.doorbell_ding_dong)
-        PanelAlerts.sound(if (config.ringVoice) DoorbellHub.RING_PHRASE else null, tone, volume, "doorbell_preview")
-    }
-
-    // ---- Черновик и предпросмотр ----
 
     private fun update(next: DoorbellConfig) {
         if (next == config) return
@@ -1204,11 +1159,8 @@ class DoorbellEditorActivity : PinProtectedActivity() {
     private val settlePreview = Runnable { previewVideo = null; render() }
 
     internal val isDirty get() = title != original.title || config != DoorbellConfig.from(original.config) || password != null ||
-        recording != RecordingConfig.from(original.config) || recordingDeviceDirty ||
-        directHere != DirectEvents.enabled(this, original.id) || directPort != DirectEvents.port(this)
-
-    private val recordingDeviceDirty get() = ::device.isInitialized && (recordHere != device.enabled(original.id) ||
-        limitGb != device.limitGb || reserveGb != device.reserveGb || useSd != device.useSdCard || archivePin != device.archivePin)
+        recording != RecordingConfig.from(original.config) || recordHere != initialRecordHere || guard != initialGuard ||
+        away != initialAway || onvifHere != initialOnvifHere || directHere != initialDirectHere || directPort != initialDirectPort
 
     internal fun render() {
         if (!::preview.isInitialized) return
@@ -1235,7 +1187,6 @@ class DoorbellEditorActivity : PinProtectedActivity() {
     override fun onStop() {
         previewJob?.cancel()
         previewJob = null
-        PanelAlerts.cancel("doorbell_preview")
         super.onStop()
     }
 
@@ -1256,8 +1207,11 @@ class DoorbellEditorActivity : PinProtectedActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         if (::original.isInitialized) outState.putString(STATE_DRAFT, JSONObject().put("config", config.toJson()).put("title", title)
-            .put("recording", recording.toJson()).put("record_here", recordHere).put("limit_gb", limitGb)
-            .put("reserve_gb", reserveGb).put("use_sd", useSd).put("archive_pin", archivePin.key)
+            .put("recording", recording.toJson()).put("record_here", recordHere).put("onvif_here", onvifHere)
+            .put("guard", JSONObject().put("enabled", guard.enabled).put("schedule", guard.schedule)
+                .put("start", guard.startMin).put("end", guard.endMin).put("seconds", guard.seconds).put("star", guard.star))
+            .put("away", JSONObject().put("phone", away.notifyService).put("enabled", away.autoReply)
+                .put("phrase", away.phraseId).put("delay", away.delaySeconds))
             .put("direct_here", directHere).put("direct_port", directPort).toString())
         super.onSaveInstanceState(outState)
     }
@@ -1295,16 +1249,20 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         val json = JSONObject(recording.writeTo(config.writeTo(latest.config))).put("button_size", w).put("widget_height", h)
         tileManager.updateTile(latest.copy(title = title.ifBlank { if (camera) DoorbellConfig.CAMERA_TITLE else DoorbellConfig.DEFAULT_TITLE },
             config = json.toString()))
-        device.setEnabled(original.id, recordHere)
-        device.limitGb = limitGb; device.reserveGb = reserveGb; device.useSdCard = useSd; device.archivePin = archivePin
+        val before = DoorbellConfig.from(latest.config)
+        if (before.light != config.light || before.autoLight != config.autoLight || before.lightOffMinutes != config.lightOffMinutes) {
+            DoorbellHub.lightTouched(original.id)
+        }
+        saveLocalDraft()
         // Видео поверх TLS: камеру или её сертификат могли сменить — отпечаток запомнится заново.
         listOf(config.rtspMain, config.rtspSub).forEach(CameraTls::forget)
         val secret = password
         val saved = config
         // Прямые события: порт и флаг — после пароля (включение входит в камеру с ним). Выключение убирает вебхук.
         val applyDirect = {
-            DirectEvents.setPort(this, directPort)
-            DirectEvents.setEnabled(this, original.id, saved, directHere, secretKey)
+            if (directPort != initialDirectPort) DirectEvents.setPort(this, directPort)
+            val enabled = if (directHere != initialDirectHere) directHere else DirectEvents.enabled(this, original.id)
+            if (enabled || directHere != initialDirectHere) DirectEvents.setEnabled(this, original.id, saved, enabled, secretKey)
         }
         // Камеру могли починить на её стороне (пароль, адрес): поток, который ждёт редкой попытки после отказа пароля, пробует сейчас.
         if (secret == null) { RecorderService.sync(this); CameraHub.retryRefused(); applyDirect(); finishSaved(); return true }
@@ -1324,6 +1282,31 @@ class DoorbellEditorActivity : PinProtectedActivity() {
         Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show()
         setResult(Activity.RESULT_OK)
         finish()
+    }
+
+    private fun saveLocalDraft() {
+        fun <T> changed(before: T, draft: T, live: T): T = if (before == draft) live else draft
+        if (recordHere != initialRecordHere) device.setEnabled(original.id, recordHere)
+        if (away != initialAway) {
+            val live = DoorbellAway.settings(this, original.id)
+            DoorbellAway.save(this, original.id, live.copy(
+                notifyService = changed(initialAway.notifyService, away.notifyService, live.notifyService),
+                autoReply = changed(initialAway.autoReply, away.autoReply, live.autoReply),
+                phraseId = changed(initialAway.phraseId, away.phraseId, live.phraseId),
+                delaySeconds = changed(initialAway.delaySeconds, away.delaySeconds, live.delaySeconds)))
+        }
+        if (guard != initialGuard) {
+            val live = DoorbellGuard.settings(this, original.id)
+            val start = changed(initialGuard.startMin, guard.startMin, live.startMin)
+            val end = changed(initialGuard.endMin, guard.endMin, live.endMin)
+            DoorbellGuard.save(this, original.id, live.copy(
+                enabled = changed(initialGuard.enabled, guard.enabled, live.enabled),
+                schedule = changed(initialGuard.schedule, guard.schedule, live.schedule), startMin = start, endMin = end,
+                seconds = changed(initialGuard.seconds, guard.seconds, live.seconds),
+                star = changed(initialGuard.star, guard.star, live.star),
+                offUntil = if (start == live.startMin && end == live.endMin) live.offUntil else 0L))
+        }
+        if (onvifHere != initialOnvifHere) OnvifEvents.setEnabled(this, original.id, onvifHere)
     }
 
     internal fun leave() {

@@ -54,6 +54,7 @@ internal class VoiceAnnouncer(
         private set
     private val queue = ArrayDeque<Sound>()
     private var playing: Sound? = null
+    private var currentRequest: Sound? = null
     private var player: MediaPlayer? = null
     private var savedAlarmVolume: Int? = null
     private var released = false
@@ -71,7 +72,10 @@ internal class VoiceAnnouncer(
     }
 
     /** Один элемент очереди: звук (ресурс или файл владельца), затем фраза. */
-    data class Sound(val phrase: String?, val tone: Uri?, val volume: Float, val tag: String = "")
+    data class Sound(val phrase: String?, val tone: Uri?, val volume: Float, val tag: String = "",
+                     val fallbackTone: Uri? = null, val resolve: (() -> Sound?)? = null, val begin: (() -> Boolean)? = null) {
+        fun resolved(): Sound? = if (resolve == null) this else resolve.invoke()
+    }
 
     val busy get() = playing != null || queue.isNotEmpty()
 
@@ -86,6 +90,16 @@ internal class VoiceAnnouncer(
     fun cancel(tag: String) {
         queue.removeAll { it.tag == tag }
         if (playing?.tag == tag) {
+            stopCurrent()
+            next()
+        }
+    }
+
+    /** Remove muted requests and stop playback if the policy no longer permits its current sound. */
+    fun recheck() {
+        queue.removeAll { it.resolved() == null }
+        val request = currentRequest ?: return
+        if (request.resolved() != playing) {
             stopCurrent()
             next()
         }
@@ -175,41 +189,54 @@ internal class VoiceAnnouncer(
     }
 
     private fun next() {
-        val sound = queue.pollFirst()
-        playing = sound
-        if (sound == null) {
-            main.postDelayed(restore, 600)
+        while (true) {
+            val request = queue.pollFirst() ?: break
+            val sound = request.resolved() ?: continue
+            if (sound.volume <= 0f || request.begin?.invoke() == false) continue
+            currentRequest = request
+            playing = sound
+            main.removeCallbacks(restore)
+            raiseVolume()
+            if (sound.tone != null) playTone(sound, sound.tone) else sayPhrase(sound)
             return
         }
-        main.removeCallbacks(restore)
-        raiseVolume()
-        if (sound.tone != null) playTone(sound) else sayPhrase(sound)
+        currentRequest = null
+        playing = null
+        main.postDelayed(restore, 600)
     }
 
-    private fun playTone(sound: Sound) {
-        val mp = try {
-            MediaPlayer().apply {
-                setAudioAttributes(attributes)
-                setDataSource(app, sound.tone!!)
-                setVolume(sound.volume, sound.volume)
-                setOnCompletionListener { main.post { if (player === it) { releasePlayer(); sayPhrase(sound) } } }
-                setOnErrorListener { mp, _, _ -> main.post { if (player === mp) { releasePlayer(); sayPhrase(sound) } }; true }
-                prepare()
+    private fun playTone(sound: Sound, tone: Uri) {
+        try {
+            val mp = MediaPlayer()
+            player = mp
+            mp.setAudioAttributes(attributes)
+            mp.setDataSource(app, tone)
+            mp.setVolume(sound.volume, sound.volume)
+            mp.setOnPreparedListener { prepared ->
+                if (player === prepared) {
+                    try { prepared.start() } catch (_: RuntimeException) { toneFailed(sound, tone) }
+                }
             }
+            mp.setOnCompletionListener { main.post { if (player === it) { releasePlayer(); sayPhrase(sound) } } }
+            mp.setOnErrorListener { failed, _, _ -> main.post { if (player === failed) toneFailed(sound, tone) }; true }
+            mp.prepareAsync()
+            main.postDelayed({ if (player === mp) toneFailed(sound, tone) }, TONE_MAX_MS)
         } catch (e: Exception) {
             Log.w(TAG, "Звук не воспроизводится: ${e.javaClass.simpleName}")
-            null
+            toneFailed(sound, tone)
         }
-        if (mp == null) { sayPhrase(sound); return }
-        player = mp
-        mp.start()
-        // Плеер не сообщил ни о конце, ни об ошибке (повреждённый файл, сбой звука Android) — очередь не ждёт вечно (STAB-08).
-        main.postDelayed({ if (player === mp) { Log.w(TAG, "Сигнал не закончился за ${TONE_MAX_MS / 1000} с — дальше"); releasePlayer(); sayPhrase(sound) } }, TONE_MAX_MS)
+    }
+
+    private fun toneFailed(sound: Sound, tone: Uri) {
+        releasePlayer()
+        val fallback = sound.fallbackTone?.takeUnless { it == tone }
+        if (fallback == null) sayPhrase(sound) else playTone(sound, fallback)
     }
 
     private fun sayPhrase(sound: Sound) {
         if (playing !== sound) return
-        val text = sound.phrase
+        val live = currentRequest?.resolved() ?: run { finished(); return }
+        val text = live.phrase
         val engine = tts
         // Безопасный запуск (docs/reliability.md): сигналы остаются, синтез речи не запускается.
         if (text.isNullOrBlank() || SafeStart.active) { finished(); return }
@@ -227,7 +254,7 @@ internal class VoiceAnnouncer(
             }, WAIT_MS)
             return
         }
-        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, sound.volume) }
+        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, live.volume) }
         val id = "u" + System.nanoTime()
         utterance = id
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) { finished(); return }
@@ -282,8 +309,9 @@ internal class VoiceAnnouncer(
         utterance = null
         waiting = null
         releasePlayer()
-        tts?.stop()
+        try { tts?.stop() } catch (_: RuntimeException) {}
         playing = null
+        currentRequest = null
     }
 
     private fun releasePlayer() {

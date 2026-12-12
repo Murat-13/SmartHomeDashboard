@@ -10,6 +10,7 @@ import com.example.smarthomedashboard.data.TileManager
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -54,7 +55,11 @@ class RecordingEditorTest {
         root.findViewWithTag<View>("rec_remote_mode_1").performClick() // издалека — «Только события»
         root.findViewWithTag<SwitchCompat>("rec_audio_continuous").isChecked = false
         root.findViewWithTag<EditText>("rec_keep_continuous").setText("3")
-        root.findViewWithTag<EditText>("rec_limit").setText("40")
+        assertNull(root.findViewWithTag<EditText>("rec_limit"))
+        RecordingDevice(context).apply {
+            limitGb = 40
+            archivePin = RecordingDevice.ArchivePin.ALL
+        }
         // События в HD (этап 2): движение включено, животное выключено, предзапись/дозапись/длина ролика.
         root.findViewWithTag<SwitchCompat>("rec_trigger_motion").isChecked = true
         root.findViewWithTag<SwitchCompat>("rec_trigger_animal").isChecked = false
@@ -81,6 +86,7 @@ class RecordingEditorTest {
         val device = RecordingDevice(context)
         assertTrue(device.enabled("door"))
         assertEquals(40, device.limitGb)
+        assertEquals(RecordingDevice.ArchivePin.ALL, device.archivePin)
         // Флаг «записывать здесь» не лежит в конфигурации плитки (не уедет резервной копией на другой планшет).
         assertFalse(savedTile.config.contains("enabled_tiles"))
         assertFalse(savedTile.config.contains("record_here"))
@@ -89,7 +95,7 @@ class RecordingEditorTest {
     @Test fun recordingSectionAloneMakesEditorDirty() {
         val activity = open()
         assertFalse(activity.isDirty)
-        activity.findViewById<View>(android.R.id.content).findViewWithTag<SwitchCompat>("rec_voice").isChecked = false
+        activity.findViewById<View>(android.R.id.content).findViewWithTag<SwitchCompat>("rec_audio_continuous").isChecked = false
         assertTrue(activity.isDirty)
     }
 }

@@ -40,8 +40,8 @@ internal object EnergyEditorDialogs {
             val alerts = editor.draft.config.alerts
             EnergyEvent.entries.forEach { event ->
                 val rule = alerts.rule(event)
-                val how = if (!rule.enabled) "выключено" else listOfNotNull("журнал", "звук".takeIf { rule.sound }, "голос".takeIf { rule.voice }, "телефон".takeIf { rule.push },
-                    rule.threshold?.let { "порог ${plain(it)} ${event.unit}" }).joinToString(", ")
+                val how = listOfNotNull("журнал", "телефон".takeIf { rule.sendToPhone },
+                    if (event == EnergyEvent.SOC_LOW) "общий порог АКБ" else rule.threshold?.let { "порог ${plain(it)} ${event.unit}" }).joinToString(", ")
                 list.addView(kit.button("${event.title}\n$how", "ec_alert_${event.key}") { alert(editor, event, ::redraw) }.apply { gravity = android.view.Gravity.START })
             }
         }
@@ -51,10 +51,9 @@ internal object EnergyEditorDialogs {
         val to = number(editor, alerts.quietToHour.toString(), "7", "ec_quiet_to")
         val push = editor.input(alerts.pushService, "notify.mobile_app_…").apply { tag = "ec_push_service" }
         val content = kit.column(
-            kit.label("Событие видно на плитке и попадает в журнал сразу. Звук, голос и уведомление на телефон — по правилу события. " +
-                "Громкость и общие тихие часы голоса — в Настройках, «Голосовые уведомления». Одно и то же событие у старых плиток и здесь звучит один раз.", 13f),
-            kit.label("Тихие часы «Энергоцентра»: с (час) — до (час)", 14f), from, to,
-            kit.label("В тихие часы звучит только то, чему разрешено «и ночью».", 13f),
+            kit.label("Событие видно на плитке и в журнале. Здесь задаются условия события и доставка на телефон.", 13f),
+            kit.button("Открыть настройки звука и голоса", "ec_sound_settings") { VoiceAlertsActivity.open(editor, "energy:${editor.draft.config.systemId}") },
+            kit.label("Тихие часы для уведомлений на телефон: с (час) — до (час)", 14f), from, to,
             kit.label("Служба уведомлений на телефон (из Home Assistant)", 14f), push,
             kit.label("Пусто — на телефон ничего не отправляется.", 13f), list)
         kit.show(AlertDialog.Builder(editor).setTitle("Оповещения").setView(ScrollView(editor).apply { addView(content) })
@@ -67,23 +66,22 @@ internal object EnergyEditorDialogs {
     private fun alert(editor: EnergyCenterEditorActivity, event: EnergyEvent, done: () -> Unit) {
         val kit = editor.kit
         val rule = editor.draft.config.alerts.rule(event)
-        val enabled = switch(editor, "Оповещать", "ec_alert_enabled", rule.enabled)
-        val sound = switch(editor, "Сигнал", "ec_alert_sound", rule.sound)
-        val voice = switch(editor, "Голос", "ec_alert_voice", rule.voice)
-        val push = switch(editor, "На телефон (через Home Assistant)", "ec_alert_push", rule.push)
-        val night = switch(editor, "Звучать и ночью (в тихие часы)", "ec_alert_night", rule.night)
+        val push = switch(editor, "На телефон (через Home Assistant)", "ec_alert_push", rule.sendToPhone)
+        val night = switch(editor, "Отправлять на телефон и ночью", "ec_alert_night", rule.sendToPhoneAtNight)
         val threshold = number(editor, plain(rule.threshold), plain(event.threshold), "ec_alert_threshold")
         val delay = number(editor, rule.delaySec.toString(), "0", "ec_alert_delay")
         val repeat = number(editor, rule.repeatMin.toString(), "0", "ec_alert_repeat")
-        val content = kit.column(enabled, sound, voice, push, night)
-        if (event.threshold != null) { content.addView(kit.label("Порог, ${event.unit}", 14f)); content.addView(threshold) }
-        content.addView(kit.label("Ждать перед звуком, с (на плитке видно сразу)", 14f)); content.addView(delay)
+        val content = kit.column(push, night)
+        if (event == EnergyEvent.SOC_LOW) content.addView(kit.label("Порог низкого заряда общий для всех плиток АКБ. Он находится в разделе «Звук и голос».", 13f))
+        if (event.threshold != null && event != EnergyEvent.SOC_LOW) { content.addView(kit.label("Порог, ${event.unit}", 14f)); content.addView(threshold) }
+        content.addView(kit.label("Задержка уведомления, с (в журнале видно сразу)", 14f)); content.addView(delay)
         content.addView(kit.label("Повторять, пока длится, каждые … мин (0 — один раз)", 14f)); content.addView(repeat)
         kit.show(AlertDialog.Builder(editor).setTitle(event.title).setView(ScrollView(editor).apply { addView(content) })
             .setPositiveButton("Готово") { _, _ ->
-                val next = EnergyAlertRule(enabled.isChecked, sound.isChecked, voice.isChecked, push.isChecked,
-                    if (event.threshold != null) BatteryFormat.number(threshold.text.toString()) ?: event.threshold else null,
-                    delay.text.toString().toIntOrNull()?.coerceIn(0, 3_600) ?: 0, repeat.text.toString().toIntOrNull()?.coerceIn(0, 1_440) ?: 0, night.isChecked)
+                val next = rule.copy(phoneEnabled = push.isChecked, phoneAtNight = night.isChecked,
+                    threshold = if (event.threshold != null && event != EnergyEvent.SOC_LOW) BatteryFormat.number(threshold.text.toString()) ?: event.threshold else rule.threshold,
+                    delaySec = delay.text.toString().toIntOrNull()?.coerceIn(0, 3_600) ?: 0,
+                    repeatMin = repeat.text.toString().toIntOrNull()?.coerceIn(0, 1_440) ?: 0)
                 editor.draft.update { c -> c.copy(alerts = c.alerts.with(event, next)) }
                 done()
             }.setNegativeButton("Отмена", null).create())

@@ -150,7 +150,9 @@ class EnergyCenterAuditGTest {
         assertTrue("до задержки «вернулась» не звучит", back.none { it.event == EnergyEvent.GRID_BACK })
         val later = engine.evaluate(present, config, null, null, 62_000, quiet = true)
         val fired = later.single { it.event == EnergyEvent.GRID_BACK }
-        assertFalse("тихие часы: ни звука, ни телефона", fired.sound || fired.voice || fired.push)
+        assertTrue("после задержки событие получит общая звуковая политика", fired.audioDue)
+        assertFalse("тихие часы ограничивают доставку на телефон", fired.push)
+        assertFalse(PanelSoundProfiles.energy(config, EnergyEvent.GRID_BACK).legacy.quiet)
         // Пропала снова до конца задержки — «вернулась» не объявляется.
         val again = EnergyAlertEngine()
         again.evaluate(present, config, null, null, 0, false); again.evaluate(absent, config, null, null, 1_000, false)

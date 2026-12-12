@@ -78,6 +78,7 @@ class BackupRulesTest {
             assertFalse("Отпечатки сертификатов камер — только этого планшета", rulesPermit(root, "camera_tls.xml"))
             assertFalse("Проверка планшета — только этого планшета", rulesPermit(root, "tablet_watch.xml"))
             assertFalse("Звук разговора — только этого планшета", rulesPermit(root, "tablet_talk.xml"))
+            assertFalse("Звук и мелодии оповещений — только этого планшета", rulesPermit(root, "panel_sound_profiles.xml"))
             assertFalse("Безопасный запуск — только этого планшета", rulesPermit(root, "safe_start.xml"))
             assertTrue("Сбои — не в облако", ("file" to "crashes/") in excludes)
         }

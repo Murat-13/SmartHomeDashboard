@@ -1,6 +1,10 @@
 package com.example.smarthomedashboard
 
 import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.text.InputType
+import android.widget.Toast
 import android.os.Bundle
 import android.os.PowerManager
 import android.view.View
@@ -22,10 +26,30 @@ class TabletActivity : PinProtectedActivity() {
     private lateinit var content: LinearLayout
     private var checks: List<TabletCheck.Item> = emptyList()
     private var checkRun = 0
+    private var pendingRecording = false
+    private var recordingDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(SettingsHub.screen(this, "tablet", build()))
+        pendingRecording = savedInstanceState?.getBoolean(EXTRA_RECORDING) ?: intent.getBooleanExtra(EXTRA_RECORDING, false)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(EXTRA_RECORDING, pendingRecording)
+    }
+
+    override fun onPinAccessGranted() {
+        if (pendingRecording) {
+            pendingRecording = false
+            editRecordingStorage()
+        }
+    }
+
+    override fun onPause() {
+        recordingDialog?.dismiss()
+        super.onPause()
     }
 
     // Экран не пересоздаётся при повороте (configChanges): меню и колонку собираем заново под новую ориентацию.
@@ -44,6 +68,9 @@ class TabletActivity : PinProtectedActivity() {
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(ModernUi.secondary(this, "Что мешает панели работать круглосуточно, что этот планшет умеет с видео и что приложение решило для каждой камеры. Опыт " +
             "показа запоминается и переживает перезапуск; после обновления Android или приложения он собирается заново."))
+        column.addView(gap())
+        column.addView(ModernUi.secondaryButton(this, "Хранилище записей и PIN архива") { editRecordingStorage() }
+            .apply { tag = "tablet_recording_storage" })
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "tablet_content" }
         column.addView(content)
         column.addView(gap())
@@ -53,6 +80,55 @@ class TabletActivity : PinProtectedActivity() {
         }.apply { tag = "tablet_refresh" })
         column.addView(ModernUi.secondaryButton(this, "Забыть опыт") { forget() }.apply { tag = "tablet_forget" })
         return column
+    }
+
+    private fun editRecordingStorage() {
+        if (isFinishing || isDestroyed || !requireAdmin()) return
+        val device = RecordingDevice(this)
+        val before = device.storage()
+        var useSd = before.sd
+        var pin = before.pin
+        val limit = ModernUi.input(this, before.limit.toString(), "0").apply {
+            tag = "rec_limit"; inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val reserve = ModernUi.input(this, before.reserve.toString(), "2").apply {
+            tag = "rec_reserve"; inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val hasSd = RecVolumes.dirs(this).getOrNull(1) != null
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = resources.getDimensionPixelSize(R.dimen.modern_space_l)
+            setPadding(pad, pad, pad, pad)
+            addView(ModernUi.caption(this@TabletActivity, "Действует для всех камер на этом планшете."))
+            addView(ModernUi.body(this@TabletActivity, "Лимит записей, ГБ (0 — автоматически)"))
+            addView(limit)
+            addView(ModernUi.body(this@TabletActivity, "Оставлять свободными, ГБ (1–10)"))
+            addView(reserve)
+            addView(ModernUi.switch(this@TabletActivity, if (hasSd) "Писать на SD-карту" else "Писать на SD-карту (карта не найдена)", useSd) { useSd = it }
+                .apply { tag = "rec_sd" })
+            addView(ModernUi.body(this@TabletActivity, "Где запрашивать PIN администратора"))
+            val pins = RecordingDevice.ArchivePin.entries
+            addView(choice("rec_archive_pin", pins.map { it.title }, pins.indexOf(pin)) { pin = pins[it] })
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Хранилище записей и PIN архива")
+            .setView(ScrollView(this).apply { addView(body) }).setPositiveButton("Сохранить", null)
+            .setNegativeButton("Отмена", null).show()
+        recordingDialog = dialog
+        dialog.setOnDismissListener { if (recordingDialog === dialog) recordingDialog = null }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val limitGb = limit.text.toString().toIntOrNull()?.takeIf { it in 0..4096 }
+            val reserveGb = reserve.text.toString().toIntOrNull()?.takeIf { it in 1..10 }
+            when {
+                limitGb == null -> limit.error = "От 0 до 4096 ГБ"
+                reserveGb == null -> reserve.error = "От 1 до 10 ГБ"
+                requireAdmin() -> {
+                    if (device.updateStorage(before, RecordingDevice.Storage(limitGb, reserveGb, useSd, pin))) {
+                        RecorderService.sync(this)
+                    } else Toast.makeText(this, "Настройки архива изменились. Откройте их заново", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                }
+            }
+        }
     }
 
     private fun render() {
@@ -242,7 +318,10 @@ class TabletActivity : PinProtectedActivity() {
         val d = resources.displayMetrics.density
         val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; this.tag = tag; setPadding(0, (8 * d).toInt(), 0, 0) }
         items.forEachIndexed { i, item ->
-            val button = ModernUi.choice(this, item) { onPick(i) }.apply {
+            val button = ModernUi.choice(this, item) {
+                for (index in 0 until line.childCount) line.getChildAt(index).isSelected = index == i
+                onPick(i)
+            }.apply {
                 this.tag = "${tag}_$i"
                 isSelected = i == selected
             }
@@ -262,7 +341,14 @@ class TabletActivity : PinProtectedActivity() {
 
     private fun seconds(ms: Long) = String.format(Locale.US, "%.2f", ms / 1000.0).trimEnd('0').trimEnd('.').replace('.', ',')
 
-    private companion object { const val REQUEST_MIC = 4712 }
 
     private fun gap() = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, resources.getDimensionPixelSize(R.dimen.modern_space_m)) }
+    companion object {
+        private const val REQUEST_MIC = 4712
+        private const val EXTRA_RECORDING = "tablet_open_recording"
+
+        internal fun openRecordingStorage(context: Context) {
+            context.startActivity(Intent(context, TabletActivity::class.java).putExtra(EXTRA_RECORDING, true))
+        }
+    }
 }

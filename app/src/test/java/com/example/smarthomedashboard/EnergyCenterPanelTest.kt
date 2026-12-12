@@ -558,16 +558,16 @@ class EnergyCenterEditorTest {
 
         EnergyEditorDialogs.alerts(activity); idle()
         val alerts = latest()
-        ((alerts.view("ec_alert_list") as LinearLayout).findViewWithTag<View>("ec_alert_soc_low")).performClick(); idle()
+        ((alerts.view("ec_alert_list") as LinearLayout).findViewWithTag<View>("ec_alert_soc_critical")).performClick(); idle()
         val one = latest()
-        (one.view("ec_alert_threshold") as EditText).setText("35")
+        (one.view("ec_alert_threshold") as EditText).setText("15")
         (one.view("ec_alert_push") as androidx.appcompat.widget.SwitchCompat).isChecked = true
         one.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle()
         (alerts.view("ec_push_service") as EditText).setText("notify.mobile_app_phone")
         alerts.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle()
         val saved = activity.draft.config.alerts
-        assertEquals(35.0, saved.rule(EnergyEvent.SOC_LOW).threshold!!, 0.0)
-        assertTrue(saved.rule(EnergyEvent.SOC_LOW).push)
+        assertEquals(15.0, saved.rule(EnergyEvent.SOC_CRITICAL).threshold!!, 0.0)
+        assertTrue(saved.rule(EnergyEvent.SOC_CRITICAL).sendToPhone)
         assertEquals("notify.mobile_app_phone", saved.pushService)
         assertEquals("в плитку ничего не записано", tile, manager.loadTiles().single { it.id == "ec" })
     }

@@ -277,7 +277,7 @@ class EnergyCenterEngineTest {
         val engine = EnergyAlertEngine()
         val first = engine.evaluate(demoState("V05"), fast, null, null, 0, quiet = false)
         assertTrue("идущее отключение — в журнал один раз, без звука", first.any { it.event == EnergyEvent.GRID_LOST && it.journal && it.startup })
-        assertTrue(first.none { it.sound || it.voice || it.push })
+        assertTrue(first.none { it.audioDue || it.push })
         assertTrue(engine.evaluate(demoState("V05"), fast, null, null, 60_000, quiet = false).none { it.event == EnergyEvent.GRID_LOST })
         assertTrue(engine.active(EnergyEvent.GRID_LOST))
     }
@@ -287,10 +287,10 @@ class EnergyCenterEngineTest {
         engine.evaluate(demoState("V01"), fast, null, null, 0, false)
         val lost = engine.evaluate(demoState("V05"), fast, null, null, 1_000, false)
         assertEquals(1, lost.count { it.event == EnergyEvent.GRID_LOST && it.journal })
-        assertEquals(1, lost.count { it.event == EnergyEvent.GRID_LOST && it.voice && it.phrase.contains("сеть пропала") })
+        assertEquals(1, lost.count { it.event == EnergyEvent.GRID_LOST && it.audioDue && it.phrase.contains("сеть пропала") })
         assertTrue(engine.evaluate(demoState("V05"), fast, null, null, 2_000, false).none { it.event == EnergyEvent.GRID_LOST })
         val back = engine.evaluate(demoState("V01"), fast, null, null, 3_000, false)
-        assertEquals(1, back.count { it.event == EnergyEvent.GRID_BACK && it.voice })
+        assertEquals(1, back.count { it.event == EnergyEvent.GRID_BACK && it.audioDue })
         assertEquals(1, back.count { it.event == EnergyEvent.GRID_LOST && it.recovery && it.journal })
     }
 
@@ -316,16 +316,17 @@ class EnergyCenterEngineTest {
         fun at(step: Int, now: Long, quiet: Boolean = false) = engine.evaluate(demoState("V15", memory, step), config, null, null, now, quiet)
         at(0, 0)                                               // 35 % — норма
         val onset = at(1, 1_000)                               // 30 % — событие началось
-        assertTrue(onset.any { it.event == EnergyEvent.SOC_LOW && it.journal } && onset.none { it.voice })
-        assertTrue("ждём задержку", at(1, 30_000).none { it.voice })
-        assertEquals(1, at(1, 62_000).count { it.event == EnergyEvent.SOC_LOW && it.voice })
-        assertTrue(at(1, 5 * 60_000).none { it.voice })
-        assertEquals("повтор через 10 минут", 1, at(1, 12 * 60_000).count { it.event == EnergyEvent.SOC_LOW && it.voice })
+        assertTrue(onset.any { it.event == EnergyEvent.SOC_LOW && it.journal } && onset.none { it.audioDue })
+        assertTrue("ждём задержку", at(1, 30_000).none { it.audioDue })
+        assertEquals(1, at(1, 62_000).count { it.event == EnergyEvent.SOC_LOW && it.audioDue })
+        assertTrue(at(1, 5 * 60_000).none { it.audioDue })
+        assertEquals("повтор через 10 минут", 1, at(1, 12 * 60_000).count { it.event == EnergyEvent.SOC_LOW && it.audioDue })
         // Тихие часы: обычное молчит, критическое с «и ночью» звучит.
         val night = at(2, 22 * 60_000, quiet = true)           // 12 % → ещё не критично
-        assertTrue(night.none { it.voice })
+        assertTrue(night.any { it.event == EnergyEvent.SOC_LOW && it.audioDue })
+        assertFalse(PanelSoundProfiles.energy(config, EnergyEvent.SOC_LOW).legacy.quiet)
         val critical = at(3, 23 * 60_000, quiet = true)        // 0 %
-        assertEquals(1, critical.count { it.event == EnergyEvent.SOC_CRITICAL && it.voice })
+        assertEquals(1, critical.count { it.event == EnergyEvent.SOC_CRITICAL && it.audioDue })
         // Гистерезис: 32 % ещё «низкий» (порог 30 + запас 3), 34 % — снято.
         val h = EnergyAlertEngine()
         fun soc(value: String, now: Long) = h.evaluate(EnergyDemo.state(EnergyConfig(), EnergyDemo.Scenario("s", "", listOf(EnergyDemo.Step(mapOf("grid_voltage" to "230", "bat_soc" to value)))),

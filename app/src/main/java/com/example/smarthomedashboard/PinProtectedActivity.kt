@@ -81,6 +81,7 @@ abstract class PinProtectedActivity : AppCompatActivity() {
                 expiredDialog?.dismiss()
                 expiredDialog = null
                 window.decorView.findViewById<View>(android.R.id.content)?.visibility = View.VISIBLE
+                onPinAccessGranted()
             }
             if (!pinRequired) allowed()
             else
@@ -94,6 +95,9 @@ abstract class PinProtectedActivity : AppCompatActivity() {
                     .join()
         }
     }
+
+    /** Opens a requested settings subpage only after the parent screen is visible to an administrator. */
+    protected open fun onPinAccessGranted() = Unit
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (!isPinAccessAllowed()) {

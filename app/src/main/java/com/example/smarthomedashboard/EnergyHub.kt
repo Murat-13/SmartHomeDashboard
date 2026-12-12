@@ -290,7 +290,7 @@ internal class EnergyHub {
         val hour = Calendar.getInstance(zone).apply { timeInMillis = wall }.get(Calendar.HOUR_OF_DAY)
         // Оповещение о резерве — только по свежему прогнозу (EC-AUD-015).
         val freshNight = system.nightForecast?.takeIf { wall - it.computedAt <= 2 * FORECAST_MS }
-        system.alerts.evaluate(state, config, system.cellDeltaMv, freshNight?.reserveShort, now, EnergyAlertEngine.quiet(config.alerts, hour))
+        system.alerts.evaluate(state, config, system.cellDeltaMv, freshNight?.reserveShort, now, EnergyAlertEngine.quiet(config.alerts, hour), PanelAlerts.settings().batteryLowPercent)
             .forEach { fire(system, namespace, it, wall) }
         system.advice = EnergyForecast.advice(state, config, freshNight, tele.of(EnergyRoles.PV_FORECAST).live)
         commands?.let { cmd ->
@@ -303,7 +303,9 @@ internal class EnergyHub {
                 if (refused != null && refused != EnergyAutomation.ALREADY) {
                     journal(namespace, wall, "automation", 1, "Автоматика: «${due.rule.name}» не выполнено", refused)
                     fire(system, namespace, EnergyAlertEngine.Fired(EnergyEvent.AUTOMATION, "Автоматика: действие не выполнено", "", "${due.rule.name}: $refused",
-                        journal = false, sound = false, voice = false, push = config.alerts.rule(EnergyEvent.AUTOMATION).let { it.enabled && it.push }), wall)
+                        journal = false, audioDue = false, push = config.alerts.rule(EnergyEvent.AUTOMATION).let {
+                            it.sendToPhone && (!EnergyAlertEngine.quiet(config.alerts, hour) || it.sendToPhoneAtNight)
+                        }), wall)
                 }
             }
             // Случай окна и итог правила — в базу: после перезапуска в том же окне повтора нет (EC-AUD-012).
@@ -670,10 +672,7 @@ internal class EnergyHub {
                 if (namespace != null && episode.isNotEmpty()) db()?.let { db -> io.execute { try { db.closeEpisode(namespace, episode, wall) } catch (_: RuntimeException) {} } }
             } else journal(namespace, wall, fired.event.key, severity, if (fired.startup) "${fired.title} (уже было при запуске)" else fired.title, fired.detail)
         }
-        if ((fired.sound || fired.voice) && fired.phrase.isNotBlank() || fired.sound) {
-            PanelAlerts.energy(if (fired.voice) fired.phrase.takeIf { it.isNotBlank() } else null, EnergyAlertEngine.shared(fired.event), fired.sound,
-                night = system.config.alerts.rule(fired.event).night)
-        }
+        if (fired.audioDue) PanelAlerts.energy(system.config, fired.event, fired.phrase)
         if (fired.push && commands?.canWrite == true) system.config.alerts.pushService.takeIf { it.startsWith("notify.") }?.let { service ->
             notify?.invoke(service.removePrefix("notify."), "Энергоцентр: ${fired.title}", fired.detail.ifBlank { fired.phrase }.ifBlank { fired.title })
         }

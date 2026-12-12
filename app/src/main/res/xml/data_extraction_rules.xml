@@ -12,6 +12,7 @@
         <exclude domain="database" path="power_history.db" />
         <exclude domain="database" path="power_history.db-journal" />
         <exclude domain="sharedpref" path="recording_device.xml" />
+        <exclude domain="sharedpref" path="panel_sound_profiles.xml" />
         <exclude domain="sharedpref" path="camera_events.xml" />
         <exclude domain="external" path="records/" />
         <exclude domain="external" path="talk_debug/" />
@@ -41,6 +42,7 @@
         <exclude domain="database" path="power_history.db" />
         <exclude domain="database" path="power_history.db-journal" />
         <exclude domain="sharedpref" path="recording_device.xml" />
+        <exclude domain="sharedpref" path="panel_sound_profiles.xml" />
         <exclude domain="sharedpref" path="camera_events.xml" />
         <exclude domain="external" path="records/" />
         <exclude domain="external" path="talk_debug/" />

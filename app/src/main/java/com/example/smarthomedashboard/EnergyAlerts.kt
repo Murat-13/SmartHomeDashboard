@@ -11,7 +11,7 @@ package com.example.smarthomedashboard
 internal class EnergyAlertEngine {
     class Fired(val event: EnergyEvent, val title: String, val phrase: String, val detail: String,
                 /** Записать в журнал (начало или конец события). */ val journal: Boolean,
-                /** Озвучить / отправить на телефон по правилу. */ val sound: Boolean, val voice: Boolean, val push: Boolean,
+                /** Событие готово к доставке, решение о звуке принимает панель. */ val audioDue: Boolean, val push: Boolean,
                 val recovery: Boolean = false, val startup: Boolean = false)
 
     private class Track {
@@ -27,7 +27,7 @@ internal class EnergyAlertEngine {
     private var gridBackPending = false
 
     /** [now] — монотонные мс; [quiet] — сейчас тихие часы. */
-    fun evaluate(state: EnergyState, config: EnergyConfig, cellDeltaMv: Double?, reserveShort: Boolean?, now: Long, quiet: Boolean): List<Fired> {
+    fun evaluate(state: EnergyState, config: EnergyConfig, cellDeltaMv: Double?, reserveShort: Boolean?, now: Long, quiet: Boolean, batteryLowPercent: Int? = null): List<Fired> {
         if (state.demo) return emptyList()
         val out = ArrayList<Fired>()
         val alerts = config.alerts
@@ -41,25 +41,28 @@ internal class EnergyAlertEngine {
                 track.since = now
                 track.announced = false
                 track.repeatedAt = 0L
-                if (!rule.enabled) return
                 if (!primed || was == null) {
                     // Запуск или первое известное значение: идущее событие — в журнал один раз, без звука.
-                    if (active) { out += Fired(event, title, phrase, detail, journal = true, sound = false, voice = false, push = false, startup = true); track.announced = true }
+                    if (active) {
+                        out += Fired(event, title, phrase, detail, journal = true, audioDue = false, push = false, startup = true)
+                        track.announced = true
+                        track.repeatedAt = now
+                    }
                     return
                 }
-                if (active) out += Fired(event, title, phrase, detail, journal = true, sound = false, voice = false, push = false)
-                else if (recoverTitle != null) out += Fired(event, recoverTitle, "", "", journal = true, sound = false, voice = false, push = false, recovery = true)
+                if (active) out += Fired(event, title, phrase, detail, journal = true, audioDue = false, push = false)
+                else if (recoverTitle != null) out += Fired(event, recoverTitle, "", "", journal = true, audioDue = false, push = false, recovery = true)
             }
-            if (!active || !rule.enabled) return
-            val loud = !quiet || rule.night
+            if (!active) return
+            val phoneAllowed = !quiet || rule.sendToPhoneAtNight
             if (!track.announced && now - track.since >= rule.delaySec * 1_000L) {
                 track.announced = true
                 track.repeatedAt = now
                 // Телефон в тихие часы — как звук: только если правило разрешено ночью (EC-AUD-031).
-                out += Fired(event, title, phrase, detail, journal = false, sound = rule.sound && loud, voice = rule.voice && loud, push = rule.push && loud)
+                out += Fired(event, title, phrase, detail, journal = false, audioDue = true, push = rule.sendToPhone && phoneAllowed)
             } else if (track.announced && rule.repeatMin > 0 && now - track.repeatedAt >= rule.repeatMin * 60_000L) {
                 track.repeatedAt = now
-                out += Fired(event, title, phrase, detail, journal = false, sound = rule.sound && loud, voice = rule.voice && loud, push = false)
+                out += Fired(event, title, phrase, detail, journal = false, audioDue = true, push = false)
             }
         }
         /** Порог с запасом на возврат: сработало — держится, пока значение не уйдёт от порога на [margin]. */
@@ -92,15 +95,17 @@ internal class EnergyAlertEngine {
             val rule = alerts.rule(EnergyEvent.GRID_BACK)
             if (now - since >= rule.delaySec * 1_000L) {
                 gridBackSince = null; gridBackPending = false
-                val loud = !quiet || rule.night
-                if (rule.enabled) out += Fired(EnergyEvent.GRID_BACK, "Внешняя сеть вернулась", "Внешняя сеть появилась.", "", journal = false,
-                    sound = rule.sound && loud, voice = rule.voice && loud, push = rule.push && loud)
+                val phoneAllowed = !quiet || rule.sendToPhoneAtNight
+                out += Fired(EnergyEvent.GRID_BACK, "Внешняя сеть вернулась", "Внешняя сеть появилась.", "", journal = false,
+                    audioDue = true, push = rule.sendToPhone && phoneAllowed)
             }
         }
         level(EnergyEvent.GRID_QUALITY, if (grid == EnergyState.GridStatus.UNKNOWN) null else grid == EnergyState.GridStatus.FAULTY,
             "Сеть вне нормы", "Внимание. Сеть неисправна. ${speak(state.grid.reason)}.", state.grid.reason, recoverTitle = "Сеть снова в норме")
         val soc = state.battery.soc.live
-        level(EnergyEvent.SOC_LOW, beyond(EnergyEvent.SOC_LOW, soc, above = false, margin = 3.0), "Низкий заряд АКБ",
+        val lowSoc = if (batteryLowPercent == null) beyond(EnergyEvent.SOC_LOW, soc, above = false, margin = 3.0)
+            else soc?.let { VoiceAlertSettings.batteryIsLow(it, batteryLowPercent, wasLow = active(EnergyEvent.SOC_LOW)) }
+        level(EnergyEvent.SOC_LOW, lowSoc, "Низкий заряд АКБ",
             "Низкий заряд батареи: ${soc?.toInt()} процентов.", EnergyText.percent(soc), recoverTitle = "Заряд АКБ восстановился")
         level(EnergyEvent.SOC_CRITICAL, beyond(EnergyEvent.SOC_CRITICAL, soc, above = false, margin = 2.0), "Критически низкий заряд АКБ",
             "Внимание. Батарея почти разряжена: ${soc?.toInt()} процентов.", EnergyText.percent(soc))
@@ -133,7 +138,7 @@ internal class EnergyAlertEngine {
         level(EnergyEvent.RESERVE_SHORT, reserveShort, "Резерва может не хватить до утра", "Заряда батареи может не хватить до утра.", "")
         val trouble = state.backups + state.conflicts.map { "$it (расхождение)" }
         level(EnergyEvent.SOURCE_SWITCH, if (state.link != EnergyState.Link.OK) null else trouble.isNotEmpty(), "Датчик заменён резервным или расходится",
-            "", trouble.joinToString(", ").take(200), recoverTitle = "Основные датчики снова в работе")
+            "Источник данных Энергоцентра изменился.", trouble.joinToString(", ").take(200), recoverTitle = "Основные датчики снова в работе")
         level(EnergyEvent.HOUSE_DARK, state.house.powered?.let { !it }, "Дом обесточен", "Внимание. Дом остался без электричества.", state.hint,
             recoverTitle = "Питание дома восстановлено")
         primed = true

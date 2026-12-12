@@ -42,7 +42,7 @@ internal object SettingsHub {
             R.drawable.ic_settings_connections, R.color.modern_hue_connections, section = 0),
         Page("screen", "Экран", "Экран", "Затемнение, датчик движения, отображение и режим киоска",
             R.drawable.ic_settings_screen, R.color.modern_hue_screen, section = 1),
-        Page("voice", "Голос", "Голос", "Какие события панель произносит вслух и как громко",
+        Page("voice", "Звук и голос", "Звук", "Оповещения, мелодия звонка, громкость и тихие часы",
             R.drawable.ic_hub_voice, R.color.modern_hue_voice, screen = VoiceAlertsActivity::class.java),
         Page("gates", "Калитки и ворота", "Проходы", "Что можно открыть с панели и с каким PIN",
             R.drawable.ic_hub_gate, R.color.modern_hue_gates, screen = GatesActivity::class.java),
