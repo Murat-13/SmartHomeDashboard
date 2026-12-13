@@ -122,6 +122,32 @@ class AppUpdaterTest {
         assertTrue(dir.list().isNullOrEmpty())
     }
 
+    @Test fun offlineChannelChangeCannotInstallPreviouslyReadyTestBuild() {
+        releasesJson = "[${release("v0.9.1", pre = true)}]"
+        AppUpdater.setChannel(context, UpdateChannel.TEST)
+        assertEquals(AppUpdater.State.READY, AppUpdater.check(context, deps()).state)
+        AppUpdater.setChannel(context, UpdateChannel.STABLE)
+        assertNull(AppUpdater.readyFile(context, deps()))
+        releasesCode = 503
+        assertEquals(AppUpdater.State.ERROR, AppUpdater.check(context, deps()).state)
+        assertNull(AppUpdater.readyFile(context, deps()))
+    }
+
+    @Test fun channelSwitchDuringDownloadCannotPublishPreviousBuild() {
+        releasesJson = "[${release("v0.9.1", pre = true)}]"
+        AppUpdater.setChannel(context, UpdateChannel.TEST)
+        val changing = object : ApkCheck by apkCheck {
+            override fun archive(file: File): ApkFacts? {
+                AppUpdater.setChannel(context, UpdateChannel.STABLE)
+                return apkCheck.archive(file)
+            }
+        }
+        val deps = AppUpdater.Deps(UpdateHttp(OkHttpClient(), server.url("/releases").toString(), requireHttps = false),
+            changing, dir, { Long.MAX_VALUE })
+        assertNotEquals(AppUpdater.State.READY, AppUpdater.check(context, deps).state)
+        assertNull(AppUpdater.readyFile(context, deps))
+    }
+
     @Test fun sidecarSha256IsUsedWhenGithubDigestMissing() {
         releasesJson = "[${release("v0.9.1", digest = null, sidecar = true)}]"
         assertEquals(AppUpdater.State.READY, AppUpdater.check(context, deps()).state)

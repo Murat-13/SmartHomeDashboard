@@ -300,7 +300,10 @@ class SettingsActivity : PinProtectedActivity() {
         group.setOnCheckedChangeListener { _, id ->
             val chosen = if (id == R.id.rbUpdateTest) UpdateChannel.TEST else UpdateChannel.STABLE
             if (chosen == AppUpdater.channel(this)) return@setOnCheckedChangeListener
-            if (!isPinAccessAllowed()) return@setOnCheckedChangeListener
+            if (!isPinAccessAllowed()) {
+                group.check(if (AppUpdater.channel(this) == UpdateChannel.TEST) R.id.rbUpdateTest else R.id.rbUpdateStable)
+                return@setOnCheckedChangeListener
+            }
             AppUpdater.setChannel(this, chosen)
             checkUpdatesNow()
         }
@@ -386,13 +389,20 @@ class SettingsActivity : PinProtectedActivity() {
             if (!requireAdmin()) return@dangerDialog
             lifecycleScope.launch {
                 val text = withContext(Dispatchers.IO) {
-                    // Перед заменой — копия текущего состояния (если плитки целы и что-то изменилось).
-                    AutoBackup.run(applicationContext)
-                    runCatching { copy.store.read(copy.name) }.getOrNull()
+                    runCatching { copy.store.read(copy.name)?.also { ConfigImport.parse(it) } }.getOrNull()
                 }
                 if (isFinishing || isDestroyed) return@launch
                 if (text == null) {
                     Toast.makeText(this@SettingsActivity, "Не удалось прочитать копию", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val backup = withContext(Dispatchers.IO) {
+                    AutoBackup.run(applicationContext, protect = copy.name)
+                }
+                if (isFinishing || isDestroyed || !requireAdmin()) return@launch
+                // Повреждённые плитки не копируем, но разрешаем восстановить из исправной копии.
+                if (backup == AutoBackup.Outcome.FAILED) {
+                    Toast.makeText(this@SettingsActivity, "Не удалось сохранить текущие настройки. Восстановление отменено", Toast.LENGTH_LONG).show()
                     return@launch
                 }
                 importText(text)

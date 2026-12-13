@@ -52,6 +52,12 @@ internal object UpdateInstaller {
             Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
     }
 
+    private fun stillReady(context: Context, version: String) = AppUpdater.status(context).let {
+        it.state == AppUpdater.State.READY && it.versionName == version
+    }
+
+    private class Postponed(val reason: String) : Exception()
+
     private object SessionCommitter : Committer {
         override fun commit(context: Context, file: File, versionName: String, night: Boolean): Boolean {
             val installer = context.packageManager.packageInstaller
@@ -70,11 +76,17 @@ internal object UpdateInstaller {
                         .putExtra(EXTRA_NIGHT, night).putExtra(EXTRA_VERSION, versionName)
                     // Изменяемый: PackageInstaller дописывает в него статус. Намерение явное — к нашему приёмнику.
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                    if (!stillReady(context, versionName)) throw Postponed("изменился канал или выпуск")
+                    if (night) {
+                        if (!nightEnabled(context)) throw Postponed("ночная установка выключена")
+                        NightlyWork.postponeReason()?.let { throw Postponed(it) }
+                    }
                     session.commit(PendingIntent.getBroadcast(context, id, intent, flags).intentSender)
                 }
                 true
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 if (id >= 0) runCatching { installer.abandonSession(id) }
+                if (e is Postponed) throw e
                 false
             }
         }
@@ -122,18 +134,27 @@ internal object UpdateInstaller {
      * [night] — фоновая установка: только при поддержке тихой установки, без продолжения без копии.
      */
     fun install(context: Context, allowWithoutBackup: Boolean = false, night: Boolean = false,
-                updaterDeps: AppUpdater.Deps = AppUpdater.deps(context)): Outcome {
+                updaterDeps: AppUpdater.Deps = AppUpdater.deps(context),
+                busyNow: () -> String? = NightlyWork::postponeReason): Outcome {
         // Вторая установка, пока идёт первая (кнопка дважды, кнопка ровно в ночной час), закрыла бы приложение ещё раз — и панель
         // после этого сама бы уже не открылась (второй аудит 25.11.2026, AUD-22).
         if (!running.compareAndSet(false, true)) return Outcome.BUSY
-        try { return installLocked(context, allowWithoutBackup, night, updaterDeps) } finally { running.set(false) }
+        try {
+            return installLocked(context, allowWithoutBackup, night, updaterDeps, busyNow)
+        } catch (e: Postponed) {
+            setState(context, InstallState.NONE, "")
+            val message = if (night) "Ночная установка отложена до следующей ночи" else "Установка отменена"
+            UpdateLog.add(context, "$message: ${e.reason}")
+            return Outcome.BUSY
+        } finally { running.set(false) }
     }
 
     private val running = java.util.concurrent.atomic.AtomicBoolean()
 
-    private fun installLocked(context: Context, allowWithoutBackup: Boolean, night: Boolean, updaterDeps: AppUpdater.Deps): Outcome {
+    private fun installLocked(context: Context, allowWithoutBackup: Boolean, night: Boolean, updaterDeps: AppUpdater.Deps,
+                              busyNow: () -> String?): Outcome {
+        val version = AppUpdater.status(context).versionName ?: return Outcome.NO_UPDATE
         val file = AppUpdater.readyFile(context, updaterDeps) ?: return Outcome.NO_UPDATE
-        val version = AppUpdater.status(context).versionName.orEmpty()
         // Сессия уже отдана Android и ещё не ответила — вторую не начинаем.
         val (was, _) = state(context)
         if (was == InstallState.INSTALLING && System.currentTimeMillis() - prefs(context).getLong(PREF_INSTALL_AT, 0L) in 0 until INSTALLING_MAX_MS) return Outcome.BUSY
@@ -158,6 +179,11 @@ internal object UpdateInstaller {
         } else {
             UpdateLog.add(context, "Копия перед обновлением до $version создана")
         }
+        if (night) {
+            if (!nightEnabled(context)) throw Postponed("ночная установка выключена")
+            busyNow()?.let { throw Postponed(it) }
+        }
+        if (!stillReady(context, version)) return Outcome.NO_UPDATE
         setState(context, InstallState.INSTALLING, "")
         prefs(context).edit { putLong(PREF_INSTALL_AT, System.currentTimeMillis()) }
         if (!committer.commit(context, file, version, night)) {
@@ -263,14 +289,14 @@ internal object UpdateInstaller {
             UpdateLog.add(context, "Ночная установка отложена до следующей ночи: $busy")
             return Outcome.BUSY
         }
-        return install(context, night = true, updaterDeps = deps).takeIf { it != Outcome.NO_UPDATE }
+        return install(context, night = true, updaterDeps = deps, busyNow = busyNow).takeIf { it != Outcome.NO_UPDATE }
     }
 
     class NightWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
         override suspend fun doWork(): Result {
             NightlyWork.run("Ночная установка", { schedule(applicationContext, fromWorker = true) }) {
                 // Экраны читаются в главном потоке, прямо перед установкой (после проверки и загрузки); занято — следующей ночью.
-                withContext(Dispatchers.IO) { nightRun(applicationContext) { kotlinx.coroutines.runBlocking(Dispatchers.Main) { PanelBusy.reason() } } }
+                withContext(Dispatchers.IO) { nightRun(applicationContext, busyNow = NightlyWork::postponeReason) }
             }
             return Result.success()
         }

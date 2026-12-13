@@ -30,6 +30,94 @@ class AutoBackupTest {
         dir.deleteRecursively()
     }
 
+    @Test fun restoreProtectsSelectedCopyDuringRotation() {
+        for (n in 1..3) { change(n); run() }
+        val selected = AutoBackup.restorableCopies(context).last()
+        val original = selected.store.read(selected.name)
+        assertNotNull(original)
+        change(4)
+        assertEquals(AutoBackup.Outcome.CREATED, AutoBackup.run(context, now = clock, protect = selected.name))
+        assertEquals(original, selected.store.read(selected.name))
+    }
+
+    @Test fun sameSecondNeverOverwritesPreviousCopy() {
+        change(1)
+        assertEquals(AutoBackup.Outcome.CREATED, AutoBackup.run(context, now = clock))
+        val first = File(dir, files().single())
+        val original = first.readText()
+        change(2)
+        assertEquals(AutoBackup.Outcome.CREATED, AutoBackup.run(context, now = clock))
+        assertEquals(2, files().size)
+        assertEquals(original, first.readText())
+    }
+
+    @Test fun damagedNewestCopyIsNotMistakenForCurrent() {
+        change(1)
+        run()
+        File(dir, files().single()).writeText("{")
+        assertEquals(AutoBackup.Outcome.CREATED, run())
+        assertEquals(AutoBackup.Outcome.UNCHANGED, run())
+    }
+
+    @Test fun missingCopiesAreRecreated() {
+        change(1)
+        assertEquals(AutoBackup.Outcome.CREATED, run())
+        dir.deleteRecursively()
+        assertEquals(AutoBackup.Outcome.CREATED, run())
+        assertEquals(1, files().size)
+    }
+
+    @Test fun clockRollbackKeepsFreshBackup() {
+        for (n in 1..3) { change(n); run() }
+        val before = files()
+        clock -= 10 * 86_400_000L
+        change(4)
+        assertEquals(AutoBackup.Outcome.CREATED, run())
+        val newest = (files() - before.toSet()).single()
+        assertEquals(AutoBackup.Outcome.UNCHANGED, run())
+        assertTrue(File(dir, newest).readText().contains("t4"))
+    }
+
+    private class Folder(override val scope: String = "") : ArchiveCopy.Folder {
+        val map = mutableMapOf<String, Long>()
+        override fun sizes() = map.toMap()
+        override fun create(name: String) = object : java.io.ByteArrayOutputStream() {
+            override fun close() { map[name] = size().toLong() }
+        }
+        override fun delete(name: String) { map.remove(name) }
+        override fun sizeAt(ref: String) = if (ref == "old") 1L else map[ref]
+    }
+
+    private fun clip(id: String) = RecFile(File(context.filesDir, id).apply { writeText(id) },
+        id, RecFile.Kind.EVENT, clock, 1000, 1, starred = true)
+
+    @Test fun missingSourcePreservesExistingClip() {
+        val f = clip("a")
+        val folder = Folder()
+        folder.map[ArchiveCopy.nameFor("Cam", f)] = 1L
+        f.path.delete()
+        assertEquals(1, ArchiveCopy.copy(listOf("Cam" to f), folder).failed)
+        assertEquals(1, folder.map.size)
+    }
+
+    @Test fun differentCamerasCannotShareName() {
+        val a = clip("a")
+        val b = clip("b")
+        val folder = Folder()
+        folder.map[ArchiveCopy.nameFor("Cam", a)] = 1L
+        assertEquals(1, ArchiveCopy.copy(listOf("Cam" to b), folder).copied)
+        assertEquals(2, folder.map.size)
+        assertNotEquals(ArchiveCopy.nameFor("Cam", a), ArchiveCopy.nameFor("Cam", a.copy(startMs = clock + 1)))
+    }
+
+    @Test fun changedFolderIgnoresOldReferences() {
+        val a = clip("a")
+        val folder = Folder("new")
+        val refs = mutableMapOf(ArchiveCopy.nameFor("Cam", a) to "old")
+        assertEquals(1, ArchiveCopy.copy(listOf("Cam" to a), folder, refs).copied)
+        assertEquals(1, folder.map.size)
+    }
+
     @Test fun createsOnlyWhenSomethingChangedAndKeepsThreeNewest() {
         change(1)
         assertEquals(AutoBackup.Outcome.CREATED, run())

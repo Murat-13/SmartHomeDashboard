@@ -50,6 +50,13 @@ internal object NightlyWork {
         }
     }
 
+    /** Вызов из фоновых задач. Экраны и текущую занятость читаем на главном потоке. */
+    fun postponeReason(): String? {
+        if (!isNight()) return "ночное окно закончилось"
+        return if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) PanelBusy.reason()
+        else kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main) { PanelBusy.reason() }
+    }
+
     const val NIGHT_FROM = 2
     const val NIGHT_TO = 5
     const val TAG = "NightlyWork"

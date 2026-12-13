@@ -203,9 +203,19 @@ internal object AppUpdater {
 
     fun channel(context: Context) = UpdateChannel.from(prefs(context).getString(PREF_CHANNEL, null))
 
-    fun setChannel(context: Context, channel: UpdateChannel) {
-        prefs(context).edit { putString(PREF_CHANNEL, channel.pref) }
+    @Synchronized fun setChannel(context: Context, channel: UpdateChannel) {
+        if (channel(context) == channel) return
+        // Сразу снимаем готовность прежнего канала, даже если проверка нового прервётся без сети.
+        prefs(context).edit {
+            putString(PREF_CHANNEL, channel.pref)
+            remove(PREF_STATE); remove(PREF_MESSAGE); remove(PREF_VERSION_NAME); remove(PREF_VERSION_CODE)
+            remove(PREF_SHA); remove(PREF_NOTES); remove(PREF_LAST_CHECK)
+        }
     }
+
+    /** Не публикуем результат загрузки, если за это время владелец сменил канал. */
+    @Synchronized private fun saveReady(context: Context, requested: UpdateChannel, ready: Status, sha: String): Status =
+        if (channel(context) == requested) save(context, ready, sha) else status(context)
 
     fun status(context: Context): Status {
         val prefs = prefs(context)
@@ -226,13 +236,14 @@ internal object AppUpdater {
         val sha = prefs(context).getString(PREF_SHA, null) ?: return null
         if (!file.isFile || runCatching { sha256(file) }.getOrNull() != sha) return null
         val installed = deps.apk.installed() ?: return null
+        if (status.versionCode <= installed.versionCode) return null
         val problem = problemOf(deps.apk.archive(file), installed, status.versionCode, status.versionName.orEmpty())
         if (problem != null) {
             reject(context, file, "${status.versionCode}:$sha", status.versionName.orEmpty(), status.versionCode, problem,
                 System.currentTimeMillis())
             return null
         }
-        return file
+        return file.takeIf { status(context) == status }
     }
 
     /** Причина, по которой скачанный APK нельзя ставить; null — пригоден. */
@@ -327,14 +338,15 @@ internal object AppUpdater {
                 else -> "GitHub ответил ошибкой ${e.code}"
             })
         }
-        val release = AppReleases.pick(releases, channel(context), installed.versionCode)
+        val requested = channel(context)
+        val release = AppReleases.pick(releases, requested, installed.versionCode)
         if (release == null) {
             clean(deps.dir)
             return save(context, Status(State.UP_TO_DATE, "установлена последняя версия", lastCheck = now), sha = null)
         }
         // Уже скачанное по кнопке постепенный выпуск не отбирает.
         val mine = previous.state == State.READY && previous.versionCode == release.versionCode
-        if (!manual && !mine && channel(context) == UpdateChannel.STABLE) {
+        if (!manual && !mine && requested == UpdateChannel.STABLE) {
             val wait = Rollout.waitMs(context, release.versionCode, now)
             if (wait > 0) {
                 clean(deps.dir)
@@ -353,7 +365,7 @@ internal object AppUpdater {
         // Уже скачанный файл повторно проверяется целиком (readyFile): отказ записывает отвергнутый «код:хэш».
         if (previous.state == State.READY && previous.versionCode == release.versionCode &&
             prefs.getString(PREF_SHA, null) == expected && readyFile(context, deps) != null) {
-            return save(context, ready, expected)
+            return saveReady(context, requested, ready, expected)
         }
         val rejection = "${release.versionCode}:$expected"
         val current = status(context)
@@ -383,8 +395,8 @@ internal object AppUpdater {
         val problem = problemOf(deps.apk.archive(file), installed, release.versionCode, release.versionName)
         if (problem != null) return reject(context, file, rejection, release.versionName, release.versionCode, problem, now)
         prefs.edit { remove(PREF_REJECTED) }
-        UpdateLog.add(context, "Найдено обновление ${release.versionName} (${channel(context).label} канал): скачано, SHA-256 и подпись проверены", now)
-        return save(context, ready, expected)
+        UpdateLog.add(context, "Найдено обновление ${release.versionName} (${requested.label} канал): скачано, SHA-256 и подпись проверены", now)
+        return saveReady(context, requested, ready, expected)
     }
 
     /** Новая версия установлена: скачанный файл больше не нужен, следующая проверка начнётся заново. */

@@ -52,6 +52,28 @@ class RestoreFromCopyTest {
         throw AssertionError()
     }
 
+    @Test fun restoreOldestAfterEditingAtCapacity() {
+        val now = System.currentTimeMillis()
+        for (n in 1..4) {
+            TileManager(context).saveTiles(listOf(TileEntity("good$n", "clock", "grid", "Часы", 0, 0, 1, 1)))
+            if (n < 4) assertEquals(AutoBackup.Outcome.CREATED, AutoBackup.run(context, now = now - (4 - n) * 86_400_000L))
+        }
+        val selected = AutoBackup.restorableCopies(context).last()
+        val activity = settings()
+        activity.findViewById<Button>(R.id.btnBackupRestore).performClick()
+        val list = awaitDialog(null)
+        assertEquals(3, list.listView.adapter.count)
+        shadowOf(list).clickOnItem(2)
+        val confirm = awaitDialog(list)
+        assertNotNull(selected.store.read(selected.name))
+        confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!activity.isFinishing && System.currentTimeMillis() < deadline) { idle(); Thread.sleep(20) }
+        assertNotNull(selected.store.read(selected.name))
+        assertTrue(tilesPrefs.getString("tiles", "")!!.contains("good1"))
+        assertTrue(activity.isFinishing)
+    }
+
     @Test fun deviceSectionOpensFromExtraAndRestoresChosenCopyAfterConfirmation() {
         TileManager(context).saveTiles(listOf(TileEntity("good", "clock", "grid", "Часы", 0, 0, 1, 1)))
         assertEquals(AutoBackup.Outcome.CREATED, AutoBackup.run(context, now = 1_800_000_000_000L))

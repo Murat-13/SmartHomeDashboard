@@ -78,6 +78,28 @@ class UpdateInstallerTest {
     private fun log() = UpdateLog.lines(context).joinToString("\n")
     private fun breakBackups() = prefs.edit().putString(AutoBackup.PREF_TREE, "content://invalid.example/tree/x").commit()
 
+    @Test fun nightInstallStopsWhenPanelBecameBusyDuringBackup() {
+        ready()
+        UpdateInstaller.setNightEnabled(context, true)
+        var calls = 0
+        val outcome = UpdateInstaller.nightRun(context, deps) { if (++calls == 1) null else "идёт разговор" }
+        assertEquals(2, calls)
+        assertEquals(UpdateInstaller.Outcome.BUSY, outcome)
+        assertTrue(commits.isEmpty())
+    }
+
+    @Test fun switchingChannelDuringBackupCancelsInstallation() {
+        ready()
+        UpdateInstaller.setNightEnabled(context, true)
+        var calls = 0
+        UpdateInstaller.nightRun(context, deps) {
+            if (++calls == 2) AppUpdater.setChannel(context, UpdateChannel.TEST)
+            null
+        }
+        assertEquals(2, calls)
+        assertTrue(commits.isEmpty())
+    }
+
     @Test fun nothingToInstallWithoutReadyUpdate() {
         assertEquals(UpdateInstaller.Outcome.NO_UPDATE, UpdateInstaller.install(context, updaterDeps = deps))
         assertTrue(commits.isEmpty())

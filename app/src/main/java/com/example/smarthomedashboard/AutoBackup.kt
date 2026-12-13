@@ -52,19 +52,24 @@ internal object AutoBackup {
         val id: String get() = ""
         /** Потоковая запись/чтение больших файлов (история мощности); null — недоступно. */
         fun output(name: String): java.io.OutputStream? = null
+        fun reference(name: String): String = name
+        fun readable(name: String, reference: String): Boolean = name in names()
+        fun readReference(name: String, reference: String): String? = read(name)
+        fun discardNew(name: String) { delete(name) }
         fun input(name: String): java.io.InputStream? = null
     }
 
     private class InternalStore(context: Context) : Store {
         private val dir = File(context.filesDir, "backups")
         override val id get() = "internal"
+        override fun readable(name: String, reference: String) = File(dir, name).run { isFile && length() > 0 && canRead() }
         override fun names() = dir.list()?.toList().orEmpty()
         override fun write(name: String, text: String) = runCatching {
             dir.mkdirs()
             File(dir, name).writeText(text, Charsets.UTF_8)
             true
         }.getOrDefault(false)
-        override fun read(name: String) = runCatching { File(dir, name).readText(Charsets.UTF_8) }.getOrNull()
+        override fun read(name: String) = runCatching { ConfigImport.readText(File(dir, name).inputStream()) }.getOrNull()
         override fun delete(name: String) = File(dir, name).delete()
         override fun output(name: String) = runCatching { dir.mkdirs(); File(dir, name).outputStream() }.getOrNull()
         override fun input(name: String) = runCatching { File(dir, name).inputStream() }.getOrNull()
@@ -92,6 +97,14 @@ internal object AutoBackup {
                 buildMap { while (c.moveToNext()) put(c.getString(1), DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))) }
             }.orEmpty()
         }.onFailure { Log.w(TAG, "Папка копий: список не получен (${it.javaClass.simpleName})") }.getOrDefault(emptyMap())
+        override fun reference(name: String) = created[name]?.toString() ?: name
+        override fun discardNew(name: String) { created.remove(name)?.let(::remove) }
+        override fun readReference(name: String, reference: String) = runCatching {
+            resolver.openInputStream(reference.toUri())?.use(ConfigImport::readText)
+        }.getOrNull()
+        override fun readable(name: String, reference: String): Boolean = runCatching {
+            resolver.openInputStream(reference.toUri())?.use { it.read() >= 0 } == true
+        }.getOrDefault(false)
         override fun names() = children().keys.toList()
         override fun write(name: String, text: String) = runCatching {
             val doc = DocumentsContract.createDocument(resolver, root, "application/json", name)
@@ -102,7 +115,7 @@ internal object AutoBackup {
             true
         }.getOrElse { Log.w(TAG, "Папка копий: запись не удалась (${it.javaClass.simpleName})"); false }
         override fun read(name: String) = find(name)?.let { uri ->
-            runCatching { resolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }
+            runCatching { resolver.openInputStream(uri)?.use { ConfigImport.readText(it) } }
                 .onFailure { Log.w(TAG, "Папка копий: чтение не удалось (${it.javaClass.simpleName})") }.getOrNull()
         }
         override fun delete(name: String): Boolean {
@@ -164,7 +177,7 @@ internal object AutoBackup {
     }
 
     /** Одна проверка: копия создаётся только при изменении содержимого. [now] — для имени файла и статуса. */
-    fun run(context: Context, store: Store = store(context), now: Long = System.currentTimeMillis()): Outcome {
+    @Synchronized fun run(context: Context, store: Store = store(context), now: Long = System.currentTimeMillis(), protect: String? = null): Outcome {
         val prefs = prefs(context)
         prefs.edit { putLong(PREF_LAST_CHECK, now) }
         if (!tilesIntact(context)) {
@@ -174,11 +187,12 @@ internal object AutoBackup {
         val text = ConfigBackup.build(context).toString(2)
         val fingerprint = ConfigBackup.fingerprint(text)
         val mine: (String) -> Boolean = { it.startsWith(PREFIX) && it.endsWith(".json") }
-        if (fingerprint == prefs.getString(PREF_LAST_FP, null) && exists(prefs, PREF_KEPT, store) { it.startsWith(PREFIX) }) {
-            trim(prefs, PREF_KEPT, store, KEEP, mine = mine)
+        if (fingerprint == prefs.getString(PREF_LAST_FP, null) && exists(prefs, PREF_KEPT, store, text)) {
+            trim(prefs, PREF_KEPT, store, KEEP, mine = mine, protect = protect)
+            prefs.edit { putString(PREF_LAST_RESULT, "ok") }
             return Outcome.UNCHANGED
         }
-        val name = PREFIX + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date(now)) + ".json"
+        val name = freeName(store, PREFIX, now, ".json", remembered(prefs, PREF_KEPT, store) + listOfNotNull(protect))
         // Новая копия засчитывается, только если записалась и читается обратно тем же содержимым.
         val written = store.write(name, text)
         val back = if (written) store.read(name) else null
@@ -190,11 +204,11 @@ internal object AutoBackup {
                 back == null -> "Копия настроек записалась, но не читается обратно"
                 else -> "Копия настроек читается не тем содержимым (${back.length} из ${text.length} символов)"
             })
-            store.delete(name)
+            store.discardNew(name)
             prefs.edit { putString(PREF_LAST_RESULT, "error") }
             return Outcome.FAILED
         }
-        trim(prefs, PREF_KEPT, store, KEEP, name, mine)
+        trim(prefs, PREF_KEPT, store, KEEP, name, mine, protect)
         prefs.edit { putString(PREF_LAST_FP, fingerprint).putLong(PREF_LAST_TIME, now).putString(PREF_LAST_RESULT, "ok") }
         return Outcome.CREATED
     }
@@ -209,13 +223,20 @@ internal object AutoBackup {
      * адресу. Вызывается и когда новая копия не нужна — убрать накопившееся. Итог — в журнал.
      */
     internal fun trim(prefs: android.content.SharedPreferences, key: String, store: Store, keep: Int, fresh: String? = null,
-                      mine: (String) -> Boolean) {
+                      mine: (String) -> Boolean, protect: String? = null) {
         val listed = store.names().filter(mine)
         val names = (listed + remembered(prefs, key, store).filter(mine) + listOfNotNull(fresh)).distinct().sorted()
-        val old = names.dropLast(keep)
+        val current = fresh ?: prefs.getString("${key}_latest", null)
+        val old = names.filter { it != current && it != protect }.take((names.size - keep).coerceAtLeast(0))
         // Не удалилась, и список папки (он не пуст) её не показывает — файла уже нет: забываем.
         val stuck = old.filter { !store.delete(it) && (listed.isEmpty() || it in listed) }
-        prefs.edit { putString(key, (listOf(store.id) + (names.takeLast(keep) + stuck).distinct().sorted()).joinToString("\n")) }
+        prefs.edit {
+            putString(key, (listOf(store.id) + (names - old.toSet() + stuck).distinct().sorted()).joinToString("\n"))
+            if (fresh != null) {
+                putString("${key}_latest", fresh)
+                putString("${key}_ref", store.reference(fresh))
+            }
+        }
         when {
             stuck.isNotEmpty() -> Log.w(TAG, "Старые копии: не удалилось ${stuck.size} из ${old.size} (в списке папки ${listed.size})")
             old.isNotEmpty() -> Log.i(TAG, "Старые копии удалены: ${old.size} (в списке папки ${listed.size})")
@@ -229,26 +250,40 @@ internal object AutoBackup {
         return if (lines.firstOrNull() == store.id) lines.drop(1).filter { it.isNotBlank() } else emptyList()
     }
 
-    /** Копия вида [mine] уже есть — по списку папки или по памяти (ночью список бывает пуст). */
-    internal fun exists(prefs: android.content.SharedPreferences, key: String, store: Store, mine: (String) -> Boolean) =
-        store.names().any(mine) || remembered(prefs, key, store).any(mine)
+    /** Два сохранения могут попасть в одну секунду или часы могут вернуться назад. */
+    internal fun freeName(store: Store, prefix: String, now: Long, suffix: String, known: List<String> = emptyList()): String {
+        val busy = (store.names() + known).toHashSet()
+        val stem = prefix + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date(now))
+        if (stem + suffix !in busy) return stem + suffix
+        var n = 1
+        while ("${stem}_$n$suffix" in busy) n++
+        return "${stem}_$n$suffix"
+    }
+
+    /** Проверяем именно последнюю копию, даже если список SAF пуст или есть другие старые файлы. */
+    internal fun exists(prefs: android.content.SharedPreferences, key: String, store: Store, expected: String? = null): Boolean {
+        val name = prefs.getString("${key}_latest", null) ?: return false
+        val ref = prefs.getString("${key}_ref", null) ?: return false
+        if (name !in remembered(prefs, key, store)) return false
+        return if (expected != null) store.readReference(name, ref) == expected else store.readable(name, ref)
+    }
 
     /**
      * Копия «перед обновлением» на версию [versionName]: создаётся всегда (даже без изменений), засчитывается
      * только после проверки чтением. Хранятся [PRE_UPDATE_KEEP] последние; ежедневные копии не затрагиваются.
      * false — установка обновления должна встать на паузу.
      */
-    fun beforeUpdate(context: Context, versionName: String, store: Store = store(context),
+    @Synchronized fun beforeUpdate(context: Context, versionName: String, store: Store = store(context),
                      now: Long = System.currentTimeMillis()): Boolean = runCatching {
         // Повреждённые плитки не считаются копией: установка встаёт на паузу, как при ошибке записи.
         if (!tilesIntact(context)) return@runCatching false
         val text = ConfigBackup.build(context).toString(2)
         val safeVersion = versionName.replace(Regex("[^0-9A-Za-z.]"), "_")
-        val name = PRE_UPDATE_PREFIX + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date(now)) + "_to_$safeVersion.json"
+        val name = freeName(store, PRE_UPDATE_PREFIX, now, "_to_$safeVersion.json")
         val verified = store.write(name, text) && store.read(name) == text
-        if (!verified) { store.delete(name); return@runCatching false }
-        store.names().filter { it.startsWith(PRE_UPDATE_PREFIX) && it.endsWith(".json") }.sorted()
-            .dropLast(PRE_UPDATE_KEEP).forEach { store.delete(it) }
+        if (!verified) { store.discardNew(name); return@runCatching false }
+        store.names().filter { it.startsWith(PRE_UPDATE_PREFIX) && it.endsWith(".json") }.filterNot { it == name }.sorted()
+            .dropLast(PRE_UPDATE_KEEP - 1).forEach { store.delete(it) }
         true
     }.getOrDefault(false)
 
@@ -299,9 +334,10 @@ internal object AutoBackup {
         override suspend fun doWork(): Result {
             // Следующая — следующей ночью в 03:00 (не через 24 ч от этого запуска).
             NightlyWork.run("Копия настроек", { schedule(applicationContext, fromWorker = true) }) {
+                if (NightlyWork.postponeReason() != null) return@run
                 try { AutoBackup.run(applicationContext) } finally {
                     // Сохранённые ролики (★) — в ту же папку копий (docs/recording.md, «Сохранность»).
-                    try { ArchiveCopy.run(applicationContext) } catch (e: Exception) {
+                    try { if (NightlyWork.postponeReason() == null) ArchiveCopy.run(applicationContext) } catch (e: Exception) {
                         android.util.Log.w("ArchiveCopy", "Копия роликов не выполнена: ${e.javaClass.simpleName}")
                     }
                 }

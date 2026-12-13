@@ -40,6 +40,23 @@ class NightlyWorkTest {
     }
 
     /** Аудит 25.11.2026, STAB-08: упавшая работа не рвёт цепочку ночных запусков. */
+    @Test fun busyOrDaytimePanelDefersNightlyTasks() {
+        val real = NightlyWork.now
+        PanelBusy.resetForTests()
+        try {
+            NightlyWork.now = { at(3, 0) }
+            org.junit.Assert.assertNull(NightlyWork.postponeReason())
+            PanelBusy.touched()
+            org.junit.Assert.assertNotNull(NightlyWork.postponeReason())
+            PanelBusy.resetForTests()
+            NightlyWork.now = { at(5, 0) }
+            org.junit.Assert.assertNotNull(NightlyWork.postponeReason())
+        } finally {
+            NightlyWork.now = real
+            PanelBusy.resetForTests()
+        }
+    }
+
     @Test fun failedWorkStillSchedulesNextNight() {
         val real = NightlyWork.now
         try {
