@@ -80,6 +80,38 @@ class HomeAssistantWebSocketTest {
         servers.forEach { it.shutdown() }
     }
 
+    @Test fun silentSubscriptionWithoutEventsExpiresAndReconnects() {
+        val peer = Peer()
+        val second = Peer()
+        val server = server(peer)
+        server.enqueue(MockResponse().withWebSocketUpgrade(second))
+        val socket = client(server.url("/").toString())
+        socket.connect()
+        socket.subscribeEntities(listOf("light.test"))
+        await { peer.received.any { it.optString("type") == "get_states" } }
+        val id = peer.received.first { it.optString("type") == "get_states" }.getInt("id")
+        peer.socket!!.send(JSONObject().put("type", "result").put("id", id).put("success", true)
+            .put("result", org.json.JSONArray()).toString())
+        shadowOf(Looper.getMainLooper()).idleFor(91, TimeUnit.SECONDS)
+        awaitAdvancing { second.received.any { it.optString("type") == "get_states" } }
+        assertEquals(1, second.received.count { it.optString("type") == "subscribe_events" })
+    }
+
+    @Test fun rejectedStateSubscriptionReconnectsAndRequestsNewSnapshot() {
+        val peer = Peer()
+        val second = Peer()
+        val server = server(peer)
+        server.enqueue(MockResponse().withWebSocketUpgrade(second))
+        val socket = client(server.url("/").toString())
+        socket.connect()
+        socket.subscribeEntities(listOf("light.test"))
+        await { peer.received.any { it.optString("type") == "get_states" } }
+        val id = peer.received.first { it.optString("type") == "subscribe_events" }.getInt("id")
+        peer.socket!!.send(JSONObject().put("type", "result").put("id", id).put("success", false).toString())
+        awaitAdvancing { second.received.any { it.optString("type") == "get_states" } }
+        assertEquals(1, second.received.count { it.optString("type") == "subscribe_events" })
+    }
+
     @Test fun urlsPreserveSchemesAndNormalizeEndpoint() {
         assertEquals("ws://192.0.2.1:8123/api/websocket", HomeAssistantAddress.webSocketUrl("192.0.2.1:8123"))
         assertEquals("ws://ha.example.invalid:8123/api/websocket", HomeAssistantAddress.webSocketUrl("http://ha.example.invalid:8123"))

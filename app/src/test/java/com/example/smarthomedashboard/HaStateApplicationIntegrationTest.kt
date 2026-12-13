@@ -62,6 +62,7 @@ class HaStateApplicationIntegrationTest {
             received.add(message)
             when (message.optString("type")) {
                 "auth" -> webSocket.send("""{"type":"auth_ok"}""")
+                "subscribe_events" -> result(message, JSONObject.NULL)
                 "weather/subscribe_forecast" -> if (acknowledgeForecasts) result(message, JSONObject.NULL)
             }
         }

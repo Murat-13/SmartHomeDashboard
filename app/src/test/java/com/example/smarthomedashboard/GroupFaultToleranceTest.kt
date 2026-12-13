@@ -57,6 +57,23 @@ class GroupFaultToleranceTest {
     private fun tap() = commands.toggleGroup("g", five)
     private fun sentSince(from: Int) = sent.drop(from)
 
+    @Test fun allRejectedDoesNotInvertRetry() {
+        all("off"); tap(); callbacks.forEach { it(ServiceCommandResult.REJECTED) }
+        assertTrue(commands.pendingCommands.isEmpty())
+        assertNull(commands.groupTarget("g"))
+        tap(); assertEquals("turn_on", sent.last().first)
+    }
+
+    @Test fun offlineTapDoesNotInvertNextTap() {
+        all("off")
+        transport = false
+        tap()
+        assertTrue(sent.isEmpty())
+        transport = true
+        five.forEach { snapshot(it, "off") }
+        tap(); assertEquals("turn_on", sent.first().first)
+    }
+
     @Test fun allMembersRespondImmediately() {
         all("off")
         tap()

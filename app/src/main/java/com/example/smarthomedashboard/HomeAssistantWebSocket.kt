@@ -78,6 +78,17 @@ class HomeAssistantWebSocket(
     private var failures = 0
     private var messageId = 1
     private var stateSubscriptionSent = false
+    private var stateSubscriptionId: Int? = null
+    private var actionSubscriptionId: Int? = null
+    private val actionRetry = Runnable {
+        if (authenticated && HaEvents.wanted()) {
+            actionSubscriptionSent = false
+            ensureStates()
+        } else actionSubscriptionSent = false
+    }
+    private val stateSubscriptionTimeout = Runnable {
+        if (authenticated && stateSubscriptionId != null) fail("Нет подтверждения подписки на состояния HA")
+    }
     private var actionSubscriptionSent = false
     private var statesRequested = false
     private var entitiesRequested = false
@@ -418,6 +429,22 @@ class HomeAssistantWebSocket(
                 schedulePrimaryProbe()
             }
             "result" -> if (authenticated) {
+                val subscription = json.optInt("id", -1)
+                if (subscription == stateSubscriptionId) {
+                    stateSubscriptionId = null
+                    handler.removeCallbacks(stateSubscriptionTimeout)
+                    // Переподключение помечает факты устаревшими и восстанавливает подписку и снимок с обычной паузой.
+                    if (!json.optBoolean("success")) fail("HA отклонил подписку на изменения состояний")
+                    return
+                }
+                if (subscription == actionSubscriptionId) {
+                    actionSubscriptionId = null
+                    if (!json.optBoolean("success")) {
+                        handler.postDelayed(actionRetry, 60_000L)
+                        onError("HA отклонил подписку на действия уведомлений")
+                    }
+                    return
+                }
                 serviceRequests.remove(json.optInt("id"))?.let { request ->
                     handler.removeCallbacks(request.timeout)
                     // ACK подтверждает обработку запроса, а не новое состояние устройства.
@@ -486,6 +513,11 @@ class HomeAssistantWebSocket(
                     return
                 }
                 if (event.optString("event_type") == "state_changed") {
+                    // Событие этой подписки также подтверждает её работу, даже если ACK задержался.
+                    if (json.optInt("id", -1) == stateSubscriptionId) {
+                        handler.removeCallbacks(stateSubscriptionTimeout)
+                        stateSubscriptionId = null
+                    }
                     val data = event.optJSONObject("data")
                     val state = data?.optJSONObject("new_state")
                     val fired = HaTime.parse(event.optString("time_fired").takeIf { it.isNotBlank() })
@@ -553,6 +585,10 @@ class HomeAssistantWebSocket(
     }
 
     private fun cancelIncoming() {
+        stateSubscriptionId = null
+        actionSubscriptionId = null
+        handler.removeCallbacks(actionRetry)
+        handler.removeCallbacks(stateSubscriptionTimeout)
         inboundGate?.cancel()
         inboundGate = null
         stateRequest?.timeout?.let { handler.removeCallbacks(it) }
@@ -585,13 +621,18 @@ class HomeAssistantWebSocket(
     private fun ensureStates() {
         if (!stateSubscriptionSent) {
             stateSubscriptionSent = true
-            command("subscribe_events").put("event_type", "state_changed").let { sendMessage(it) }
+            val request = command("subscribe_events").put("event_type", "state_changed")
+            stateSubscriptionId = request.getInt("id")
+            if (!sendMessage(request)) return
+            handler.postDelayed(stateSubscriptionTimeout, 90_000L)
         }
         // Кнопки в уведомлении на телефоне (docs/gate-tz.md, решение 5): нажатие приходит событием. Подписка — только
         // если хоть у одного прохода включена кнопка на телефоне; включили позже — при следующей пересинхронизации.
         if (!actionSubscriptionSent && HaEvents.wanted()) {
             actionSubscriptionSent = true
-            command("subscribe_events").put("event_type", HaEvents.NOTIFICATION_ACTION).let { sendMessage(it) }
+            val request = command("subscribe_events").put("event_type", HaEvents.NOTIFICATION_ACTION)
+            actionSubscriptionId = request.getInt("id")
+            if (!sendMessage(request)) return
         }
         cancelStatesRetry()
         stateRequest?.timeout?.let { handler.removeCallbacks(it) }

@@ -43,6 +43,7 @@ class HaRetryTest {
         override fun onMessage(webSocket: WebSocket, text: String) {
             val message = JSONObject(text)
             received.add(message)
+            if (message.optString("type") == "subscribe_events") accept(message)
             if (message.optString("type") == "auth") webSocket.send("""{"type":"auth_ok"}""")
         }
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }

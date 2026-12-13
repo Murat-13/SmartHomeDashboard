@@ -18,6 +18,7 @@ internal data class GroupIntent(
     val members: List<String>,
     val unresolved: Set<String>,
     val timedOut: Set<String> = emptySet(),
+    val rejected: Set<String> = emptySet(),
     val corrected: Set<String> = emptySet()
 )
 
@@ -247,6 +248,15 @@ internal class DashboardDeviceCommands(
         return command
     }
 
+    /** Полный отказ не оставляет ложную цель. Тайм-аут не доказывает, что команда не исполнилась. */
+    private fun rejected(command: PendingCommand) {
+        val group = command.groupId ?: return
+        val intent = intents[group]?.takeIf { it.generation == command.groupGeneration } ?: return
+        val rejected = intent.rejected + command.entityId
+        if (rejected.containsAll(intent.members)) intents.remove(group)
+        else intents[group] = intent.copy(rejected = rejected)
+    }
+
     private fun dispatch(command: PendingCommand): Boolean = dispatch(command) { result ->
         val id = command.entityId
         send(id.substringBefore('.'), if (command.expectedState == "on") "turn_on" else "turn_off", id, result)
@@ -269,6 +279,7 @@ internal class DashboardDeviceCommands(
                         changed()
                     }
                 } else {
+                    if (currentResult == ServiceCommandResult.REJECTED) rejected(command)
                     val observed = pending.getValue(id).observedAfterStart
                     remove(id)
                     if (currentResult == ServiceCommandResult.ACK_TIMEOUT && !observed && !command.option) state.markUnconfirmed(id)
@@ -283,6 +294,7 @@ internal class DashboardDeviceCommands(
             }
         }
         if (!accepted && isCurrent(command)) {
+            rejected(command)
             remove(id)
             failed(id)
             error("Команда не отправлена: проверьте соединение с Home Assistant")

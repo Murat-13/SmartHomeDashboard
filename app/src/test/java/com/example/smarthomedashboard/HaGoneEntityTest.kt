@@ -45,6 +45,10 @@ class HaGoneEntityTest {
             val message = JSONObject(text)
             received.add(message)
             if (message.optString("type") == "auth") webSocket.send("""{"type":"auth_ok"}""")
+            // Тестируем отсутствие сущностей на исправном соединении, включая подтверждение подписки.
+            if (message.optString("type") == "subscribe_events") {
+                webSocket.send(JSONObject().put("type", "result").put("id", message.getInt("id")).put("success", true).toString())
+            }
         }
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
         fun all(type: String) = received.filter { it.optString("type") == type }

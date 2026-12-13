@@ -385,6 +385,7 @@ class EnergyCenterReviewEndpointTest {
             val request = JSONObject(text)
             when (request.optString("type")) {
                 "auth" -> webSocket.send("""{"type":"auth_ok"}""")
+                "subscribe_events" -> response(webSocket, request.getInt("id"), JSONObject.NULL)
                 "get_config" -> { response(webSocket, request.getInt("id"), JSONObject().put("location_name", name).put("time_zone", "UTC")); answeredConfig = true }
                 "get_states" -> {
                     gotSnapshotRequest = true
