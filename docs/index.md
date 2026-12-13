@@ -4,6 +4,7 @@
 
 | Область | Где читать |
 | --- | --- |
+| Надёжность 13.12.2026 | [Первый отчёт](reliability-audit-2026-12-13.md), [исправления и расширенная проверка](stability-review-2026-12-13.md) |
 | Архитектура, состояние HA, жизненный цикл, подписки | [architecture](architecture.md), [reliability](reliability.md), [performance](performance.md) |
 | Интерфейс, страницы, раскрытие и редакторы | [Сумерки](design-dusk.md), [adaptive-layout](adaptive-layout.md), [expansion-smoothness](expansion-smoothness.md), [sensor-editor](sensor-editor.md), [buttons-modern](buttons-modern.md) |
 | Кнопки и группы, подтверждение | [button-commands](button-commands.md), [group-fault-tolerance](group-fault-tolerance.md), [modern-live-power](modern-live-power.md) |
