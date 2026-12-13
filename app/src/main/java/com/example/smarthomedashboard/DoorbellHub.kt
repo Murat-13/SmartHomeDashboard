@@ -222,7 +222,11 @@ internal object DoorbellHub {
         lastRingAt = tile.id to now
         RingLog.onRing(context, tile.id, now) { actions?.tileVideo(tile.id) }
         // Звонок без хозяина (docs/ring-away-tz.md): уведомление на телефон и автоответ — с этого планшета, если он выбран.
-        DoorbellAway.onRing(context, tile.id, tile.title, config, now)
+        DoorbellAway.onRing(context, tile.id, tile.title, config, now) {
+            com.example.smarthomedashboard.data.TileManager(context).getAllTiles()
+                .firstOrNull { it.id == tile.id && it.type == DoorbellConfig.TYPE }
+                ?.let { DoorbellConfig.from(it.config) }
+        }
         PanelAlerts.ring(tile.id, config)
         wakeScreen()
         autoLight(tile.id, config)

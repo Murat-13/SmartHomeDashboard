@@ -37,3 +37,8 @@
 а не 0 В, фраза «Сеть пропала» не прозвучит (срабатывает только подтверждённое значение ниже 100 В).
 
 Код в `PanelAlerts.kt`, `PanelSoundProfiles.kt`, `VoiceAnnouncer.kt` и `VoiceAlertsActivity.kt`. Проверки в `PanelAlertsTest`, `VoiceAnnouncerTest`, `SettingsConsistencyRegressionTest` и `PanelSoundDeepTest`.
+
+### Профиль записи (13.12.2026)
+
+Оба входа в профиль передают событие RECORDING_STOPPED. Если оно выключено для всей панели,
+редактор объясняет, почему выбранные сигнал и голос молчат. Приоритеты воспроизведения сохранены.

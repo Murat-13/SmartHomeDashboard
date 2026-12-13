@@ -39,6 +39,7 @@ internal object DoorbellAway {
     }
 
     fun save(context: Context, tileId: String, s: Settings) {
+        if (!s.autoReply) pending.remove(tileId)?.let(main::removeCallbacks)
         prefs(context).edit()
             .putString("$tileId.notify", s.notifyService.takeIf { isNotifyService(it) }.orEmpty())
             .putBoolean("$tileId.auto", s.autoReply)
@@ -143,7 +144,8 @@ internal object DoorbellAway {
     internal var clock: () -> Long = { android.os.SystemClock.uptimeMillis() }
 
     /** Звонок (из HA или вебхука, уже без дублей): уведомление и отсчёт автоответа. */
-    fun onRing(context: Context, tileId: String, title: String, config: DoorbellConfig, atMs: Long = System.currentTimeMillis()) {
+    fun onRing(context: Context, tileId: String, title: String, config: DoorbellConfig,
+               atMs: Long = System.currentTimeMillis(), currentDoor: () -> DoorbellConfig? = { config }) {
         val s = settings(context, tileId)
         if (s.notifyService.isNotEmpty()) {
             val domain = s.notifyService.substringBefore('.')
@@ -160,19 +162,22 @@ internal object DoorbellAway {
                 }
             }
         }
+        pending.remove(tileId)?.let(main::removeCallbacks)
         if (!s.autoReply || !config.canTalk) return
         val app = context.applicationContext
-        pending.remove(tileId)?.let(main::removeCallbacks)
         val task = Runnable {
             pending.remove(tileId)
             val now = clock()
             if (lastReply[tileId]?.let { now - it < REPEAT_MS } == true) { Log.i(TAG, "Автоответ был меньше минуты назад — пропущен"); return@Runnable }
+            // Отсчёт относится только к домофону, на который позвонили.
+            val door = currentDoor() ?: return@Runnable
+            if (!door.canTalk || door.talkRtsp != config.talkRtsp || door.rtspUser != config.rtspUser) return@Runnable
             val current = settings(app, tileId)
             val pcm = if (current.autoReply) phrase(app, tileId)?.let { DoorbellPhrases.load(app, tileId, it.id) } else null
             if (pcm == null) { Log.i(TAG, "Автоответ: фраза не записана или выключен"); return@Runnable }
             lastReply[tileId] = now
             Log.i(TAG, "Автоответ: к звонку не подошли за ${current.delaySeconds} с — фраза в домофон")
-            speaker(app, DoorbellHub.config(tileId) ?: config, pcm)
+            speaker(app, door, pcm)
         }
         pending[tileId] = task
         main.postDelayed(task, s.delaySeconds * 1000L)

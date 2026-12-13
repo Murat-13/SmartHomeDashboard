@@ -96,6 +96,22 @@ class DoorbellAwayTest {
         assertEquals(2, spoken.size)
     }
 
+    @Test fun pendingReplyCannotMoveToAnotherDoorOrSurviveDisable() {
+        val settings = DoorbellAway.Settings(autoReply = true, phraseId = "abc123", delaySeconds = 20)
+        DoorbellAway.save(context, tile, settings)
+        DoorbellAway.onRing(context, tile, "Домофон", config) { config.copy(rtspSub = "rtsp://192.0.2.11/sub") }
+        looper.idleFor(21, TimeUnit.SECONDS)
+        assertTrue(spoken.isEmpty())
+        DoorbellAway.onRing(context, tile, "Домофон", config) { null }
+        looper.idleFor(21, TimeUnit.SECONDS)
+        assertTrue(spoken.isEmpty())
+        DoorbellAway.onRing(context, tile, "Домофон", config)
+        DoorbellAway.save(context, tile, settings.copy(autoReply = false))
+        DoorbellAway.save(context, tile, settings)
+        looper.idleFor(21, TimeUnit.SECONDS)
+        assertTrue(spoken.isEmpty())
+    }
+
     @Test fun repeatedRingRestartsCountdownAndDisabledOrNoPhraseIsSilent() {
         DoorbellAway.save(context, tile, DoorbellAway.Settings(autoReply = true, phraseId = "abc123", delaySeconds = 20))
         DoorbellAway.onRing(context, tile, "Домофон", config)

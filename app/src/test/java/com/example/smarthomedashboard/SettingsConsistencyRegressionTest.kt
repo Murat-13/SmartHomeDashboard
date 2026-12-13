@@ -39,6 +39,26 @@ class SettingsConsistencyRegressionTest {
     private fun tile(id: String, config: DoorbellConfig = DoorbellConfig()) =
         TileEntity(id, DoorbellConfig.TYPE, "grid", id, 0, 0, 1, 1, config = config.writeTo("{}"))
 
+    @Test fun recordingDialogExplainsDisabledGlobalEvent() {
+        val camera = tile("recording_probe")
+        TileManager(context).saveTiles(listOf(camera))
+        PanelAlerts.attach(context)
+        PanelAlerts.updateSettings(VoiceAlertSettings(enabled = emptySet()))
+        val controller = Robolectric.buildActivity(VoiceAlertsActivity::class.java).create()
+        try {
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(controller.get(), "openSource",
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(String::class.java, "recording:${camera.id}"))
+            val dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            fun containsHint(view: View): Boolean = when (view) {
+                is android.widget.TextView -> view.text.contains("выключено общим переключателем")
+                is android.view.ViewGroup -> (0 until view.childCount).any { containsHint(view.getChildAt(it)) }
+                else -> false
+            }
+            assertTrue(containsHint(dialog.window!!.decorView))
+            dialog.dismiss()
+        } finally { controller.destroy() }
+    }
+
     @Test fun energyHonorsGlobalQuietZeroAndEventSwitchEvenForNightExceptions() {
         PanelAlerts.attach(context)
         val minute = DoorbellHub.minuteOfDay()

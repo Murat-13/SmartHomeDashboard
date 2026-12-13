@@ -151,7 +151,7 @@ class VoiceAlertsActivity : PinProtectedActivity() {
             ).toTypedArray()))
         column.addView(gap()); column.addView(section("Запись и носитель", *(
             listOf(eventSwitch(AlertEvent.RECORDING_STOPPED)) + cameras.map { tile ->
-                ModernUi.secondaryButton(this, tile.title) { editRule(tile.title, PanelSoundProfiles.recording(tile.id, RecordingConfig.from(tile.config))) }
+                ModernUi.secondaryButton(this, tile.title) { editRule(tile.title, PanelSoundProfiles.recording(tile.id, RecordingConfig.from(tile.config)), AlertEvent.RECORDING_STOPPED) }
             }).toTypedArray()))
         column.addView(gap()); column.addView(section("Калитки и ворота", eventSwitch(AlertEvent.GATE_LEFT_OPEN)))
         return column
@@ -171,7 +171,7 @@ class VoiceAlertsActivity : PinProtectedActivity() {
             "ring" -> tiles.firstOrNull { it.type == DoorbellConfig.TYPE && it.id == key.substringAfter(':') }
                 ?.let { editDoorbell(it.id, DoorbellConfig.from(it.config), it.title) }
             "recording" -> tiles.firstOrNull { DoorbellConfig.isVideo(it.type) && it.id == key.substringAfter(':') }
-                ?.let { editRule(it.title, PanelSoundProfiles.recording(it.id, RecordingConfig.from(it.config))) }
+                ?.let { editRule(it.title, PanelSoundProfiles.recording(it.id, RecordingConfig.from(it.config)), AlertEvent.RECORDING_STOPPED) }
         }
     }
 
