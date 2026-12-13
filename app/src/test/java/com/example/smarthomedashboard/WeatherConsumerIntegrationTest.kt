@@ -188,6 +188,31 @@ class WeatherConsumerIntegrationTest {
             assertEquals("12", prefs.getString("yandex_last_temp", null))
         } finally { scope.cancel(); manager.cancelPendingRequests() }
     }
+    @Test fun newCoordinatesDoNotReuseOldForecastAfterNetworkFailureOrRestart() {
+        seed()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        var fail = false
+        val weather = manager { request ->
+            if (fail) throw java.io.IOException()
+            response(request)
+        }
+        try {
+            weather.fetchWeather(scope)
+            weatherAwait { weather.lastUpdate > 0 }
+            assertEquals("12", weather.currentTemp)
+            fail = true
+            prefs.edit().putString("yandex_lat", "11.0").commit()
+            var error = false
+            weather.fetchWeather(scope, callback(error = { error = true }))
+            weatherAwait { error }
+            assertEquals("—", weather.currentTemp)
+            assertTrue(weather.hourlyForecasts.isEmpty())
+            val restored = YandexWeatherManager(app).apply { loadFromCache() }
+            assertEquals(0L, restored.lastUpdate)
+            assertTrue(restored.forecasts.isEmpty())
+        } finally { scope.cancel(); weather.cancelPendingRequests() }
+    }
+
     @Test fun disabledWeatherBridgesLocallyWithoutAnyNetworkOrCacheChange() {
         prefs.edit().putString("yandex_last_temp", "FAKE-CACHE").putBoolean("use_yandex_weather", false).commit()
         val manager = manager { error("No HTTP for disabled source") }

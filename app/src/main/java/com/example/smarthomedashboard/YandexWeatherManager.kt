@@ -133,6 +133,7 @@ class YandexWeatherManager(private val context: Context) {
 
     fun fetchWeather(scope: CoroutineScope, callback: WeatherCallback? = null, requiredByTile: Boolean = false) {
         cancelPendingRequests()
+        if (discardOtherLocation()) callback?.onWeatherUpdated()
         val request = requestGeneration
         pendingRead = scope.launch {
             val result = withContext(Dispatchers.IO) { keys().read() }
@@ -182,8 +183,9 @@ class YandexWeatherManager(private val context: Context) {
                             return
                         }
 
-                        val body = response.body?.string() ?: ""
                         try {
+                            // Обрыв после HTTP 200 возможен и во время чтения тела.
+                            val body = response.body?.string() ?: ""
                             val json = JSONObject(body)
                             val climate = YandexClimateWeather.parse(json)
                             val fact = json.getJSONObject("fact")
@@ -249,9 +251,11 @@ class YandexWeatherManager(private val context: Context) {
                                 this@YandexWeatherManager.hourlyForecasts = hourlyForecasts
                                 lastUpdate = System.currentTimeMillis()
                                 climateData = climate
+                                loadedLocation = locationId(lat, lon)
 
                                 // Сохраняем в кэш
                                 prefs.edit().apply {
+                                    putString(LOCATION_KEY, locationId(lat, lon))
                                     putString("yandex_last_temp", currentTemp)
                                     putString("yandex_last_state", currentState)
                                     putString("yandex_last_humidity", humidity)
@@ -297,7 +301,33 @@ class YandexWeatherManager(private val context: Context) {
         }
     }
 
+    private fun locationId(lat: String, lon: String) = java.util.UUID.nameUUIDFromBytes("$lat|$lon".toByteArray()).toString()
+
+    /** Кэш старой версии без метки по-прежнему читается, пока координаты не менялись в этой сессии. */
+    private var loadedLocation: String? = null
+
+    private fun discardOtherLocation(): Boolean {
+        val current = locationId(loadLat(), loadLon())
+        val previous = loadedLocation ?: prefs.getString(LOCATION_KEY, null)
+        loadedLocation = current
+        if (previous == null || previous == current) return false
+        currentTemp = "—"
+        currentState = "unknown"
+        humidity = "—"
+        pressure = "—"
+        windSpeed = "—"
+        windDir = "—"
+        lastUpdate = 0L
+        forecasts = emptyList()
+        hourlyForecasts = emptyList()
+        climateData = YandexClimateWeather()
+        return true
+    }
+
     fun loadFromCache() {
+        discardOtherLocation()
+        val cached = prefs.getString(LOCATION_KEY, null)
+        if (cached != null && cached != loadedLocation) return
         currentTemp = prefs.getString("yandex_last_temp", "—") ?: "—"
         currentState = prefs.getString("yandex_last_state", "unknown") ?: "unknown"
         humidity = prefs.getString("yandex_last_humidity", "—") ?: "—"
@@ -349,7 +379,8 @@ class YandexWeatherManager(private val context: Context) {
     fun loadLon() = prefs.getString("yandex_lon", "").orEmpty()
 
     internal companion object {
-        private val sharedClient by lazy { OkHttpClient() }
+        private const val LOCATION_KEY = "yandex_cache_location"
+        private val sharedClient by lazy { OkHttpClient.Builder().followRedirects(false).build() }
 
         /** Целое значение поля или «—», если его нет или оно не число. */
         fun whole(json: JSONObject, key: String): String =
