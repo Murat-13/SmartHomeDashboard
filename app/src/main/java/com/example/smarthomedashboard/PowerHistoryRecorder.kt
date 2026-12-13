@@ -55,7 +55,11 @@ internal class PowerHistoryRecorder(
      * После перехода соединения на другой адрес сервер ещё не подтверждён (`get_config`): если адреса ведут к
      * разным HA, показания нового нельзя записывать под ключом прежнего. До [setInstance] записи ждут в памяти.
      */
-    private var identityPending = false
+    private var identityPending = true
+    // Отказавшие записи уже опознанного сервера нельзя смешивать с очередью нового подключения.
+    private val retry = ArrayList<Pair<String, PowerSample>>()
+    private var beforeSwitch = emptySet<String>()
+    private var switchTime = 0L
 
     fun addListener(listener: Listener) { listeners += listener }
     fun removeListener(listener: Listener) { listeners -= listener }
@@ -67,12 +71,19 @@ internal class PowerHistoryRecorder(
 
     /** Сервер HA определён: закрываем прошлые сессии (остановка приложения) и начинаем запись. */
     fun setInstance(key: String) {
-        identityPending = false
-        if (instance != null && instance != key) breakAll()
         val changed = instance != key
+        if (changed && instance != null) {
+            if (identityPending) closePreviousEndpoint() else { breakAll(); flush() }
+            retry.clear()
+        }
+        beforeSwitch = emptySet()
+        identityPending = false
         instance = key
         connected = true
-        if (changed) closeStale(sources)
+        if (changed) {
+            closeStale(sources)
+            reloadAll()
+        }
         flush()
         maybeImport()
         startHeartbeat()
@@ -143,6 +154,15 @@ internal class PowerHistoryRecorder(
      * а прерванная подгрузка истории начнётся заново после нового снимка состояний.
      */
     fun onEndpointSwitched() {
+        if (!identityPending) {
+            flush()
+            beforeSwitch = sources.filterTo(mutableSetOf()) { last[it] != null }
+            switchTime = clock()
+        }
+        // Неподтверждённая сессия завершилась. Не приписываем её измерения следующему серверу.
+        pending.clear()
+        last.clear()
+        units.clear()
         importSession++
         importQueue.clear()
         importRequested = false
@@ -150,16 +170,35 @@ internal class PowerHistoryRecorder(
         identityPending = true
     }
 
+    private fun closePreviousEndpoint() {
+        val key = instance ?: return
+        val ids = beforeSwitch
+        val at = switchTime
+        beforeSwitch = emptySet()
+        if (ids.isNotEmpty()) io.execute {
+            ids.forEach { id ->
+                val source = store.sourceId(key, id, create = false) ?: return@forEach
+                val previous = store.last(source) ?: return@forEach
+                if (previous.watts != null) store.insert(source, listOf(PowerSample(maxOf(at, previous.ts + 1), null)))
+            }
+        }
+    }
+
     fun onDisconnected() {
-        // identityPending сохраняется: неподтверждённые записи ждут ответа get_config и после переподключения.
         importSession++
         importQueue.clear()
-        if (connected) breakAll()
+        if (identityPending) {
+            closePreviousEndpoint()
+            pending.clear()
+            last.clear()
+        } else if (connected) breakAll()
+        units.clear()
         connected = false
         scheduler.removeCallbacks(heartbeat)
         snapshotDone = false
         importRequested = false
         flush()
+        identityPending = true
     }
 
     private fun breakAll() {
@@ -190,7 +229,9 @@ internal class PowerHistoryRecorder(
     fun flush() {
         if (identityPending) return
         val key = instance ?: return
-        val batch = ArrayList(pending)
+        val batch = ArrayList(retry)
+        retry.clear()
+        batch.addAll(pending)
         pending.clear()
         val alive = if (connected) sources.toList() else emptyList()
         if (batch.isEmpty() && alive.isEmpty()) return
@@ -200,7 +241,7 @@ internal class PowerHistoryRecorder(
             // возвращается в очередь и уходит со следующей записью — без отдельного цикла повторов.
             val written = runCatching {
                 batch.groupBy({ it.first }, { it.second }).forEach { (id, samples) ->
-                    store.sourceId(key, id)?.let { store.insert(it, samples) }
+                    store.insert(checkNotNull(store.sourceId(key, id)), samples)
                 }
             }
             if (written.isFailure && batch.isNotEmpty()) post { requeue(batch, key) }
@@ -212,8 +253,8 @@ internal class PowerHistoryRecorder(
     private fun requeue(batch: List<Pair<String, PowerSample>>, key: String) {
         // Сервер сменился — старые записи под новым ключом недопустимы.
         if (instance != key) return
-        pending.addAll(0, batch)
-        if (pending.size > MAX_PENDING) pending.subList(0, pending.size - MAX_PENDING).clear()
+        retry.addAll(batch)
+        if (retry.size > MAX_PENDING) retry.subList(0, retry.size - MAX_PENDING).clear()
     }
 
     /** Прошлая запись источника оборвалась без метки (приложение остановлено) — ставим разрыв. */

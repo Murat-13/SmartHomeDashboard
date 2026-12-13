@@ -38,10 +38,13 @@ internal class PowerHistoryStore(context: Context, name: String? = DB_NAME) :
             if (it.moveToFirst()) return it.getLong(0)
         }
         if (!create) return null
-        return db.insertOrThrow("source", null, ContentValues().apply {
+        // Импорт и фоновая запись могут одновременно впервые увидеть один датчик.
+        val id = db.insertWithOnConflict("source", null, ContentValues().apply {
             put("instance", instance)
             put("entity_id", entityId)
-        })
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+        return if (id >= 0L) id else sourceId(instance, entityId, create = false)
+            ?: throw android.database.SQLException("Не удалось создать источник мощности")
     }
 
     fun sources(): List<Source> = readableDatabase.rawQuery("SELECT id, instance, entity_id FROM source ORDER BY id", null).use {
@@ -327,8 +330,9 @@ internal class PowerHistoryStore(context: Context, name: String? = DB_NAME) :
 
     /** Изменилась ли история с прошлой копии (число и последние метки строк). */
     fun fingerprint(): String = readableDatabase.rawQuery(
-        "SELECT (SELECT COUNT(*) FROM raw), (SELECT MAX(ts) FROM raw), (SELECT COUNT(*) FROM minute), (SELECT MAX(start) FROM minute)", null).use {
-        if (it.moveToFirst()) (0..3).joinToString(":") { i -> if (it.isNull(i)) "-" else it.getLong(i).toString() } else ""
+        "SELECT (SELECT COUNT(*) FROM raw), (SELECT MAX(ts) FROM raw), (SELECT COUNT(*) FROM minute), (SELECT MAX(start) FROM minute), " +
+            "(SELECT COUNT(value) FROM raw), (SELECT COUNT(*) FROM source)", null).use {
+        if (it.moveToFirst()) (0..5).joinToString(":") { i -> if (it.isNull(i)) "-" else it.getLong(i).toString() } else ""
     }
 
     companion object {

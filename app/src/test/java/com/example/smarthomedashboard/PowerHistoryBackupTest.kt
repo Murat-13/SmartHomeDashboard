@@ -61,6 +61,32 @@ class PowerHistoryBackupTest {
         assertTrue(PowerHistoryBackup.statusText(context).startsWith("История мощности: копия"))
     }
 
+    @Test fun failedSecondReadRollsBackEarlierSources() {
+        seed()
+        run()
+        val name = files().single()
+        val bytes = File(dir, name).readBytes()
+        var reads = 0
+        val unstable = object : AutoBackup.Store by store {
+            override fun input(name: String) =
+                if (++reads == 1) bytes.inputStream() else bytes.copyOf(bytes.size - 6).inputStream()
+        }
+        val target = PowerHistoryStore(context, name = null)
+        try {
+            assertNull(PowerHistoryBackup.restore(unstable, name, target))
+            assertEquals(2, reads)
+            assertTrue(target.sources().isEmpty())
+        } finally { target.close() }
+    }
+
+    @Test fun replacingGapAtSameTimestampCreatesNewCopy() {
+        seed()
+        assertEquals(PowerHistoryBackup.Outcome.CREATED, run())
+        db.insert(db.sourceId("homeA", "sensor.inv")!!, listOf(PowerSample(now - 500, 33.0)), fillBreaks = true)
+        now += day
+        assertEquals(PowerHistoryBackup.Outcome.CREATED, run())
+    }
+
     @Test fun restoreAddsWithoutDuplicatesAndKeepsNewerLocalData() {
         seed()
         run()

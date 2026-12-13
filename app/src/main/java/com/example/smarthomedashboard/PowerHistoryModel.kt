@@ -53,7 +53,7 @@ internal object PowerHistory {
             "mw", "мвт" -> 1_000_000.0
             else -> return null
         }
-        return number * factor
+        return (number * factor).takeIf { it.isFinite() }
     }
 
     /**

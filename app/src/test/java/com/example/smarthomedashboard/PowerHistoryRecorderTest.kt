@@ -96,6 +96,48 @@ class PowerHistoryRecorderTest {
         assertEquals(PowerSample(alive + 1, null), list.last())
     }
 
+    @Test fun reconnectWaitsForIdentityEvenWhenSnapshotArrivesFirst() {
+        val r = recorder()
+        val id = "sensor.inv"
+        r.setSources(setOf(id))
+        r.setInstance("a")
+        r.onState(id, "1", w("kW"))
+        now += 1000
+        r.onDisconnected()
+        now += 1000
+        r.onState(id, "77", w())
+        r.flush()
+        assertEquals(listOf(1000.0, null), samples("a", id).map { it.watts })
+        r.setInstance("b")
+        assertEquals(listOf(77.0), samples("b", id).map { it.watts })
+        assertEquals(77.0, r.latest(id)!!, 0.0)
+    }
+
+    @Test fun softSwitchKeepsUnflushedSamplesWithTheirOriginalHome() {
+        val r = recorder()
+        val id = "sensor.inv"
+        r.setSources(setOf(id))
+        r.setInstance("a")
+        r.onState(id, "45", w())
+        now += 1000
+        r.onEndpointSwitched()
+        r.onState(id, "45", w())
+        r.setInstance("b")
+        assertEquals(listOf(45.0, null), samples("a", id).map { it.watts })
+        assertEquals(listOf(45.0), samples("b", id).map { it.watts })
+    }
+
+    @Test fun unrecognizedSessionCannotLeakIntoFollowingHome() {
+        val r = recorder()
+        val id = "sensor.inv"
+        r.setSources(setOf(id))
+        r.onState(id, "123", w())
+        r.onDisconnected()
+        r.setInstance("b")
+        assertTrue(samples("b", id).isEmpty())
+        assertNull(PowerHistory.toWatts("1e308", "MW"))
+    }
+
     @Test fun switchingSourceKeepsArchiveAndServersDoNotMix() {
         val r = recorder()
         r.setSources(setOf("sensor.a"))

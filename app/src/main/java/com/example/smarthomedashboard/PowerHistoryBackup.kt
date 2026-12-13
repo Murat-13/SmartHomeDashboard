@@ -1,6 +1,7 @@
 package com.example.smarthomedashboard
 
 import android.content.Context
+import androidx.core.database.sqlite.transaction
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import java.io.BufferedReader
@@ -50,18 +51,19 @@ internal object PowerHistoryBackup {
 
     private fun prefs(context: Context) = context.getSharedPreferences("dashboard_prefs", Context.MODE_PRIVATE)
 
-    fun run(context: Context, store: AutoBackup.Store = AutoBackup.store(context), db: PowerHistoryStore = PowerHistoryRecorder.get(context).store,
+    @Synchronized fun run(context: Context, store: AutoBackup.Store = AutoBackup.store(context), db: PowerHistoryStore = PowerHistoryRecorder.get(context).store,
             now: Long = System.currentTimeMillis()): Outcome {
         val prefs = prefs(context)
         val sources = db.sources()
         if (sources.isEmpty()) return Outcome.EMPTY
         val fingerprint = db.fingerprint()
         val mine: (String) -> Boolean = { it.startsWith(PREFIX) && it.endsWith(SUFFIX) }
-        if (fingerprint == prefs.getString(PREF_LAST_FP, null) && AutoBackup.exists(prefs, PREF_KEPT, store) { it.startsWith(PREFIX) }) {
+        if (fingerprint == prefs.getString(PREF_LAST_FP, null) && AutoBackup.exists(prefs, PREF_KEPT, store)) {
             AutoBackup.trim(prefs, PREF_KEPT, store, KEEP, mine = mine)
+            prefs.edit { putString(PREF_LAST_RESULT, "ok") }
             return Outcome.UNCHANGED
         }
-        val name = PREFIX + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date(now)) + SUFFIX
+        val name = AutoBackup.freeName(store, PREFIX, now, SUFFIX, listOfNotNull(prefs.getString("${PREF_KEPT}_latest", null)))
         val written = runCatching {
             val out = store.output(name) ?: return@runCatching false
             val digest = MessageDigest.getInstance("SHA-256")
@@ -84,7 +86,7 @@ internal object PowerHistoryBackup {
         // Засчитывается только копия, которая читается целиком с совпавшей суммой.
         if (!written || summary(store, name) == null) {
             android.util.Log.w("PowerHistoryBackup", if (!written) "Копия истории не записалась" else "Копия истории записалась, но не читается обратно")
-            store.delete(name)
+            store.discardNew(name)
             prefs.edit { putString(PREF_LAST_RESULT, "error") }
             return Outcome.FAILED
         }
@@ -104,7 +106,8 @@ internal object PowerHistoryBackup {
         var from: Long? = null
         var to: Long? = null
         fun span(ts: Long) { from = minOf(from ?: ts, ts); to = maxOf(to ?: ts, ts) }
-        BufferedReader(InputStreamReader(GZIPInputStream(input), Charsets.UTF_8)).use { reader ->
+        val gzip = try { GZIPInputStream(input) } catch (e: Exception) { input.close(); throw e }
+        BufferedReader(InputStreamReader(gzip, Charsets.UTF_8)).use { reader ->
             var first = true
             var current: Pair<String, String>? = null
             while (true) {
@@ -134,6 +137,7 @@ internal object PowerHistoryBackup {
                     "m" -> {
                         if (current == null || parts.size != 7) return@runCatching null
                         val b = PowerBucket(parts[1].toLong(), parts[2].toDouble(), parts[3].toDouble(), parts[4].toDouble(), parts[5].toLong(), parts[6].toInt())
+                        if (!b.min.isFinite() || !b.max.isFinite() || !b.avg.isFinite()) return@runCatching null
                         minutes++; span(b.start)
                         apply?.invoke(Record.Minute(b))
                     }
@@ -159,6 +163,16 @@ internal object PowerHistoryBackup {
      */
     fun restore(store: AutoBackup.Store, name: String, db: PowerHistoryStore): Int? {
         summary(store, name) ?: return null
+        // Второе чтение может оборваться уже после вставки первой партии. Фиксируем только весь файл.
+        return try {
+            db.writableDatabase.transaction {
+                // Возврат из restore до завершения блока оставляет транзакцию без подтверждения.
+                restoreRows(store, name, db) ?: return null
+            }
+        } catch (_: android.database.SQLException) { null }
+    }
+
+    private fun restoreRows(store: AutoBackup.Store, name: String, db: PowerHistoryStore): Int? {
         var added = 0
         var source: Long? = null
         val raw = ArrayList<PowerSample>()
@@ -170,7 +184,7 @@ internal object PowerHistoryBackup {
         }
         read(store, name) { record ->
             when (record) {
-                is Record.Source -> { flush(); source = db.sourceId(record.instance, record.entityId) }
+                is Record.Source -> { flush(); source = checkNotNull(db.sourceId(record.instance, record.entityId)) }
                 is Record.Raw -> { raw += record.sample; if (raw.size >= BATCH) flush() }
                 is Record.Minute -> { minutes += record.bucket; if (minutes.size >= BATCH) flush() }
             }
@@ -207,7 +221,7 @@ internal object PowerHistoryBackup {
 
     class Worker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
         override suspend fun doWork(): Result {
-            NightlyWork.run("Копия истории мощности", { schedule(applicationContext, fromWorker = true) }) { run(applicationContext) }
+            NightlyWork.run("Копия истории мощности", { schedule(applicationContext, fromWorker = true) }) { if (NightlyWork.postponeReason() == null) run(applicationContext) }
             return Result.success()
         }
     }
