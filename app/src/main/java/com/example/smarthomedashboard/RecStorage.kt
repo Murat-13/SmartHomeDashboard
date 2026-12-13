@@ -250,14 +250,22 @@ internal object RecLayout {
     }
 
     /** Все файлы записей под [root] (по всем камерам и дням). */
-    fun scan(root: File, sized: Boolean = true): List<RecFile> {
+    fun scan(root: File, sized: Boolean = true): List<RecFile> =
+        scanChecked(root, sized).orEmpty()
+
+    /** null означает ошибку чтения. Такой результат нельзя использовать для удаления меток из индекса. */
+    fun scanChecked(root: File, sized: Boolean = true, camera: String? = null): List<RecFile>? {
         val base = File(root, ROOT)
         val out = mutableListOf<RecFile>()
-        base.listFiles()?.forEach { camDir ->
-            if (!camDir.isDirectory) return@forEach
-            camDir.listFiles()?.forEach { dayDir ->
-                if (!dayDir.isDirectory) return@forEach
-                dayDir.listFiles()?.forEach { f -> parse(f, camDir.name, sized)?.let { out += it } }
+        val cameras = base.listFiles() ?: return if (root.list()?.contains(ROOT) == false) emptyList() else null
+        for (camDir in cameras) {
+            if (camera != null && camDir.name != camera) continue
+            if (camDir.isFile) continue
+            val days = camDir.listFiles() ?: return null
+            for (dayDir in days) {
+                if (dayDir.isFile) continue
+                val files = dayDir.listFiles() ?: return null
+                for (file in files) parse(file, camDir.name, sized)?.let { out += it }
             }
         }
         return out.sortedBy { it.startMs }

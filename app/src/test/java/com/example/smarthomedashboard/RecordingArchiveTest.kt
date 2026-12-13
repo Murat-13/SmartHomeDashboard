@@ -82,6 +82,34 @@ class RecordingArchiveTest {
         index.close()
     }
 
+    @Test fun missingVolumeCannotConfirmDeletionOrEraseLabels() {
+        val root = tmp.newFolder("removable")
+        val f = RecLayout.parse(file(root, "door", RecFile.Kind.EVENT, day + 1_000, 20_000), "door")!!
+        val index = RecIndex(context, null)
+        try {
+            index.add(f, setOf("vehicle"))
+            val archive = RecArchive(context, roots = { listOf(root) }, index = { index })
+            archive.load("door")
+            val detached = File(tmp.root, "detached")
+            assertTrue(root.renameTo(detached))
+            assertNull(RecLayout.scanChecked(root))
+            assertFalse(archive.delete(f))
+            assertFalse(archive.verify("door"))
+            assertTrue(detached.renameTo(root))
+            assertEquals(setOf("vehicle"), archive.load("door").events.single().labels)
+        } finally { index.close() }
+    }
+
+    @Test fun starCannotOverwriteExistingRecording() {
+        val root = tmp.newFolder("overlap")
+        val f = RecLayout.parse(file(root, "door", RecFile.Kind.EVENT, day, 1000), "door")!!
+        val saved = file(root, "door", RecFile.Kind.EVENT, day, 1000, starred = true)
+        saved.writeText("previous")
+        assertNull(RecArchive(context).setStarred(f, true))
+        assertEquals("previous", saved.readText())
+        assertTrue(f.path.exists())
+    }
+
     @Test fun shareCopyHasReadableNameAndSameBytes() {
         val root = tmp.newFolder("root")
         val f = RecLayout.parse(file(root, "door", RecFile.Kind.EVENT, day + 21 * 3_600_000L + 30 * 60_000L, 20_000), "door")!!

@@ -29,6 +29,7 @@ internal object ArchiveCopy {
 
     /** Папка с файлами: список «имя → размер», запись нового файла. Подменяется в тестах. */
     interface Folder {
+        val scope: String get() = ""
         fun sizes(): Map<String, Long>
         fun create(name: String): OutputStream?
         fun delete(name: String)
@@ -41,10 +42,12 @@ internal object ArchiveCopy {
 
     data class Result(val copied: Int, val skipped: Int, val failed: Int, val bytes: Long)
 
-    /** Имя копии: «Домофон 2026-11-19 20-05-53.mp4» — читается человеком, уникально до секунды. */
+    /** Старые файлы без идентификатора оставляем владельцу: совпадение заголовка и секунды не доказывает тождество. */
     fun nameFor(title: String, file: RecFile): String {
         val safe = title.ifBlank { DoorbellConfig.DEFAULT_TITLE }.replace(Regex("[\\\\/:*?\"<>|]"), " ").trim()
-        return "$safe ${SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.ROOT).format(Date(file.startMs))}.mp4"
+        val camera = java.util.UUID.nameUUIDFromBytes(file.camera.toByteArray()).toString().take(13)
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.ROOT).format(Date(file.startMs))
+        return "${safe.take(50)} $stamp ${camera}_${file.kind.prefix}_${file.startMs}.mp4"
     }
 
     /** Скопировать [files] (со звёздочкой) в [folder]; [open] — чтение исходника. */
@@ -56,25 +59,39 @@ internal object ArchiveCopy {
              open: (RecFile) -> InputStream? = { it.path.inputStream() }): Result {
         val existing = folder.sizes()
         var copied = 0; var skipped = 0; var failed = 0; var bytes = 0L
+        fun key(name: String) = if (folder.scope.isBlank()) name else "${folder.scope}\n$name"
         for ((title, file) in files) {
             val name = nameFor(title, file)
             val size = file.path.length()
-            if (existing[name] == size || refs[name]?.let(folder::sizeAt) == size) { skipped++; continue }
-            if (name in existing) folder.delete(name) // недописанная прошлой ночью копия
-            // Она же, когда список папки пуст: по запомненному адресу — иначе рядом легла бы «… (1).mp4», а оборванная осталась бы.
-            else refs[name]?.let { if (folder.sizeAt(it) != null) folder.deleteAt(it) }
-            val ok = try {
-                val input = synchronized(Mp4Finalize.LOCK) { open(file) } ?: throw java.io.IOException("нет файла")
-                input.use { src -> (folder.create(name) ?: throw java.io.IOException("папка не принимает файл")).use { src.copyTo(it, 1 shl 16) } }
-                true
+            if (size <= 0L) { failed++; continue }
+            val previous = refs[key(name)]
+            val previousSize = previous?.let(folder::sizeAt)
+            if (existing[name] == size || previousSize == size) { skipped++; continue }
+            // SAF создаёт отдельный документ при занятом имени. Не удаляем прежнюю копию до проверки новой.
+            val before = folder.lastRef
+            try {
+                val input = synchronized(Mp4Finalize.LOCK) { open(file) } ?: throw java.io.IOException()
+                val written = input.use { src ->
+                    (folder.create(name) ?: throw java.io.IOException()).use { src.copyTo(it, 1 shl 16) }
+                }
+                val created = folder.lastRef
+                val stored = if (created != null) folder.sizeAt(created) else folder.sizes()[name]
+                if (written != size || stored != size || file.path.length() != size) throw java.io.IOException()
+                if (created != null) {
+                    refs[key(name)] = created
+                    // Только известный неполный документ этой записи в той же папке.
+                    if (previous != null && previous != created && previousSize != null && previousSize < size) {
+                        folder.deleteAt(previous)
+                    }
+                }
+                copied++; bytes += size
             } catch (e: Exception) {
                 Log.w(TAG, "Ролик не скопирован: ${e.javaClass.simpleName}")
-                folder.delete(name)
-                false
+                folder.lastRef?.takeIf { it != before && it != previous }?.let(folder::deleteAt)
+                failed++
             }
-            if (ok) { copied++; bytes += size; folder.lastRef?.let { refs[name] = it } } else { failed++; refs.remove(name) }
         }
-        refs.keys.retainAll(files.map { (title, file) -> nameFor(title, file) }.toSet())
+        refs.keys.retainAll(files.map { (title, file) -> key(nameFor(title, file)) }.toSet())
         return Result(copied, skipped, failed, bytes)
     }
 
@@ -125,6 +142,7 @@ internal object ArchiveCopy {
     private class SafFolder(private val context: Context, private val tree: Uri, prefs: android.content.SharedPreferences) : Folder {
         private val resolver get() = context.contentResolver
         private val dir: Uri
+        override val scope get() = dir.toString()
         override var lastRef: String? = null
 
         init {

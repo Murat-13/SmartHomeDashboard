@@ -400,11 +400,12 @@ class RecorderService : Service() {
         val root = storageRoot() ?: return
         val now = System.currentTimeMillis()
         if (forceScan || root.path != filesRoot || kotlin.math.abs(now - lastScan) > 6 * 3_600_000L) {
+            val since = RecCatalog.mark()
+            val scanned = RecLayout.scanChecked(root) ?: return
             files.clear()
             if (root.path != filesRoot) clockGuard.storageChanged()
             filesRoot = root.path
-            val since = RecCatalog.mark()
-            files += RecLayout.scan(root)
+            files += scanned
             RecCatalog.publish(root, files, since)
             lastScan = now
             try { reconcileIndex(root) } catch (e: Exception) { Log.w(TAG, "Запись: сверка индекса: ${e.javaClass.simpleName}") }
@@ -427,19 +428,17 @@ class RecorderService : Service() {
             if (byAge) RecRetention.Rules(c.keepContinuousDays * 86_400_000L, c.keepEventDays * 86_400_000L)
             else RecRetention.Rules(KEEP_ALL_MS, KEEP_ALL_MS)
         }, now, free, limit, device.reserveGb * RecRetention.GB)
-        // Файла нет — удалён, только если сам носитель на месте: на вынутой карте он недоступен, и его метки ещё нужны.
-        val present = File(root, RecLayout.ROOT).isDirectory
-        // Файла под прежним именем нет, а рядом лежит он же со ★ (её только что поставили в архиве): это не удаление — метки остаются.
-        fun starredNow(f: RecFile) = File(f.path.parentFile, RecLayout.closedName(f.kind, f.startMs, f.durationMs, starred = true)).exists()
-        val deleted = plan.delete.filter { f -> (f.path.delete() || present && !f.path.exists() && !starredNow(f)).also { if (it) files.remove(f) } }
+        // Исчезнувшая карта, смена имени при ★ и сбой stat не подтверждают удаление.
+        // Внешние удаления сверяются при следующем полном обходе.
+        val deleted = plan.delete.filter { f -> f.path.delete().also { if (it) files.remove(f) } }
         RecCatalog.remove(deleted)
         try { index.remove(deleted) } catch (e: Exception) { Log.w(TAG, "Запись: индекс событий: ${e.javaClass.simpleName}") }
-        if (plan.delete.isNotEmpty()) {
-            Log.i(TAG, "Запись: удалено отрезков ${plan.delete.size}")
+        if (deleted.isNotEmpty()) {
+            Log.i(TAG, "Запись: удалено отрезков ${deleted.size}")
             // Место освободилось — сразу пересчитать (здесь, а не в потоке камеры при следующем отрезке).
             refreshStorage()
             // Пустые папки дней не копятся.
-            plan.delete.mapNotNull { it.path.parentFile }.toSet().forEach { dir -> if (dir.list()?.isEmpty() == true) dir.delete() }
+            deleted.mapNotNull { it.path.parentFile }.toSet().forEach { dir -> if (dir.list()?.isEmpty() == true) dir.delete() }
         }
         paused = plan.pause
     }
@@ -460,7 +459,7 @@ class RecorderService : Service() {
             .flatMap { dir ->
                 // Размеры второго носителя не нужны: сверке меток и архиву хватает имён.
                 val since = RecCatalog.mark()
-                RecLayout.scan(dir, sized = false).also { RecCatalog.publish(dir, it, since, withSizes = false) }
+                (RecLayout.scanChecked(dir, sized = false) ?: return).also { RecCatalog.publish(dir, it, since, withSizes = false) }
             }
         index.reconcile(files + others)
     }

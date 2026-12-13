@@ -53,7 +53,9 @@ internal class RecArchive(private val context: Context, private val roots: () ->
         val roots = roots()
         val files = roots.flatMap { root ->
             val since = RecCatalog.mark()
-            RecLayout.dayDirs(root, camera).flatMap { RecLayout.names(it, camera) }.also { RecCatalog.publishCamera(root, camera, it, since) }
+            RecLayout.scanChecked(root, sized = false, camera = camera)
+                ?.also { RecCatalog.publishCamera(root, camera, it, since) }
+                ?: RecCatalog.camera(listOf(root), camera).orEmpty()
         }
         // Из памяти — с учётом удалений и ★, сделанных за время чтения.
         return snapshot(camera, RecCatalog.camera(roots, camera) ?: files)
@@ -63,7 +65,7 @@ internal class RecArchive(private val context: Context, private val roots: () ->
     fun verify(camera: String): Boolean {
         val since = RecCatalog.mark()
         val roots = roots()
-        val listed = roots.flatMap { root -> RecLayout.dayDirs(root, camera).flatMap { RecLayout.names(it, camera) } }
+        val listed = roots.flatMap { root -> RecLayout.scanChecked(root, sized = false, camera = camera) ?: return false }
         return RecCatalog.reconcile(roots, camera, listed, since)
     }
 
@@ -81,16 +83,16 @@ internal class RecArchive(private val context: Context, private val roots: () ->
     fun setStarred(file: RecFile, starred: Boolean): RecFile? {
         if (file.starred == starred) return file
         val target = File(file.path.parentFile, RecLayout.closedName(file.kind, file.startMs, file.durationMs, starred))
-        val ok = synchronized(Mp4Finalize.LOCK) { file.path.renameTo(target) }
+        val ok = synchronized(Mp4Finalize.LOCK) { !target.exists() && file.path.renameTo(target) }
         if (!ok) return null
         return file.copy(path = target, starred = starred).also { RecCatalog.replace(file, it) }
     }
 
     fun delete(file: RecFile): Boolean {
-        val ok = synchronized(Mp4Finalize.LOCK) { file.path.delete() || !file.path.exists() }
+        val ok = synchronized(Mp4Finalize.LOCK) { file.path.delete() }
         if (ok) RecCatalog.remove(listOf(file))
         if (ok) try { index()?.remove(listOf(file)) } catch (_: Exception) {}
-        thumbFile(file).delete()
+        if (ok) thumbFile(file).delete()
         return ok
     }
 
