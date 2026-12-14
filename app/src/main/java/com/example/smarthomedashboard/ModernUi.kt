@@ -58,7 +58,10 @@ internal object ModernUi {
     fun caption(context: Context, value: CharSequence) = text(context, value, R.style.TextAppearance_Modern_Caption)
 
     /** Карточка раздела: необязательный заголовок и содержимое столбцом с умеренными отступами. */
-    fun section(context: Context, heading: CharSequence?, vararg children: View) = LinearLayout(context).apply {
+    fun section(context: Context, heading: CharSequence?, vararg children: View) =
+        section(context, heading, children.asList())
+
+    fun section(context: Context, heading: CharSequence?, children: List<View>) = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         background = ContextCompat.getDrawable(context, R.drawable.modern_bg_section)
         val pad = px(context, R.dimen.modern_space_l)

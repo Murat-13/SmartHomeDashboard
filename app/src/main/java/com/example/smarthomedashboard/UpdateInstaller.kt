@@ -84,9 +84,11 @@ internal object UpdateInstaller {
                     session.commit(PendingIntent.getBroadcast(context, id, intent, flags).intentSender)
                 }
                 true
-            } catch (e: Exception) {
+            } catch (e: Postponed) {
                 if (id >= 0) runCatching { installer.abandonSession(id) }
-                if (e is Postponed) throw e
+                throw e
+            } catch (_: Exception) {
+                if (id >= 0) runCatching { installer.abandonSession(id) }
                 false
             }
         }

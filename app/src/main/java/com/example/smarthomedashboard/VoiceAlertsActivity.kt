@@ -140,19 +140,19 @@ class VoiceAlertsActivity : PinProtectedActivity() {
         val energyTiles = tiles.filter { it.type == EnergyConfig.TYPE }.distinctBy { EnergyConfig.from(it.config).systemId }
         val doorbells = tiles.filter { it.type == DoorbellConfig.TYPE }
         val cameras = tiles.filter { DoorbellConfig.isVideo(it.type) }
-        column.addView(gap()); column.addView(section("Энергетика", *(
+        column.addView(gap()); column.addView(ModernUi.section(this, "Энергетика",
             listOf(AlertEvent.GRID_LOST, AlertEvent.GRID_RESTORED, AlertEvent.BATTERY_LOW, AlertEvent.INVERTER_OVERLOAD, AlertEvent.INVERTER_FAULT).map { eventSwitch(it) } +
                 listOf(lowLabel, low) + energyTiles.map { tile ->
                     ModernUi.secondaryButton(this, "Энергоцентр · ${tile.title}") { editEnergy(EnergyConfig.from(tile.config), tile.title) }
-                }).toTypedArray()))
-        column.addView(gap()); column.addView(section("Домофон", *(
+                }))
+        column.addView(gap()); column.addView(ModernUi.section(this, "Домофон",
             listOf(eventSwitch(AlertEvent.DOORBELL_RING, "Голос после звонка на всех домофонах"), eventSwitch(AlertEvent.DOORBELL_OFFLINE)) +
                 doorbells.map { tile -> ModernUi.secondaryButton(this, tile.title) { editDoorbell(tile.id, DoorbellConfig.from(tile.config), tile.title) } }
-            ).toTypedArray()))
-        column.addView(gap()); column.addView(section("Запись и носитель", *(
+        ))
+        column.addView(gap()); column.addView(ModernUi.section(this, "Запись и носитель",
             listOf(eventSwitch(AlertEvent.RECORDING_STOPPED)) + cameras.map { tile ->
                 ModernUi.secondaryButton(this, tile.title) { editRule(tile.title, PanelSoundProfiles.recording(tile.id, RecordingConfig.from(tile.config)), AlertEvent.RECORDING_STOPPED) }
-            }).toTypedArray()))
+            }))
         column.addView(gap()); column.addView(section("Калитки и ворота", eventSwitch(AlertEvent.GATE_LEFT_OPEN)))
         return column
     }
