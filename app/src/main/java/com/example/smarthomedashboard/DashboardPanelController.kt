@@ -1355,9 +1355,9 @@ internal class DashboardPanelController(
         (modernExpansion.card as? EnergyExpandedCard)?.refresh()
     }
 
-    private fun expandEnergy(tile: TileEntity, source: View) {
+    private fun expandEnergy(tile: TileEntity, source: View, preparedCard: EnergyExpandedCard?) {
         val target = expandedTarget(tile) ?: return
-        val card = EnergyExpandedCard(activity)
+        val card = preparedCard ?: EnergyExpandedCard(activity)
         card.onTouch = modernExpansion::touch
         card.onClose = ::collapseModernBattery
         card.onTab = { viewModel.energyTabs[tile.id] = it }
@@ -1607,6 +1607,7 @@ internal class DashboardPanelController(
         if (prepared !== p || p.card != null || !canPrepare()) return@traced
         val tile = tileManager.getAllTiles().find { it.id == p.tileId && it.config == p.config } ?: return@traced discardPrepared()
         p.card = when (tile.type) {
+            EnergyConfig.TYPE -> EnergyExpandedCard(activity)
             HomeClimateConfig.TYPE -> HomeClimateExpandedCard(activity)
             InverterModernConfig.TYPE -> InverterModernCard(activity, expanded = true)
             PowerModernConfig.TYPE -> {
@@ -1632,6 +1633,17 @@ internal class DashboardPanelController(
         if (prepared !== p || card.parent != null) return@traced
         val tile = tileManager.getAllTiles().find { it.id == p.tileId && it.config == p.config } ?: return@traced discardPrepared()
         when (card) {
+            is EnergyExpandedCard -> {
+                // Только разметка обзора. Запросы истории и команды доступны после открытия.
+                val tab = viewModel.energyTabs[tile.id] ?: EnergyExpandedCard.Tab.OVERVIEW
+                card.select(tab, notify = false)
+                if (tab == EnergyExpandedCard.Tab.OVERVIEW) {
+                    val config = energyConfigs.of(tile)
+                    val compact = p.source.findViewWithTag<EnergyCenterCard>("ec_compact")
+                    card.bindHomePresence(energyHomePresence(config))
+                    compact?.flow?.boundState?.let { card.bind(tile.title, config, it, null) }
+                }
+            }
             is HomeClimateExpandedCard -> {
                 card.bind(HomeClimateSnapshot.from(tile.title, climateConfigs.of(tile), viewModel.uiState.value.haSession,
                     viewModel.devices, viewModel.uiState.value.yandexWeather))
@@ -1727,7 +1739,7 @@ internal class DashboardPanelController(
             modernGroup.close()
         }
         if (tile.type == EnergyConfig.TYPE) {
-            expandEnergy(tile, source)
+            expandEnergy(tile, source, ready?.card as? EnergyExpandedCard)
             return
         }
         if (tile.type == HomeClimateConfig.TYPE) {

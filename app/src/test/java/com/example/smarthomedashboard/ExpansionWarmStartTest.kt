@@ -144,6 +144,22 @@ class ExpansionWarmStartTest {
     private fun hiddenCards(): List<View> = (0 until content.childCount).map { content.getChildAt(it) }
         .filter { it.visibility == View.INVISIBLE }
 
+    @Test fun energyOverviewIsPreparedCancelledAndReusedWithoutOpeningEarly() {
+        open(listOf(TileEntity("ec", EnergyConfig.TYPE, "grid", "Энергоцентр", 40, 140, 1, 1, config = EnergyConfig.newTileConfig())))
+        event("ec", MotionEvent.ACTION_DOWN)
+        advance(96)
+        assertTrue(hiddenCards().single() is EnergyExpandedCard)
+        assertNull(expansion.card)
+        event("ec", MotionEvent.ACTION_CANCEL)
+        assertTrue(hiddenCards().isEmpty())
+        event("ec", MotionEvent.ACTION_DOWN)
+        advance(96)
+        val ready = hiddenCards().single()
+        event("ec", MotionEvent.ACTION_UP)
+        assertSame(ready, expansion.card)
+        assertEquals(View.VISIBLE, ready.visibility)
+    }
+
     @Test fun cardIsBuiltWhileFingerIsDownAndShownOnRelease() {
         open()
         val children = content.childCount
