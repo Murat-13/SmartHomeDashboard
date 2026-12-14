@@ -52,7 +52,7 @@ jobs:
       # Android SDK уже есть на ubuntu-latest (ANDROID_HOME), лицензии приняты.
       # Недостающую платформу android-34 AGP скачает сам.
       - name: Тесты и сборка
-        run: ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease --stacktrace
+        run: ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease -Ptest.forkEvery=45 -Ptest.maxHeap=2g --stacktrace
 
       # CI роняют только ошибки lint (решение владельца 03.11.2026); предупреждения — в отчёте.
       # Отдельным шагом, чтобы lint проверялся и при упавших тестах.
