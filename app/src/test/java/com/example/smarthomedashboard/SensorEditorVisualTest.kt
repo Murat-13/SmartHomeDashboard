@@ -26,6 +26,9 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class SensorEditorVisualTest {
+    // Собрать различия всех вариантов за один прогон. Каждое несовпадение проваливает тест.
+    @get:org.junit.Rule val comparisons = org.junit.rules.ErrorCollector()
+
     @Test fun actualEditorRendersWithArtificialReadingsAndColorRules() {
         val context = RuntimeEnvironment.getApplication()
         val owner = MainViewModel()
@@ -55,7 +58,7 @@ class SensorEditorVisualTest {
                 val path = File("build/reports/editor-visual/$name.png")
                 requireNotNull(path.parentFile).mkdirs()
                 path.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                VisualGolden.verify(path, bitmap)
+                try { VisualGolden.verify(path, bitmap) } catch (e: AssertionError) { comparisons.addError(e) }
                 bitmap.recycle()
                 assertTrue(path.length() > 10_000)
                 assertEquals(2, editor.draft.compact.size)

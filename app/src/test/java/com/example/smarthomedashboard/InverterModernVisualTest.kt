@@ -28,6 +28,9 @@ import java.util.concurrent.TimeUnit
 @LooperMode(LooperMode.Mode.PAUSED)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class InverterModernVisualTest {
+    // Собрать различия всех вариантов за один прогон. Каждое несовпадение проваливает тест.
+    @get:org.junit.Rule val comparisons = org.junit.rules.ErrorCollector()
+
     private val activity by lazy { Robolectric.buildActivity(Activity::class.java).setup().get() }
 
     @After fun cleanup() {
@@ -97,7 +100,7 @@ class InverterModernVisualTest {
         val file = File("build/reports/inverter-modern/$name.png")
         file.parentFile!!.mkdirs()
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        VisualGolden.verify(file, bitmap)
+        try { VisualGolden.verify(file, bitmap) } catch (e: AssertionError) { comparisons.addError(e) }
     }
 
     @Test fun rendersCompactSquaresAtSeveralSizes() {

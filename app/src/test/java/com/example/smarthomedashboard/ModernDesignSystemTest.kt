@@ -28,6 +28,9 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ModernDesignSystemTest {
+    // Собрать различия всех вариантов за один прогон. Каждое несовпадение проваливает тест.
+    @get:org.junit.Rule val comparisons = org.junit.rules.ErrorCollector()
+
     private val activity by lazy {
         Robolectric.buildActivity(Activity::class.java).also { it.get().setTheme(R.style.Theme_SmartHomeDashboard_Modern) }.setup().get()
     }
@@ -171,7 +174,7 @@ class ModernDesignSystemTest {
         val path = File("build/reports/modern-design-system/$name.png")
         path.parentFile!!.mkdirs()
         path.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-        VisualGolden.verify(path, bitmap)
+        try { VisualGolden.verify(path, bitmap) } catch (e: AssertionError) { comparisons.addError(e) }
         bitmap.recycle()
     }
 }
