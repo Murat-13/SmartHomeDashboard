@@ -52,6 +52,9 @@ class EnergyCenterFieldTest {
     }
 
     @Test fun wrappedHintKeepsLowercaseInTheMiddleOfSentence() {
+        // Иначе Robolectric подаёт бесконечные VSYNC без продвижения виртуальных часов.
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val state = EnergyDemo.state(EnergyConfig(), EnergyDemo.scenario("V01"), 0, EnergyMemory(), 50_000L, 1_700_000_050_000L)
             .copy(hint = "Дом питается от батареи и сети")

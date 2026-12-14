@@ -85,6 +85,7 @@ internal class BatteryModernExpansion(
     /** Доля раскрытия, к которой снимок был готов: отсюда слой проявляется до 1 к концу раскрытия. */
     private var backdropFrom = 0f
     private var openProgress = 0f
+    private val coveredFlows = ArrayList<EnergyFlowView>()
     /** Копия кадра текущего раскрытия ещё идёт на фоновом потоке; дождаться до первого кадра. */
     private var pendingCopy: ExpansionBackdrop.Pending? = null
 
@@ -194,7 +195,11 @@ internal class BatteryModernExpansion(
         endMeasure(finished = false)
         if (!instant) measured = measure((host.context as? android.app.Activity)?.window)
         run(if (instant) 0L else LightMode.ms(OPEN_MS),
-            onEnd = { expandedCard.setLayerType(View.LAYER_TYPE_NONE, null); endMeasure(finished = true) }) { t ->
+            onEnd = {
+                expandedCard.setLayerType(View.LAYER_TYPE_NONE, null)
+                endMeasure(finished = true)
+                pauseCoveredFlows()
+            }) { t ->
             expandedCard.x = start.x + (target.x - start.x) * t
             expandedCard.y = start.y + (target.y - start.y) * t
             expandedCard.scaleX = sx + (1f - sx) * t
@@ -244,6 +249,7 @@ internal class BatteryModernExpansion(
         if (closing) return
         val start = checkNotNull(original)
         closing = true
+        resumeCoveredFlows()
         stopTimer()
         endMeasure(finished = false)
         (expandedCard as? ModernOverlayCard)?.collapsing()
@@ -455,11 +461,35 @@ internal class BatteryModernExpansion(
             backdropFrom = openProgress
         } else {
             // Раскрытие уже закончилось: короткое проявление слоя.
-            run(BACKDROP_FADE_MS, onEnd = null) { t -> layer.alpha = t }
+            run(BACKDROP_FADE_MS, onEnd = ::pauseCoveredFlows) { t -> layer.alpha = t }
         }
     }
 
+    // Только полностью проявившийся снимок закрывает панель. Состояния HA обновляются как обычно,
+    // плееры, звук, запись и схема самой раскрытой карточки остаются активны.
+    private fun pauseCoveredFlows() {
+        val layer = backdropView ?: return
+        val panel = blurTarget() ?: return
+        if (closing || layer.alpha < 1f || layer.parent !== panel.parent || coveredFlows.isNotEmpty()) return
+        fun visit(view: View) {
+            if (view === source) return
+            if (view is EnergyFlowView) {
+                coveredFlows.add(view)
+                view.coveredByBackdrop = true
+            } else if (view is ViewGroup) {
+                for (i in 0 until view.childCount) visit(view.getChildAt(i))
+            }
+        }
+        visit(panel)
+    }
+
+    private fun resumeCoveredFlows() {
+        coveredFlows.forEach { it.coveredByBackdrop = false }
+        coveredFlows.clear()
+    }
+
     private fun clearBackdrop() {
+        resumeCoveredFlows()
         backdropToken = null
         pendingCopy = null
         dropPrefetch()

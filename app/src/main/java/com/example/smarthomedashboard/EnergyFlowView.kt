@@ -147,6 +147,12 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     private var lastFrameMs = 0L
     private var lastDrawMs = 0L
     private var hiddenBySource = false
+    internal var coveredByBackdrop = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updateAnimation()
+        }
     private var windowShown = true
     /** Сколько кадров нарисовано анимацией (для проверок предела частоты и остановки). */
     internal var frames = 0
@@ -158,6 +164,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
 
     fun configure(fps: EnergyConfig.Fps, weather: Boolean, hint: Boolean) {
         if (this.fps == fps && weatherOn == weather && hintOn == hint) return
+        if (this.fps != fps) stopAnimation()
         this.fps = fps; weatherOn = weather; hintOn = hint
         relayout()
         redraw()
@@ -1132,7 +1139,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     private fun speedFor(watts: Double): Float = unit * (0.9f + 5.6f * load(watts))
     private fun gapFor(watts: Double): Float = unit * (2.3f - 1.6f * load(watts))
 
-    private fun mayAnimate() = isAttachedToWindow && isShown && windowShown && !hiddenBySource && !PanelMotion.dimmed && frameLimit() > 0 &&
+    private fun mayAnimate() = isAttachedToWindow && isShown && windowShown && !hiddenBySource && !coveredByBackdrop && !PanelMotion.dimmed && frameLimit() > 0 &&
         (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled())
 
     /**
@@ -1149,16 +1156,17 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         else -> if (LightMode.hot) 0 else fps.limit
     }
 
-    /**
-     * Как часто плитка сама просит кадр, мс. Каждый кадр окна на планшете стоит ≈ 0,5 % ядра (замер 30.11.2026: 30 своих
-     * кадров/с — +16 % ядра), поэтому в «Авто» плитка сначала «едет» на чужих кадрах — их и так рисует видео домофона и
-     * камер ([onWindowFrame]), — а сама просит кадр, только если окно не рисовалось [AUTO_OWN_MS] (10 кадров/с). При выборе
-     * 15/30/60 кадры свои, с выбранной частотой.
-     */
-    private fun ownIntervalMs(): Long {
-        val limit = frameLimit()
-        if (limit <= 0) return Long.MAX_VALUE
-        return if (fps == EnergyConfig.Fps.AUTO) (if (limit <= 15) AUTO_BUSY_MS else AUTO_OWN_MS) else 1_000L / limit
+    // В «Авто» у движения собственная сетка времени. Видеокадры могут поступать неравномерно.
+    // 30 кадров/с соответствуют каждому второму импульсу 60 Гц или каждому третьему 90 Гц.
+    private val cadence = AnimationCadence()
+    private val autoFrame = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!running || fps != EnergyConfig.Fps.AUTO) return
+            val limit = frameLimit()
+            if (limit == 0) { updateAnimation(); return }
+            if (cadence.due(frameTimeNanos, limit)) frame(frameTimeNanos / 1_000_000L)
+            if (running) android.view.Choreographer.getInstance().postFrameCallback(this)
+        }
     }
 
     private fun wantsFrames(): Boolean {
@@ -1178,12 +1186,13 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         if (!run && LightMode.hot && fps != EnergyConfig.Fps.OFF && isAttachedToWindow) frameHandler.postDelayed(heatRecheck, HEAT_RECHECK_MS)
         if (!mayAnimate() && state != null) settleQuietly()
         if (run == running) return
-        running = run
-        frameHandler.removeCallbacks(ownFrame)
-        if (run) {
-            lastFrameMs = 0L
-            frameHandler.postDelayed(ownFrame, minOf(ownIntervalMs(), 1_000L))
-        }
+        if (!run) { stopAnimation(); return }
+        running = true
+        lastFrameMs = 0L
+        if (fps == EnergyConfig.Fps.AUTO) {
+            cadence.reset()
+            android.view.Choreographer.getInstance().postFrameCallback(autoFrame)
+        } else frameHandler.postDelayed(ownFrame, 1_000L / frameLimit())
     }
 
     private fun settleQuietly() {
@@ -1198,8 +1207,9 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         override fun run() {
             if (!running) return
             ticks++
-            val own = ownIntervalMs()
-            if (own == Long.MAX_VALUE) { updateAnimation(); return }
+            val limit = frameLimit()
+            if (limit == 0) { updateAnimation(); return }
+            val own = 1_000L / limit
             if (uptime() - lastDrawMs >= own - 2) frame()
             if (running) frameHandler.postDelayed(this, own)
         }
@@ -1207,14 +1217,13 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
 
     /** Окно всё равно рисует кадр (видео, другая плитка): плитка двигается вместе с ним, не чаще своего предела. */
     private fun onWindowFrame() {
-        if (!running) return
+        if (!running || fps == EnergyConfig.Fps.AUTO) return
         val limit = frameLimit()
         if (limit <= 0) return
         if (uptime() - lastDrawMs >= 1_000L / limit - 2) frame()
     }
 
-    private fun frame() {
-        val now = uptime()
+    private fun frame(now: Long = uptime()) {
         if (lastFrameMs == 0L) lastFrameMs = now
         val dt = ((now - lastFrameMs).coerceIn(0L, 200L)) / 1000f
         lastFrameMs = now
@@ -1256,6 +1265,7 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
     }
 
     private fun stopAnimation() {
+        if (running && fps == EnergyConfig.Fps.AUTO) android.view.Choreographer.getInstance().removeFrameCallback(autoFrame)
         running = false
         frameHandler.removeCallbacks(ownFrame)
     }
@@ -1308,11 +1318,8 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
         /** Мини-плитка: число уменьшается до этой доли, прежде чем обрезаться. */
         const val MINI_MIN_SCALE = 0.3f
         const val MIN_TEXT_DP = 11f
-        /** «Авто»: свой кадр, если окно не рисовалось столько мс (10 кадров/с); при разговоре и в облегчённом режиме — реже. */
-        const val AUTO_OWN_MS = 100L
         /** Пока планшет перегрет, плитка раз в столько проверяет, не пора ли снова двигать точки. */
         const val HEAT_RECHECK_MS = 5_000L
-        const val AUTO_BUSY_MS = 150L
         // «Сумерки»: цвета смысла (солнце, сеть, дом, АКБ, авария) сохранены, но приглушены под палитру меню.
         val SUN = 0xFFF2C14E.toInt()
         val GRID = 0xFF4FCF91.toInt()
@@ -1346,5 +1353,24 @@ internal class EnergyFlowView(context: Context) : FrameLayout(context), ModernHi
             if (keys.size > 64) keys.clear()
             return LinearGradient(x0, y0, x1, y1, c0, c1, Shader.TileMode.CLAMP).also { keys[key] = floatArrayOf(x0, y0, x1, y1) to it }
         }
+    }
+}
+
+/** Пульс экрана слегка дрейфует. После пропуска не выводим очередь устаревших кадров. */
+internal class AnimationCadence {
+    private var next = 0L
+    private var rate = 0
+
+    fun reset() { rate = 0 }
+
+    fun due(now: Long, fps: Int): Boolean {
+        val period = 1_000_000_000L / fps
+        if (fps != rate || now - next >= period) {
+            rate = fps
+            next = now
+        }
+        if (now + 1_000_000L < next) return false
+        next += period
+        return true
     }
 }

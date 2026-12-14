@@ -296,36 +296,39 @@ class EnergyCenterVisualTest {
         assertFalse("снята с экрана — аниматор освобождён", v.animating)
     }
 
-    @Test fun autoModeRidesWindowFramesAndAsksOnlyTenOfItsOwn() {
+    @Test fun autoUsesThirtyFramesEvenWithoutVideoAndStopsWhenHidden() {
         val v = EnergyFlowView(activity)
         v.bind(state("V01"))
         host(v, 960, 540)
-        var clock = 2_000_000L
-        v.uptime = { clock }
-        // Окно само ничего не рисует: плитка просит свой кадр раз в 100 мс — около десяти в секунду, а не тридцать.
-        val own = v.frames
-        repeat(125) { clock += 16; shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS) }
-        val alone = v.frames - own
-        assertTrue("своих кадров за 2 с: $alone", alone in 8..24)
-        // Окно рисует кадры по другой причине (видео домофона, 20 кадров/с): плитка двигается вместе с ними, свои кадры почти не нужны.
+        val start = v.frames
+        repeat(125) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS) }
+        assertTrue("за 2 с: ${v.frames - start}", v.frames - start in 58..62)
         val before = v.frames
-        val ticks = v.ticks
-        repeat(40) {
-            clock += 50
-            v.viewTreeObserver.dispatchOnPreDraw()
-            shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+        // Продвигаем VSYNC с тем же шагом 16 мс. Дополнительно подаём окно видео каждые 3 кадра.
+        repeat(125) {
+            if (it % 3 == 0) v.viewTreeObserver.dispatchOnPreDraw()
+            shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS)
         }
-        assertEquals("по кадру на каждый кадр окна", 40, v.frames - before)
-        assertTrue(v.ticks - ticks <= 22)
-        // Окно рисует чаще предела (90 Гц): плитка всё равно не чаще 30 кадров/с.
-        val fast = v.frames
-        repeat(90) { clock += 11; v.viewTreeObserver.dispatchOnPreDraw() }
-        assertTrue("кадров за секунду: ${v.frames - fast}", v.frames - fast in 26..31)
-        // Скрытая плитка на чужих кадрах не «едет».
+        assertTrue("видео не меняет частоту", v.frames - before in 58..62)
         v.setHiddenBySource(true)
         val hidden = v.frames
-        repeat(20) { clock += 50; v.viewTreeObserver.dispatchOnPreDraw() }
+        repeat(31) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS) }
         assertEquals(hidden, v.frames)
+        v.setHiddenBySource(false)
+        repeat(31) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS) }
+        assertTrue(v.frames - hidden in 14..16)
+    }
+
+    @Test fun autoCadenceMatchesVsyncAndSkipsMissedFrames() {
+        for (hz in listOf(60, 90, 120)) {
+            val cadence = AnimationCadence()
+            for (fps in listOf(30, 15, 30)) {
+                val frames = (0 until hz).filter { cadence.due(it * 1_000_000_000L / hz, fps) }
+                assertEquals((0 until hz step (hz / fps)).toList(), frames)
+            }
+            assertTrue(cadence.due(3_000_000_000L, 30))
+            assertFalse(cadence.due(3_010_000_000L, 30))
+        }
     }
 
     @Test fun systemAnimationsOffGivesStaticPicture() {

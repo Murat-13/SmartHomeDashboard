@@ -107,6 +107,36 @@ class ExpansionBackdropTest {
     private fun scrim() = (0 until root.childCount).map { root.getChildAt(it) }.single { it.tag == "bm_scrim" }
     private fun backdropLayers() = (0 until root.childCount).map { root.getChildAt(it) }.filter { it.tag == BatteryModernExpansion.BACKDROP_TAG }
 
+    @Test fun onlyCoveredFlowSleepsUntilCollapseOrImmediateClear() {
+        val flow = EnergyFlowView(activity)
+        panel.addView(flow, FrameLayout.LayoutParams(600, 400))
+        flow.bind(EnergyDemo.state(EnergyConfig(), EnergyDemo.scenario("V01"), 0, EnergyMemory(), 50_000L, 1_700_000_050_000L))
+        val expansion = expansion()
+        expansion.expand("m", source, View(activity), target)
+        advance(32) // Первый проход окна задаёт фактические размеры панели.
+        backdrop.deliver(bitmap())
+        advance(48)
+        assertFalse(flow.coveredByBackdrop)
+        advance(450)
+        assertTrue(flow.coveredByBackdrop)
+        assertFalse(flow.animating)
+        expansion.collapse()
+        assertFalse(flow.coveredByBackdrop)
+        advance(450)
+        expansion.expand("m", source, View(activity), target)
+        advance(450)
+        assertFalse(flow.coveredByBackdrop)
+        backdrop.deliver(bitmap())
+        advance(450)
+        assertTrue(flow.coveredByBackdrop)
+        expansion.clear()
+        assertFalse(flow.coveredByBackdrop)
+        expansion.expand("m", source, View(activity), target)
+        backdrop.deliver(null)
+        advance(450)
+        assertFalse(flow.coveredByBackdrop)
+    }
+
     @Test fun cardIsHardwareLayerOnlyWhileMoving() {
         val expansion = expansion()
         val card = View(activity)
