@@ -86,6 +86,11 @@ internal class BatteryModernExpansion(
     private var backdropFrom = 0f
     private var openProgress = 0f
     private val coveredFlows = ArrayList<EnergyFlowView>()
+    private val coveredTiles = ArrayList<View>()
+    private var coveredPanel: ViewGroup? = null
+    private val uncoverOnLayout = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+        if (l != ol || t != ot || r != or || b != ob) restoreTiles()
+    }
     /** Копия кадра текущего раскрытия ещё идёт на фоновом потоке; дождаться до первого кадра. */
     private var pendingCopy: ExpansionBackdrop.Pending? = null
 
@@ -481,9 +486,38 @@ internal class BatteryModernExpansion(
             }
         }
         visit(panel)
+        // Слои с видео продолжают потреблять кадры и под снимком. Остановка TextureView
+        // может задержать первый живой кадр после возврата на панель.
+        if (panel !is ViewGroup || coveredPanel != null || backdropBitmap?.hasAlpha() != false ||
+            layer.width != panel.width || layer.height != panel.height || layer.x != panel.x || layer.y != panel.y) return
+        coveredPanel = panel
+        panel.addOnLayoutChangeListener(uncoverOnLayout)
+        for (i in 0 until panel.childCount) {
+            val child = panel.getChildAt(i)
+            if (child === source || child.visibility != View.VISIBLE || child.alpha != 1f ||
+                child.animation != null || containsVideo(child)) continue
+            coveredTiles.add(child)
+            child.alpha = 0f
+        }
+    }
+
+    private fun containsVideo(view: View): Boolean {
+        if (view is android.view.TextureView || view is android.view.SurfaceView || view is DoorbellVideoView) return true
+        if (view is ViewGroup) for (i in 0 until view.childCount) {
+            if (containsVideo(view.getChildAt(i))) return true
+        }
+        return false
+    }
+
+    private fun restoreTiles() {
+        coveredPanel?.removeOnLayoutChangeListener(uncoverOnLayout)
+        coveredPanel = null
+        coveredTiles.forEach { if (it.alpha == 0f) it.alpha = 1f }
+        coveredTiles.clear()
     }
 
     private fun resumeCoveredFlows() {
+        restoreTiles()
         coveredFlows.forEach { it.coveredByBackdrop = false }
         coveredFlows.clear()
     }

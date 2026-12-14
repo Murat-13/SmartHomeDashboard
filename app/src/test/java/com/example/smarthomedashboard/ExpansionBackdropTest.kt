@@ -137,6 +137,38 @@ class ExpansionBackdropTest {
         assertFalse(flow.coveredByBackdrop)
     }
 
+    @Test fun opaqueBackdropSkipsStaticTilesButPreservesVideoAndRestoresBeforeClose() {
+        val tile = View(activity)
+        val video = FrameLayout(activity).apply { addView(android.view.TextureView(activity)) }
+        val dim = View(activity).apply { alpha = 0.4f }
+        listOf(tile, video, dim).forEach { panel.addView(it, FrameLayout.LayoutParams(80, 80)) }
+        val expansion = expansion()
+        fun show(opaque: Boolean) {
+            expansion.expand("m", source, View(activity), target)
+            advance(32)
+            backdrop.deliver(bitmap().apply { setHasAlpha(!opaque) })
+            assertEquals(1f, tile.alpha, 0f)
+            advance(450)
+        }
+        show(false)
+        assertEquals(1f, tile.alpha, 0f)
+        expansion.clear()
+        show(true)
+        assertEquals(0f, tile.alpha, 0f)
+        assertEquals(1f, video.alpha, 0f)
+        assertEquals(0.4f, dim.alpha, 0f)
+        expansion.collapse()
+        assertEquals(1f, tile.alpha, 0f)
+        advance(450)
+        show(true)
+        assertEquals(0f, tile.alpha, 0f)
+        expansion.clear()
+        assertEquals(1f, tile.alpha, 0f)
+        show(true)
+        panel.layout(0, 0, 800, 700)
+        assertEquals(1f, tile.alpha, 0f)
+    }
+
     @Test fun cardIsHardwareLayerOnlyWhileMoving() {
         val expansion = expansion()
         val card = View(activity)
@@ -343,6 +375,10 @@ class ExpansionBackdropTest {
     @Test fun boxBlurKeepsFlatColorAndSoftensEdges() {
         val flat = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(0x1A, 0x1A, 0x1A)) }
         BoxBlur.blur(flat, 4)
+        assertFalse(flat.hasAlpha())
+        val transparent = bitmap()
+        BoxBlur.blur(transparent, 4)
+        assertTrue(transparent.hasAlpha())
         assertEquals(Color.rgb(0x1A, 0x1A, 0x1A), flat.getPixel(0, 0))
         assertEquals(Color.rgb(0x1A, 0x1A, 0x1A), flat.getPixel(39, 19))
 

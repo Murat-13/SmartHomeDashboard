@@ -183,6 +183,9 @@ internal object BoxBlur {
             pass(buffer, pixels, lines = w, length = h, along = w, across = 1, radius = radius)
         }
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+        // Массив уже в памяти рабочего потока. Только полностью непрозрачный снимок
+        // позволяет пропустить отрисовку закрытых им плиток.
+        if (pixels.all { it ushr 24 == 255 }) bitmap.setHasAlpha(false)
     }
 
     /** Один проход вдоль линий: [along] — шаг внутри линии, [across] — шаг между линиями. */
