@@ -210,7 +210,12 @@ internal class EnergyTelemetry(private val measures: Map<String, EnergyMeasure>,
                     val limit = if (ratedW > 0) ratedW * 10 else 1_000_000.0
                     val signedNeverNegative = def.node == EnergyRoles.Node.PV || def.id == EnergyRoles.HOUSE_POWER || def.id == EnergyRoles.HOUSE_APPARENT
                     when {
-                        abs(v) > limit -> bad("неправдоподобно: ${EnergyText.power(v)}")
+                        abs(v) > limit -> {
+                            val actual = EnergyText.value(def.kind, m)
+                            val maximum = EnergyText.value(def.kind, m.copy(value = limit))
+                            val hint = if (ratedW > 0) " (10 номиналов). Проверьте Вт/кВт" else ""
+                            bad("$actual за пределом $maximum$hint")
+                        }
                         signedNeverNegative && v < -NEGATIVE_TOLERANCE_W -> bad("отрицательное значение для этой роли: ${EnergyText.power(v, signed = true)}")
                         else -> m
                     }

@@ -43,6 +43,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
     private val demoMemory = EnergyMemory()
     /** Числовые поля, где сейчас не число (подписи полей). */
     private val badNumbers = LinkedHashSet<String>()
+    private var ratedInKw = false
     private lateinit var rolesBox: LinearLayout
     private lateinit var batteriesBox: LinearLayout
     private lateinit var previewNote: TextView
@@ -68,6 +69,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
             try { EnergyDraft.restore(it, tile) } catch (_: Exception) { null }
         } ?: EnergyDraft(tile)
         TileEditorPreviewSource.states?.value?.let { model = it }
+        ratedInKw = savedInstanceState?.getBoolean(STATE_KW) ?: (draft.config.ratedPowerW >= 1000)
         buildUi()
         render()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -213,7 +215,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
         text("Название плитки", "ec_title", draft.title, "Энергоцентр") { draft.setTitle(it) }
         text("Надпись на инверторе", "ec_inv_name", c.inverterName, "Инвертор") { v -> draft.update { it.copy(inverterName = v.ifBlank { "Инвертор" }) } }
         text("Модель или номинал (мелко, необязательно)", "ec_inv_model", c.inverterModel, "например, 11 кВт") { v -> draft.update { it.copy(inverterModel = v) } }
-        number("Номинальная мощность инвертора, Вт (0 — не задана)", "ec_rated", c.ratedPowerW, "0") { v -> draft.update { it.copy(ratedPowerW = v.coerceAtLeast(0.0)) } }
+        val refreshRating = ratedPowerField(side)
 
         section("Состав системы")
         choice("Входов солнечных панелей (MPPT)", "ec_mppt", (0..EnergyConfig.MAX_MPPT).map { if (it == 0) "нет" else it.toString() }, c.mpptCount) { n ->
@@ -235,7 +237,11 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
         text("Имя энергосистемы (одинаковое у плиток одной системы)", "ec_system", c.systemId, EnergyConfig.DEFAULT_SYSTEM) { v -> draft.update { it.copy(systemId = v) } }
 
         section("Датчики")
-        side.addView(kit.button("Взять датчики из других плиток", "ec_import") { importFromTiles() })
+        side.addView(kit.button("Взять датчики из других плиток", "ec_import") {
+            val before = draft.config.ratedPowerW
+            importFromTiles()
+            if (draft.config.ratedPowerW != before) refreshRating()
+        })
         rolesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "ec_roles" }
         side.addView(rolesBox)
 
@@ -288,6 +294,80 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
         side.addView(kit.button("Тип, размер, удаление плитки…", "ec_tile_settings") { openTileSettings() })
         rebuildBatteries()
         rebuildRoles()
+    }
+
+    /** Единица относится только к редактору. В черновике и конфигурации всегда ватты. */
+    private fun ratedPowerField(side: LinearLayout): () -> Unit {
+        val label = "Номинальная мощность инвертора"
+        fun display(watts: Double, kw: Boolean = ratedInKw) = java.math.BigDecimal.valueOf(watts)
+            .movePointLeft(if (kw) 3 else 0).stripTrailingZeros().toPlainString()
+        val field = kit.input(display(draft.config.ratedPowerW), "0").apply {
+            tag = "ec_rated"
+            keyListener = android.text.method.DigitsKeyListener.getInstance("0123456789.,")
+            setRawInputType(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        }
+        val note = kit.label("", 13f).apply { tag = "ec_rated_note" }
+        val normalColor = note.textColors
+        val unit = ModernUi.secondaryButton(this, "") {}.apply { tag = "ec_rated_unit" }
+        fun refreshUnit() {
+            val symbol = if (ratedInKw) "кВт" else "Вт"
+            unit.text = "$symbol ⇄"
+            unit.contentDescription = "Единица мощности: $symbol. Нажмите для пересчёта"
+            field.contentDescription = "$label, $symbol"
+        }
+        val fix = ModernUi.secondaryButton(this, "") {
+            val watts = draft.config.ratedPowerW
+            ratedInKw = true
+            refreshUnit()
+            field.setText(display(watts, kw = false))
+            field.setSelection(field.length())
+        }.apply { tag = "ec_rated_fix" }
+        fun explain(watts: Double?) {
+            val small = watts != null && watts > 0 && watts < 100
+            note.setTextColor(normalColor)
+            if (small || watts == null) note.setTextColor(EnergyFlowView.AMBER)
+            note.text = when {
+                watts == null -> "Введите число или 0, если номинал неизвестен"
+                watts == 0.0 -> "0 — номинал не задан"
+                small -> "Меньше 100 Вт. Проверьте единицы мощности."
+                else -> "${display(watts, kw = true)} кВт = ${display(watts, kw = false)} Вт"
+            }
+            if (watts != null && small && !ratedInKw) {
+                fix.text = "Исправить на ${display(watts)} кВт"
+                fix.visibility = View.VISIBLE
+            } else fix.visibility = View.GONE
+        }
+        field.addTextChangedListener(kit.watcher { text ->
+            val watts = text.replace(',', '.').toBigDecimalOrNull()
+                ?.movePointRight(if (ratedInKw) 3 else 0)?.toDouble()?.takeIf { it.isFinite() && it >= 0 }
+            explain(watts)
+            if (watts == null) badNumbers.add(label) else {
+                badNumbers.remove(label)
+                if (watts != draft.config.ratedPowerW) {
+                    draft.update { it.copy(ratedPowerW = watts) }
+                    render()
+                }
+            }
+        })
+        unit.setOnClickListener {
+            ratedInKw = !ratedInKw
+            refreshUnit()
+            if (label !in badNumbers) {
+                field.setText(display(draft.config.ratedPowerW))
+                field.setSelection(field.length())
+            }
+        }
+        refreshUnit()
+        explain(draft.config.ratedPowerW)
+        side.addView(kit.label(label, 14f))
+        side.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(unit, LinearLayout.LayoutParams(kit.dp(96), ViewGroup.LayoutParams.WRAP_CONTENT))
+        })
+        side.addView(note)
+        side.addView(fix)
+        return { field.setText(display(draft.config.ratedPowerW)) }
     }
 
     private fun plain(value: Double) = BatteryFormat.decimal(value, if (value % 1.0 == 0.0) 0 else 2, java.util.Locale.ROOT).trimEnd('0').trimEnd('.')
@@ -572,6 +652,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         if (::draft.isInitialized) outState.putString(STATE_DRAFT, draft.saveState())
+        outState.putBoolean(STATE_KW, ratedInKw)
         super.onSaveInstanceState(outState)
     }
 
@@ -626,6 +707,7 @@ class EnergyCenterEditorActivity : PinProtectedActivity() {
     internal fun input(value: String, hint: String): EditText = kit.input(value, hint)
 
     companion object {
+        private const val STATE_KW = "energy_rated_kw"
         private const val STATE_DRAFT = "energy_center_draft"
     }
 }

@@ -429,6 +429,61 @@ class EnergyCenterEditorTest {
     private fun latest() = (ShadowAlertDialog.getLatestAlertDialog() as AlertDialog).also { idle() }
     private fun root(activity: EnergyCenterEditorActivity): View = activity.findViewById(android.R.id.content)
 
+    @Test fun elevenWattsNeedsExplicitCorrectionToElevenKilowatts() {
+        val activity = open()
+        val field = root(activity).findViewWithTag<EditText>("ec_rated")
+        val fix = root(activity).findViewWithTag<TextView>("ec_rated_fix")
+        val unit = root(activity).findViewWithTag<View>("ec_rated_unit")
+        field.setText("11")
+        assertEquals(11.0, activity.draft.config.ratedPowerW, 0.0)
+        assertEquals(View.VISIBLE, fix.visibility)
+        assertTrue(fix.text.contains("11 кВт"))
+        unit.performClick()
+        assertEquals("0.011", field.text.toString())
+        assertEquals(11.0, activity.draft.config.ratedPowerW, 0.0)
+        unit.performClick()
+        fix.performClick()
+        assertEquals("11", field.text.toString())
+        assertEquals(View.GONE, fix.visibility)
+        assertEquals(11000.0, activity.draft.config.ratedPowerW, 0.0)
+        assertEquals(0.0, saved().ratedPowerW, 0.0)
+        assertTrue(activity.save())
+        assertEquals(11000.0, saved().ratedPowerW, 0.0)
+        val again = open()
+        assertEquals("11", root(again).findViewWithTag<EditText>("ec_rated").text.toString())
+        root(again).findViewWithTag<View>("ec_rated_unit").performClick()
+        assertEquals("11000", root(again).findViewWithTag<EditText>("ec_rated").text.toString())
+        assertFalse(again.draft.isDirty)
+    }
+
+    @Test fun ratingHandlesCommaPrecisionInvalidAndUnset() {
+        val activity = open()
+        val field = root(activity).findViewWithTag<EditText>("ec_rated")
+        val unit = root(activity).findViewWithTag<View>("ec_rated_unit")
+        unit.performClick()
+        field.setText("5,12345")
+        assertEquals(5123.45, activity.draft.config.ratedPowerW, 0.0)
+        unit.performClick()
+        assertEquals("5123.45", field.text.toString())
+        field.setText("")
+        unit.performClick()
+        assertFalse(activity.save())
+        field.setText("0")
+        assertEquals(View.GONE, root(activity).findViewWithTag<View>("ec_rated_fix").visibility)
+        assertTrue(activity.save())
+        assertEquals(0.0, saved().ratedPowerW, 0.0)
+    }
+
+    @Test fun powerLimitStillRejectsOnlyAboveTenRatingsAndExplainsUnits() {
+        val def = EnergyConfig().catalog().single { it.id == EnergyRoles.HOUSE_POWER }
+        val value = EnergyMeasure(227.0, quality = EnergyQuality.VALID)
+        val rejected = EnergyTelemetry.checked(def, value, 11.0)
+        assertEquals(EnergyQuality.INVALID, rejected.quality)
+        assertTrue(rejected.reason.contains("110 Вт"))
+        assertEquals(value, EnergyTelemetry.checked(def, value, 11000.0))
+        assertEquals(value, EnergyTelemetry.checked(def, value, 22.7))
+    }
+
     @Test fun nothingIsWrittenUntilSaveAndForeignKeysSurvive() {
         val activity = open()
         (root(activity).findViewWithTag<EditText>("ec_title")).setText("Энергия дома")
@@ -492,6 +547,8 @@ class EnergyCenterEditorTest {
     @Test fun importTakesBindingsFromOldTilesAndCancelDiscardsThem() {
         val activity = open()
         root(activity).findViewWithTag<View>("ec_import").performClick(); idle()
+        assertEquals("11000", root(activity).findViewWithTag<EditText>("ec_rated").text.toString())
+        assertEquals(11000.0, activity.draft.config.ratedPowerW, 0.0)
         assertEquals("sensor.grid_voltage", activity.draft.config.role(EnergyRoles.GRID_VOLTAGE).sources.single().entityId)
         assertEquals("сеть 228 В на предпросмотре", EnergyState.GridStatus.PRESENT, activity.preview.boundState!!.grid.status)
         activity.leave(); idle()
@@ -515,8 +572,11 @@ class EnergyCenterEditorTest {
         val state = android.os.Bundle()
         val controller = Robolectric.buildActivity(EnergyCenterEditorActivity::class.java, Intent(context, EnergyCenterEditorActivity::class.java).putExtra("tile_id", "ec"))
         controller.create().get().draft.update { it.copy(mpptCount = 5, inverterModel = "11 кВт") }
+        root(controller.get()).findViewWithTag<EditText>("ec_rated").setText("11000")
         controller.saveInstanceState(state)
         val again = Robolectric.buildActivity(EnergyCenterEditorActivity::class.java, Intent(context, EnergyCenterEditorActivity::class.java).putExtra("tile_id", "ec")).create(state).get()
+        assertEquals("11000", root(again).findViewWithTag<EditText>("ec_rated").text.toString())
+        assertEquals(11000.0, again.draft.config.ratedPowerW, 0.0)
         assertEquals(5, again.draft.config.mpptCount)
         assertEquals("11 кВт", again.draft.config.inverterModel)
     }
